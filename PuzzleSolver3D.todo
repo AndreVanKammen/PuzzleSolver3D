@@ -1,0 +1,12 @@
+{TODO :
+Solve schuif optie optimaliserene
+voor meerdere in dezelfde richting.}{DONE : VarLink een timer geven voor het updaten van scrollbars via de VCL}{TODO -cbug :
+Stukje schuiven stottert heen en weer tijdens 
+solve en bij Jantina's PC altijd.}{TODO :
+Checkboxen voor view edit en control goed maken 
+hebben een bugals je het via het menu doet.}{TODO : Preferrences uitbreiden met animaties ja nee enzo.}{DONE : Timing in 3dThread en sleep doen met wat er over is. COnstatering van dat het te langzaam is als de sleep waarde negatief wordt en eenmalige foutmelding genereren over video instellingen}{TODO : Na solven van puzzel 666641b klopt de kleur van
+stuk 3 die meer. Overwrite probleem?}{TODO : alles naar streams saven}{TODO : Oplossing positie oplsaan, zodat die de volgende dag verder kan gaan.
+ook zodat ie metteen verder kan gaan.}{TODO : Als oplossing eenmaal gevonden dan alle edit protecten.}{TODO : Oplossing randen in andere kleur omdat deze gesloten moeten zijn.}{TODO : Meldingen voor niet volledig stukje, en voor niet goed gevulde oplossing}{TODO : Kleuren opslaan}{TODO : Oplossing opslaan}{DONE :
+Checkboxen in 3D runtime tekenen en precies zoveel 
+maken als er stukjes zijn. Dit gedeelte alleen tonen als
+we in de oplossing zitten. Kan dus ook in edit venster.}

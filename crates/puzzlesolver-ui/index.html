@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>PuzzleSolver 3D</title>
+  <link data-trunk rel="rust" href="Cargo.toml" data-wasm-opt="z" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #181a20;
+      color: #d8dce6;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    #loading {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="the_canvas_id"></canvas>
+  <div id="loading">
+    <strong>Loading PuzzleSolver 3D…</strong>
+    <span style="opacity: 0.7; font-size: 0.9rem;">WebGL2 + WebAssembly</span>
+  </div>
+</body>
+</html>

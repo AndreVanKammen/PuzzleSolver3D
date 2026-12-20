@@ -1,0 +1,30 @@
+PIECE 3,2,1
+AAA
+A  
+PIECE 2,2,2
+BB,  
+B ,B 
+PIECE 2,2,2
+CC,C 
+C ,  
+PIECE 2,2,2
+ D, D
+  ,DD
+PIECE 3,2,1
+ E 
+EEE
+PIECE 2,2,1
+ F
+FF
+PIECE 3,2,1
+ GG
+GG 
+RESULT 3,3,3
+AAA,AAA,AAA
+AAA,AAA,AAA
+AAA,AAA,AAA
+INFORMATION 3
+The Soma Cube was invented by Piet Hein, a Danish poet and inventor. He first envisioned the 
+cube while attending a lecture on quantum physics. He visualized the set of all irregular shapes 
+formed by no more than 4 cubes, each of the same size.
+OPTIONS 1,1,1,0

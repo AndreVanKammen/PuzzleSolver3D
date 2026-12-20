@@ -1,0 +1,106 @@
+PIECE 10,2,2,
+AAAA  AAAA,AAAAAAAAAA
+AAAA  AAAA,AAAAAAAAAA
+PIECE 10,2,2,
+BBB    BBB,BBB    BBB
+BBBB  BBBB,BBBBBBBBBB
+PIECE 10,2,2,
+CC  CC  CC,CCCCCCCCCC
+CC  CC  CC,CCCCCCCCCC
+PIECE 10,2,2,
+DD      DD,DDD    DDD
+DD  DD  DD,DDDDDDDDDD
+PIECE 10,2,2,
+EE      EE,EEE    EEE
+EE EEEE EE,EEEEEEEEEE
+PIECE 10,2,2,
+FF      FF,FFF    FFF
+FF  FF  FF,FFFFFFFFFF
+PIECE 10,2,2,
+GGG    GGG,GGGG   GGG
+GGG GGGGGG,GGGGGGGGGG
+PIECE 10,2,2,
+HH  HH  HH,HHHHHH  HH
+HH  HHHHHH,HH  HHHHHH
+PIECE 10,2,2,
+II      II,II      II
+IIIIII  II,IIIIIIIIII
+PIECE 10,2,2,
+JJ      JJ,JJJ    JJJ
+JJ  JJ  JJ,JJJJJJJJJJ
+PIECE 10,2,2,
+KK  KK  KK,KKKKKKKKKK
+KK  KK  KK,KKKKKKKKKK
+PIECE 10,2,2,
+LL      LL,LLL    LLL
+LL LLL  LL,LLLLLLLLLL
+RESULT 10,10,10,
+          ,          ,          ,  AA  AA  ,  AA  AA  ,  AA  AA  ,  AA  AA  ,          ,          ,          
+          ,          ,          ,  AA  AA  ,  AA  AA  ,  AA  AA  ,  AA  AA  ,          ,          ,          
+          ,          ,          ,  AA  AA  ,AAAAAAAAAA,AAAAAAAAAA,  AA  AA  ,          ,          ,          
+   AAAA   ,   AAAA   ,   AAAA   ,  AAAAAA  ,AAAAAAAAAA,AAAAAAAAAA,  AAAAAA  ,   AAAA   ,   AAAA   ,   AAAA   
+   AAAA   ,   AAAA   ,AAAAAAAAAA,AAAAAAAAAA,  AAAAAA  ,  AAAAAA  ,AAAAAAAAAA,AAAAAAAAAA,   AAAA   ,   AAAA   
+   AAAA   ,   AAAA   ,AAAAAAAAAA,AAAAAAAAAA,  AAAAAA  ,  AAAAAA  ,AAAAAAAAAA,AAAAAAAAAA,   AAAA   ,   AAAA   
+   AAAA   ,   AAAA   ,   AAAA   ,  AAAAAA  ,AAAAAAAAAA,AAAAAAAAAA,  AAAAAA  ,   AAAA   ,   AAAA   ,   AAAA   
+          ,          ,          ,  AA  AA  ,AAAAAAAAAA,AAAAAAAAAA,  AA  AA  ,          ,          ,          
+          ,          ,          ,  AA  AA  ,  AA  AA  ,  AA  AA  ,  AA  AA  ,          ,          ,          
+          ,          ,          ,  AA  AA  ,  AA  AA  ,  AA  AA  ,  AA  AA  ,          ,          ,          
+FINISHED
+SOLUTION 10,10,10,18
+          ,          ,          ,  JJ  KK  ,  JJ  KK  ,  LL  GG  ,  LL  GG  ,          ,          ,          
+          ,          ,          ,  JJ  KK  ,  JJ  KK  ,  LL  GG  ,  LL  GG  ,          ,          ,          
+          ,          ,          ,  JJ  KK  ,IIIIIIIIII,IIIIIIGGII,  LL  GG  ,          ,          ,          
+   CCDD   ,   CCDD   ,   CCDD   ,  JCCDKK  ,II CCD  II,IILCCD GII,  LCCD G  ,   CCDD   ,   CCDD   ,   CCDD   
+   CCDD   ,   CCDD   ,FFFFFFFFFF,FFJ FFKKFF,  JCCDKK  ,  LCCD G  ,EELEEEEGEE,EEEEEEEEEE,   CCDD   ,   CCDD   
+   AABB   ,   AABB   ,FFFAABBFFF,FFJAABKKFF,  JAABKK  ,  LAAB G  ,EELAAB GEE,EEEAABBEEE,   AABB   ,   AABB   
+   AABB   ,   AABB   ,   AABB   ,  JAABKK  ,HH  HHHHHH,HH  HH  HH,  LAABGG  ,   AABB   ,   AABB   ,   AABB   
+          ,          ,          ,  JJ  KK  ,HHHHHH  HH,HHHHHHGGHH,  LL  GG  ,          ,          ,          
+          ,          ,          ,  JJ  KK  ,  JJ  KK  ,  LL  GG  ,  LL  GG  ,          ,          ,          
+          ,          ,          ,  JJ  KK  ,  JJ  KK  ,  LL  GG  ,  LL  GG  ,          ,          ,          
+5036,363,1924,0
+0,1,0,1,7
+1,0,0,1,8
+0,0,41,1,1
+-1,0,0,1,2
+0,1,0,3,7,5,2
+0,0,41,1,5
+0,0,41,1,12
+-1,0,0,5,10,6,11,4,3
+0,0,41,1,7
+0,0,41,1,9
+0,-41,0,1,4
+0,0,1,3,11,8,2
+41,0,0,1,11
+0,41,0,1,8
+0,0,41,1,10
+41,0,0,1,6
+0,0,41,1,3
+SOLUTION 10,10,10,18
+          ,          ,          ,  JJ  KK  ,  JJ  KK  ,  LL  GG  ,  LL  GG  ,          ,          ,          
+          ,          ,          ,  JJ  KK  ,  JJ  KK  ,  LL  GG  ,  LL  GG  ,          ,          ,          
+          ,          ,          ,  JJ  KK  ,IIIIIIIIII,IIIIIIGGII,  LL  GG  ,          ,          ,          
+   CCDD   ,   CCDD   ,   CCDD   ,  JCCDKK  ,II CCD  II,IILCCD GII,  LCCD G  ,   CCDD   ,   CCDD   ,   CCDD   
+   CCDD   ,   CCDD   ,FFFFFFFFFF,FFJ FFKKFF,  JCCDKK  ,  LCCD G  ,EELEEEEGEE,EEEEEEEEEE,   CCDD   ,   CCDD   
+   AABB   ,   AABB   ,FFFAABBFFF,FFJAABKKFF,  JAABKK  ,  LAAB G  ,EELAAB GEE,EEEAABBEEE,   AABB   ,   AABB   
+   AABB   ,   AABB   ,   AABB   ,  JAABKK  ,HH  HHHHHH,HH  HH  HH,  LAABGG  ,   AABB   ,   AABB   ,   AABB   
+          ,          ,          ,  JJ  KK  ,HH  HHHHHH,HHHHHHGGHH,  LL  GG  ,          ,          ,          
+          ,          ,          ,  JJ  KK  ,  JJ  KK  ,  LL  GG  ,  LL  GG  ,          ,          ,          
+          ,          ,          ,  JJ  KK  ,  JJ  KK  ,  LL  GG  ,  LL  GG  ,          ,          ,          
+5036,363,1924,0
+0,1,0,1,7
+1,0,0,1,8
+0,0,41,1,1
+-1,0,0,1,2
+0,1,0,3,7,5,2
+0,0,41,1,5
+0,0,41,1,12
+-1,0,0,5,10,6,11,4,3
+0,0,41,1,7
+0,0,41,1,9
+0,-41,0,1,4
+0,0,1,3,11,8,2
+41,0,0,1,11
+0,41,0,1,8
+0,0,41,1,10
+41,0,0,1,6
+0,0,41,1,3

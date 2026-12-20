@@ -1,0 +1,47 @@
+PIECE 2,2,2,
+  ,AA
+A ,A 
+PIECE 3,3,1,
+ B 
+BBB
+ B 
+PIECE 3,3,1,
+ CC
+CC 
+C  
+PIECE 3,3,1,
+ DD
+DD 
+ D 
+PIECE 3,2,2,
+ E ,EEE
+   , E 
+PIECE 3,2,2,
+  F,FFF
+   ,F  
+PIECE 3,2,2,
+ GG, G 
+   ,GG 
+PIECE 3,2,2,
+   ,HHH
+ H , H 
+PIECE 3,2,2,
+   ,III
+  I,  I
+PIECE 3,2,2,
+  J, JJ
+   ,JJ 
+PIECE 3,2,2,
+  K,KKK
+   ,  K
+PIECE 3,2,2,
+ L , LL
+   ,LL 
+PIECE 3,2,2,
+  M,MMM
+   , M 
+RESULT 4,4,4,
+AAAA,AAAA,AAAA,AAAA
+AAAA,AAAA,AAAA,AAAA
+AAAA,AAAA,AAAA,AAAA
+AAAA,AAAA,AAAA,AAAA

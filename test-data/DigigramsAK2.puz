@@ -1,0 +1,134 @@
+PIECE 1,9,1
+A
+A
+A
+A
+A
+A
+A
+A
+A
+PIECE 5,9,1
+ BBB 
+   BB
+    B
+   BB
+ BBB 
+BB   
+B    
+B    
+BBBBB
+PIECE 4,9,1
+CCCC
+   C
+   C
+   C
+CCCC
+   C
+   C
+   C
+CCCC
+PIECE 5,7,1
+D   D
+D   D
+D   D
+DDDDD
+    D
+    D
+    D
+PIECE 5,9,1
+EEEEE
+E    
+E    
+E    
+EEEE 
+   EE
+    E
+   EE
+ EEE 
+PIECE 5,9,1
+ FFF 
+FF   
+F    
+F    
+FFFF 
+FF FF
+F   F
+FF FF
+ FFF 
+PIECE 4,8,1
+GGGG
+   G
+   G
+   G
+   G
+   G
+   G
+   G
+PIECE 5,9,1
+ HHH 
+HH HH
+H   H
+HH HH
+ HHH 
+HH HH
+H   H
+HH HH
+ HHH 
+PIECE 5,9,1
+ III 
+II II
+I   I
+II II
+ IIII
+    I
+    I
+   II
+ III 
+PIECE 5,9,1
+ JJJ 
+JJ JJ
+J   J
+J   J
+J    
+J   J
+J   J
+JJ JJ
+ JJJ 
+RESULT 21,17,1
+AAAAAAAAAAAAAAAAAAAAA
+AA AAA AAA AAA AAA AA
+A   A   A   A   A   A
+AA AAA AAA AAA AAA AA
+AAAAAAAAAAAAAAAAAAAAA
+AA AAA AAA AAA AAA AA
+A   A   A   A   A   A
+AA AAA AAA AAA AAA AA
+AAAAAAAAAAAAAAAAAAAAA
+AA AAA AAA AAA AAA AA
+A   A   A   A   A   A
+AA AAA AAA AAA AAA AA
+AAAAAAAAAAAAAAAAAAAAA
+AA AAA AAA AAA AAA AA
+A   A   A   A   A   A
+AA AAA AAA AAA AAA AA
+AAAAAAAAAAAAAAAAAAAAA
+EDGE 21,17,1
+ BBB BBB BBB BBB BBB 
+B   B   B   B   B   B
+B   B   B   B   B   B
+B   B   B   B   B   B
+ BBB BBB BBB BBB BBB 
+B   B   B   B   B   B
+B   B   B   B   B   B
+B   B   B   B   B   B
+ BBB BBB BBB BBB BBB 
+B   B   B   B   B   B
+B   B   B   B   B   B
+B   B   B   B   B   B
+ BBB BBB BBB BBB BBB 
+B   B   B   B   B   B
+B   B   B   B   B   B
+B   B   B   B   B   B
+ BBB BBB BBB BBB BBB 
+OPTIONS 1,1,1,0

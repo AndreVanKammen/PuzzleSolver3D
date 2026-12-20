@@ -1,0 +1,26 @@
+PIECE 6,2,2
+AAAAAA,AA  AA
+A A  A,A    A
+PIECE 6,2,2
+BBBBBB,BBBBBB
+BB  BB,BB  BB
+PIECE 6,2,2
+CCCCCC,CC  CC
+C    C,C    C
+PIECE 6,2,2
+DDDDDD,DDD DD
+D    D,D   DD
+PIECE 6,2,2
+EEEEEE,EE  EE
+EE   E,E  EEE
+PIECE 6,2,2
+FFFFFF,FF  FF
+F  F F,F    F
+RESULT 6,6,6
+      ,      , AAAA , AAAA ,      ,      
+  AA  ,  AA  , AAAA , AAAA ,  AA  ,  AA  
+  AA  ,AAAAAA,AAAAAA,AAAAAA,AAAAAA,  AA  
+  AA  ,AAAAAA,AAAAAA,AAAAAA,AAAAAA,  AA  
+  AA  ,  AA  , AAAA , AAAA ,  AA  ,  AA  
+      ,      , AAAA , AAAA ,      ,      
+OPTIONS 1,1,1,0

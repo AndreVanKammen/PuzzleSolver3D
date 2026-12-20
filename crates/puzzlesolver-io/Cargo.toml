@@ -1,0 +1,8 @@
+[package]
+name = "puzzlesolver-io"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+puzzlesolver-core = { path = "../puzzlesolver-core" }

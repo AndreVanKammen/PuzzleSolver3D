@@ -1,0 +1,63 @@
+Stuk 8,2,2
+AAAAAAAA,AA A  AA
+A      A,A      A
+Stuk 8,2,2
+BB B  BB,BBBBBBBB
+B      B,B      B
+Stuk 8,2,2
+CCC CCCC,C CCCCCC
+C      C,C      C
+Stuk 8,2,2
+DDDD DDD,DDD   DD
+D  DDD D,D      D
+Stuk 8,2,2
+E E  E E,EEEEEEEE
+E      E,EE    EE
+Stuk 8,2,2
+FF     F,FF    FF
+FF     F,FFFFFFFF
+Stuk 8,2,2
+GGGGGGGG,GGGG  GG
+G      G,G      G
+Stuk 8,2,2
+HHHHHHHH,H    H H
+HH    HH,H      H
+Stuk 8,2,2
+IIIIIIII,I  II  I
+II    II,I      I
+Stuk 8,2,2
+JJJJJJJJ,JJ   JJJ
+J  J   J,J      J
+Stuk 8,2,2
+KK    KK,K      K
+KKKKKKKK,K      K
+Stuk 8,2,2
+L L  L L,LLLLLLLL
+L      L,L      L
+Stuk 8,2,2
+M M  M M,MMM  M M
+M      M,MMMMMMMM
+Stuk 8,2,2
+NN    NN,N      N
+NNNNNNNN,N      N
+Stuk 8,2,2
+O O   OO,OOOOOOOO
+O      O,OO O O O
+Stuk 8,2,2
+PPPPPPPP,P  P  PP
+P   P  P,P      P
+Stuk 8,2,2
+QQQQQQQQ,QQQQQQQQ
+Q      Q,QQ Q  QQ
+Stuk 8,2,2
+RRRRRRRR,R      R
+RR RR RR,R      R
+Oplossing 8,8,8
+        ,  AAAA  ,  AAAA  ,  AAAA  ,  AAAA  ,  AAAA  ,  AAAA  ,        
+        ,  AAAA  ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,  AAAA  ,        
+ AAAAAA , AAAAAA ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA, AAAAAA , AAAAAA 
+ AAAAAA , AAAAAA ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA, AAAAAA , AAAAAA 
+ AAAAAA , AAAAAA ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA, AAAAAA , AAAAAA 
+ AAAAAA , AAAAAA ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA, AAAAAA , AAAAAA 
+        ,  AAAA  ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,  AAAA  ,        
+        ,  AAAA  ,  AAAA  ,  AAAA  ,  AAAA  ,  AAAA  ,  AAAA  ,        

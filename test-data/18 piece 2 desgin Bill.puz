@@ -1,0 +1,238 @@
+PIECE 10,2,2
+AAAAAAAAAA,AAAA  AAAA
+A  AAAA  A,A  A  A  A
+PIECE 10,2,2
+BBBBBBBBBB,BBBB  BBBB
+B  BBBB  B,B  B  B  B
+PIECE 10,2,2
+CCCC  CCCC,CCCCCCCCCC
+CCC   CCCC,CCC  CCCCC
+PIECE 10,2,2
+DDDDDDDDDD,DDD    DDD
+DDDD  DDDD,DDD    DDD
+PIECE 10,2,2
+EEEE  EEEE,EEEEEEEEEE
+E  E  E  E,E  EEEE  E
+PIECE 10,2,2
+FFFFFFFFFF,FFFF  FFFF
+F  FFFF  F,F  F  F  F
+PIECE 10,2,2
+GGGG  GGGG,GGGGGGGGGG
+G  G  G  G,G  GGGG  G
+PIECE 10,2,2
+HHHH  HHHH,HHHHHHHHHH
+H  H  H  H,H  HHHH  H
+PIECE 10,2,2
+IIIIIIIIII,IIIIIIIIII
+IIIIIIIIII,IIIIIIIIII
+PIECE 10,2,2
+JJJ    JJJ,JJJJJJJJJJ
+JJJ    JJJ,JJJJ  JJJJ
+PIECE 10,2,2
+KKKK  KKKK,KKKKKKKKKK
+K  K  K  K,K  KKKK  K
+PIECE 10,2,2
+LLLL  LLLL,LLLLLLLLLL
+L  L  L  L,L  LLLL  L
+PIECE 10,2,2
+MMMM  MMMM,MMMMMMMMMM
+M  M  M  M,M  MMMM  M
+PIECE 10,2,2
+NNNN  NNNN,NNNNNNNNNN
+N  N  N  N,N  NNNN  N
+PIECE 10,2,2
+OOO    OOO,OOOOOOOOOO
+OOO    OOO,OOOO  OOOO
+PIECE 10,2,2
+PPPPPPPPPP,PPPPPPPPPP
+PPP  PPPPP,PPP  PPPPP
+PIECE 10,2,2
+QQQQ  QQQQ,QQQQQQQQQQ
+Q  Q  Q  Q,Q  QQQQ  Q
+PIECE 10,2,2
+RRRR  RRRR,RRRRRRRRRR
+R  R  R  R,R  RRRR  R
+RESULT 10,10,10
+          ,          , AA    AA , AA    AA ,   AAAA   ,   AAAA   , AA    AA , AA    AA ,          ,          
+  AA  AA  ,  AA  AA  , AAA  AAA , AAA  AAA ,  AAAAAA  ,  AAAAAA  , AAA  AAA , AAA  AAA ,  AA  AA  ,  AA  AA  
+  AA  AA  ,AAAAAAAAAA,AA AAAA AA, AAA  AAA ,  AAAAAA  ,  AAAAAA  , AAA  AAA ,AA AAAA AA,AAAAAAAAAA,  AA  AA  
+    AA    ,AAAAAAAAAA,AAAAAAAAAA, AA AA AA ,   AAAA   ,   AAAA   , AA AA AA ,AAAAAAAAAA,AAAAAAAAAA,    AA    
+    AA    ,    AA    , AA AA AA ,AAAAAAAAAA,AAAAAAAAAA,AAAAAAAAAA,AAAAAAAAAA, AA AA AA ,    AA    ,    AA    
+    AA    ,    AA    , AA AA AA ,AAAAAAAAAA,AAAAAAAAAA,AAAA AAAAA,AAAAAAAAAA, AA AA AA ,    AA    ,    AA    
+    AA    ,AAAAAAAAAA,AAAAAAAAAA, AA AA AA ,   AAAA   ,   AAAA   , AA AA AA ,AAAAAAAAAA,AAAAAAAAAA,    AA    
+  AA  AA  ,AAAAAAAAAA,AA AAAA AA, AAA  AAA ,  AAAAAA  ,  AAAAAA  , AAA  AAA ,AA AAAA AA,AAAAAAAAAA,  AA  AA  
+  AA  AA  ,  AA  AA  , AAA  AAA , AAA  AAA ,  AAAAAA  ,  AAAAAA  , AAA  AAA , AAA  AAA ,  AA  AA  ,  AA  AA  
+          ,          , AA    AA , AA    AA ,   AAAA   ,   AAAA   , AA    AA , AA    AA ,          ,          
+OPTIONS 1,1,1,0
+PIECEPLACEMENTS 1,15
+207,1
+201,3
+160,4
+760,6
+607,9
+601,11
+720,12
+120,14
+540,14
+12,16
+34,18
+72,18
+76,20
+16,22
+54,22
+PIECEPLACEMENTS 3,9
+405,1
+403,3
+540,6
+403,11
+540,12
+340,14
+54,18
+54,20
+34,22
+PIECEPLACEMENTS 4,12
+340,0
+340,2
+54,5
+54,7
+540,8
+540,10
+34,13
+34,15
+403,17
+403,19
+405,21
+405,23
+PIECEPLACEMENTS 9,3
+340,0
+405,1
+34,5
+PIECEPLACEMENTS 16,6
+405,1
+403,3
+540,12
+340,14
+54,20
+34,22
+ENGINEVERSION 2
+FINISHED
+STATS 1,3,1587,216,270,72222,1165,3030
+SOLUTION 10,10,10,26,22,16,20,76,1,405,19,403,18,72,16,12,14,120,12,720,0,340,8,540,11,601,9,607,6,760,4,160,7,54,22,34,3,201,1,207
+          ,          , QQ    RR , QQ    RR ,   DDCC   ,   DDCC   , KK    LL , KK    LL ,          ,          
+  FF  AA  ,  FF  AA  , QFF  AAR , QFF  AAR ,  FDDCCA  ,  FDDCCA  , KFF  AAL , KFF  AAL ,  FF  AA  ,  FF  AA  
+  FF  AA  ,GGGGGGGGGG,GQ GGGG RG, QFF  AAR ,  FDDCCA  ,  FDDCCA  , KFF  AAL ,HK HHHH LH,HHHHHHHHHH,  FF  AA  
+    PP    ,GGGGPPGGGG,GQQGPPGRRG, QQ PP RR ,   DPPC   ,   DPPC   , KK PP LL ,HKKHPPHLLH,HHHHPPHHHH,    PP    
+    PP    ,    PP    , QQ PP RR ,IIIIIIIIII,IIIIIIIIII,JJJDPPCJJJ,JJJJPPJJJJ, KK PP LL ,    PP    ,    PP    
+    OO    ,    OO    , QQ OO RR ,IIIIIIIIII,IIIIIIIIII,JJJD CCJJJ,JJJJJJJJJJ, KK OO LL ,    OO    ,    OO    
+    OO    ,NNNNOONNNN,NQQNOONRRN, QQ OO RR ,   DOCC   ,   DOCC   , KK OO LL ,MKKMOOMLLM,MMMMOOMMMM,    OO    
+  EE  BB  ,NNNNNNNNNN,NQ NNNN RN, QEE  BBR ,  EDDCCB  ,  EDDCCB  , KEE  BBL ,MK MMMM LM,MMMMMMMMMM,  EE  BB  
+  EE  BB  ,  EE  BB  , QEE  BBR , QEE  BBR ,  EDDCCB  ,  EDDCCB  , KEE  BBL , KEE  BBL ,  EE  BB  ,  EE  BB  
+          ,          , QQ    RR , QQ    RR ,   DDCC   ,   DDCC   , KK    LL , KK    LL ,          ,          
+0,0,0,0
+41,0,0,1,9
+0,0,41,1,16
+0,41,0,1,3
+-1,0,0,1,1
+0,-41,0,1,1
+-1,0,0,1,2
+0,41,0,1,18
+0,1,0,1,2
+0,0,41,1,2
+0,1,0,1,7
+0,0,-41,1,7
+-3,0,0,1,10
+0,41,0,1,12
+0,1,0,5,5,6,8,11,17
+0,0,41,1,13
+0,0,-41,1,14
+41,0,0,1,15
+-41,0,0,1,17
+0,-1,0,3,5,6,11
+1,0,0,2,4,10
+0,0,-41,1,4
+41,0,0,1,5
+0,0,41,1,6
+0,40,0,1,8
+43,0,0,1,10
+SOLVELOG 81
+21:56:11.160 ******************************Analyzing************************
+21:56:11.160 Calculating the positions of every piece
+21:56:11.160 Piece 2 is the same as piece 1 information copied
+21:56:11.160 Piece 5 is the same as piece 1 information copied
+21:56:11.160 Piece 6 is the same as piece 1 information copied
+21:56:11.160 Piece 7 is the same as piece 1 information copied
+21:56:11.160 Piece 8 is the same as piece 1 information copied
+21:56:11.160 Piece 10 is the same as piece 4 information copied
+21:56:11.160 Piece 11 is the same as piece 1 information copied
+21:56:11.160 Piece 12 is the same as piece 1 information copied
+21:56:11.160 Piece 13 is the same as piece 1 information copied
+21:56:11.160 Piece 14 is the same as piece 1 information copied
+21:56:11.160 Piece 15 is the same as piece 4 information copied
+21:56:11.210 Piece 17 is the same as piece 1 information copied
+21:56:11.210 Piece 18 is the same as piece 1 information copied
+21:56:11.210 Completly filled puzzle
+21:56:11.260 Piece: 1  blocks:28  positions:15 
+21:56:11.260 Piece: 3  blocks:33  positions:9  
+21:56:11.260 Piece: 4  blocks:30  positions:12 
+21:56:11.260 Piece: 9  blocks:40  positions:3  
+21:56:11.260 Piece: 16 blocks:36  positions:6  
+21:56:11.260 ******************************Start solving************************
+21:56:11.650 Memory used for bit compare 3.424
+21:56:11.650 Removed piece 1 in 1 levels after checking 2 moves
+21:56:11.650 Removed piece 2 in 1 levels after checking 2 moves
+21:56:11.650 Removed piece 3 in 1 levels after checking 2 moves
+21:56:11.650 Removed piece 4 in 2 levels after checking 24 moves
+21:56:11.650 Removed piece 5 in 2 levels after checking 70 moves
+21:56:11.650 Removed piece 6 in 2 levels after checking 51 moves
+21:56:11.650 Removed piece 7 in 2 levels after checking 61 moves
+21:56:11.700 Removed piece 8 in 2 levels after checking 156 moves
+21:56:11.700 Removed piece 9 in 2 levels after checking 84 moves
+21:56:11.700 Removed piece 10 in 1 levels after checking 9 moves
+21:56:11.700 Removed piece 11 in 1 levels after checking 9 moves
+21:56:11.700 Removed piece 12 in 1 levels after checking 12 moves
+21:56:13.130 Removed piece 13 in 3 levels after checking 2117 moves
+21:56:13.130 Removed piece 14 in 1 levels after checking 40 moves
+21:56:13.130 Removed piece 15 in 1 levels after checking 2 moves
+21:56:13.130 Removed piece 16 in 1 levels after checking 34 moves
+21:56:13.130 Removed piece 17 in 1 levels after checking 2 moves
+21:56:13.130 Removed piece 1 in 1 levels after checking 2 moves
+21:56:13.130 Removed piece 2 in 1 levels after checking 6 moves
+21:56:13.130 Removed piece 3 in 1 levels after checking 6 moves
+21:56:13.130 Removed piece 4 in 2 levels after checking 24 moves
+21:56:13.130 Removed piece 5 in 2 levels after checking 70 moves
+21:56:13.130 Removed piece 6 in 2 levels after checking 51 moves
+21:56:13.130 Removed piece 7 in 2 levels after checking 61 moves
+21:56:13.130 Removed piece 8 in 2 levels after checking 156 moves
+21:56:13.130 Removed piece 9 in 2 levels after checking 84 moves
+21:56:13.130 Removed piece 10 in 1 levels after checking 9 moves
+21:56:13.130 Removed piece 11 in 1 levels after checking 9 moves
+21:56:13.130 Removed piece 12 in 1 levels after checking 12 moves
+21:56:14.180 Removed piece 13 in 3 levels after checking 2117 moves
+21:56:14.180 Removed piece 14 in 1 levels after checking 40 moves
+21:56:14.180 Removed piece 15 in 1 levels after checking 2 moves
+21:56:14.180 Removed piece 16 in 1 levels after checking 34 moves
+21:56:14.180 Removed piece 17 in 1 levels after checking 2 moves
+21:56:14.180 Removed piece 1 in 1 levels after checking 2 moves
+21:56:14.180 Removed piece 2 in 1 levels after checking 6 moves
+21:56:14.180 Removed piece 3 in 1 levels after checking 6 moves
+21:56:14.180 Removed piece 4 in 2 levels after checking 24 moves
+21:56:14.180 Removed piece 5 in 2 levels after checking 70 moves
+21:56:14.180 Removed piece 6 in 2 levels after checking 51 moves
+21:56:14.180 Removed piece 7 in 2 levels after checking 61 moves
+21:56:14.230 Removed piece 8 in 2 levels after checking 156 moves
+21:56:14.230 Removed piece 9 in 2 levels after checking 84 moves
+21:56:14.230 Removed piece 10 in 1 levels after checking 9 moves
+21:56:14.230 Removed piece 11 in 1 levels after checking 9 moves
+21:56:14.230 Removed piece 12 in 1 levels after checking 12 moves
+21:56:15.220 Removed piece 13 in 3 levels after checking 2117 moves
+21:56:15.220 Removed piece 14 in 1 levels after checking 40 moves
+21:56:15.220 Removed piece 15 in 1 levels after checking 2 moves
+21:56:15.220 Removed piece 16 in 1 levels after checking 34 moves
+21:56:15.220 Removed piece 17 in 1 levels after checking 2 moves
+21:56:15.220 ***************Solutions found
+21:56:15.220 Fitting: 3
+21:56:15.220 Not locked: 1
+21:56:15.220 After checking 1587 pieces
+21:56:15.220 Backtracking 216 times
+21:56:15.220 And placing 270 pieces
+21:56:15.220 ******************************Finished solving************************

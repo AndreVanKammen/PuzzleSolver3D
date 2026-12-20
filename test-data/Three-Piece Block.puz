@@ -1,0 +1,67 @@
+PIECE 6,3,3
+      ,  AA  ,  AA  
+    AA,AAAAAA,AAAA  
+    AA,AA  AA,AA    
+PIECE 5,5,3
+   BB,   BB,     
+   BB,   BB,     
+     ,  BB ,  BB 
+BB   ,BBBB ,  BB 
+BB   ,BB   ,     
+PIECE 6,5,3
+      ,    CC,    CC
+      ,    CC,    CC
+    CC,CC  CC,CC    
+  CCCC,CCCCCC,CC    
+  CC  ,  CC  ,      
+RESULT 6,6,6
+      ,      ,    AA,    AA,      ,      
+      ,  AA  ,  AAAA,    AA,      ,      
+AA    ,AAAAAA,  AAAA,   AA ,   AA ,      
+AAAA  ,AAAAAA, AA AA, AAAA ,   AA ,      
+  AAAA,  AAAA, AAAA , AAAA ,  AA  ,  AA  
+    AA,    AA,   AA ,   AA ,  AA  ,  AA  
+OPTIONS 1,1,1,0
+PIECEPLACEMENTS 1,3
+12,8
+20,13
+39,17
+PIECEPLACEMENTS 2,3
+73,0
+6,7
+43,23
+PIECEPLACEMENTS 3,3
+6,8
+19,13
+3,17
+ENGINEVERSION 3
+FINISHED
+STATS 1,1,15,0,3,0,0,0
+SOLUTION 6,6,6,3,8,12,23,43,17,3
+      ,      ,    CC,    CC,      ,      
+      ,  BB  ,  BBCC,    CC,      ,      
+AA    ,AABBAA,  BBAA,   CC ,   CC ,      
+AAAA  ,AAAAAA, BB AA, BBCC ,   CC ,      
+  AACC,  AACC, BBCC , BBCC ,  BB  ,  BB  
+    CC,    CC,   CC ,   CC ,  BB  ,  BB  
+0,0,0,0
+41,0,0,1,3
+0,0,41,1,2
+SOLVELOG 17
+12:55:48.69 ******************************Analyzing************************
+12:55:48.79 Calculating the positions of every piece
+12:55:48.79 Completly filled puzzle
+12:55:48.79 Piece: 1  blocks:24  positions:3  
+12:55:48.79 Piece: 2  blocks:24  positions:3  
+12:55:48.79 Piece: 3  blocks:32  positions:3  
+12:55:48.89 ******************************Start solving************************
+12:55:48.89 Memory used for bit compare 144
+12:55:48.89 ***************Solutions found
+12:55:48.89 Fitting: 1
+12:55:48.89 Not locked: 1
+12:55:48.89 Checking 15 pieces
+12:55:48.89 Backtracking 0 times
+12:55:48.89 Placing 3 pieces
+12:55:48.89 Moving 3 pieces
+12:55:48.89 Checking 3 assemblies for movements
+12:55:48.89 ******************************Finished solving************************

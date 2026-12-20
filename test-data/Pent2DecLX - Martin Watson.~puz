@@ -1,0 +1,83 @@
+PIECE 3,4,2
+   , AA
+ AA, AA
+AA , A 
+ A ,   
+PIECE 3,4,2
+B  ,  B
+B  , BB
+BB ,BB 
+ B ,   
+PIECE 4,5,2
+   C,    
+  CC,    
+  C , C  
+  C ,CCC 
+    , C  
+PIECE 3,5,2
+   , DD
+   ,  D
+  D,  D
+ DD,  D
+DD ,   
+PIECE 2,5,2
+  , E
+ E, E
+ E, E
+EE, E
+ E, E
+PIECE 3,5,2
+F  ,   
+F  ,F  
+FFF,F  
+   ,F  
+   ,FF 
+PIECE 3,4,2
+   , GG
+ G , GG
+GGG,  G
+ G ,   
+PIECE 4,3,2
+ H  ,HHH 
+ HHH, H  
+   H, H  
+PIECE 3,5,2
+   ,I  
+I I,I  
+III,I  
+   ,I  
+   ,I  
+PIECE 3,3,2
+JJ ,J  
+ JJ,J  
+ J ,JJJ
+PIECE 4,5,2
+    , K  
+   K, K  
+  KK,KKK 
+   K,    
+   K,    
+PIECE 4,4,2
+LL  ,    
+ L  ,    
+ LL , LLL
+    , L L
+RESULT 8,8,2
+AAAAAAAA,AAAAAAAA
+AAAAAAAA,AAAAAAAA
+AAAAAAAA,AAAAAAAA
+AAAAAAAA,AAAAAAAA
+AAAAAAAA,AAAAAAAA
+AAAAAAAA,AAAAAAAA
+AAAAAAAA,AAAAAAAA
+AAAAAAAA,AAAAAAAA
+EDGE 8,8,2
+BBBBBBBB,BBBBBBBB
+B      B,B      B
+B      B,B      B
+B      B,B      B
+B      B,B      B
+B      B,B      B
+B      B,B      B
+BBBBBBBB,BBBBBBBB
+OPTIONS 1,1,0,0

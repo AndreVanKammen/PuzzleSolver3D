@@ -1,0 +1,131 @@
+PIECE 1,5,1
+A
+A
+A
+A
+A
+PIECE 2,4,1
+B 
+B 
+B 
+BB
+PIECE 2,4,1
+C 
+C 
+CC
+C 
+PIECE 3,3,1
+D  
+D  
+DDD
+PIECE 3,3,1
+EE 
+ E 
+ EE
+PIECE 2,3,2
+F ,F 
+  ,F 
+  ,FF
+PIECE 2,3,2
+ G, G
+  , G
+  ,GG
+PIECE 3,3,1
+HH 
+ HH
+  H
+PIECE 2,3,2
+I ,I 
+  ,II
+  , I
+PIECE 2,3,2
+ J, J
+  ,JJ
+  ,J 
+PIECE 2,3,2
+  ,K 
+K ,KK
+  , K
+PIECE 2,3,2
+  , L
+ L,LL
+  ,L 
+PIECE 2,3,2
+M ,  
+M ,MM
+  , M
+PIECE 2,3,2
+ N,  
+ N,NN
+  ,N 
+PIECE 2,2,2
+O ,OO
+ O, O
+PIECE 2,4,1
+P 
+P 
+PP
+ P
+PIECE 2,3,2
+  ,Q 
+  ,Q 
+ Q,QQ
+PIECE 2,3,2
+  , R
+  , R
+R ,RR
+PIECE 3,3,1
+ S 
+SSS
+ S 
+PIECE 2,3,2
+  ,T 
+T ,TT
+  ,T 
+PIECE 2,3,1
+U 
+UU
+UU
+PIECE 2,2,2
+V ,VV
+  ,VV
+PIECE 3,3,1
+WW 
+ WW
+ W 
+PIECE 2,3,2
+  ,XX
+ X, X
+  , X
+PIECE 2,3,2
+  ,YY
+Y ,Y 
+  ,Y 
+PIECE 3,3,1
+ZZZ
+ Z 
+ Z 
+PIECE 2,3,2
+0 ,00
+  ,0 
+  ,0 
+PIECE 3,2,2
+   ,111
+ 1 , 1 
+PIECE 2,3,1
+22
+ 2
+22
+RESULT 11,11,2
+           ,AAAAAAAAAAA
+           ,AAAAAAAAAAA
+  AAAAAAA  ,AAAAAAAAAAA
+  A     A  ,AAAAAAAAAAA
+  A     A  ,AAAAAAAAAAA
+  A     A  ,AAAAAAAAAAA
+  A     A  ,AAAAAAAAAAA
+  A     A  ,AAAAAAAAAAA
+  AAAAAAA  ,AAAAAAAAAAA
+           ,AAAAAAAAAAA
+           ,AAAAAAAAAAA
+OPTIONS 1,1,1,0

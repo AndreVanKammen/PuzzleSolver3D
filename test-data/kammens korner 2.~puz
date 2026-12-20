@@ -1,0 +1,442 @@
+PIECE 24,12,2
+AAAAAA            AAAAAA,AAAAAA            AAAAAA
+AAAAAA            AAAAAA,AAAAAA            AAAAAA
+AAAAAA            AAAAAA,AAAAAA  AAAAAAAA  AAAAAA
+AAAAAA            AAAAAA,AAAAAA  AAAAAAAA  AAAAAA
+AAAAAA            AAAAAA,AAAAAA  AAAAAAAA  AAAAAA
+AAAAAA            AAAAAA,AAAAAA  AAAAAAAA  AAAAAA
+AAAAAAAA        AAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAA        AAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAA        AAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAA        AAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAA            AAAAAA,AAAAAA            AAAAAA
+AAAAAA            AAAAAA,AAAAAA            AAAAAA
+PIECE 24,12,2
+BBBBBB            BBBBBB,BBBBBB            BBBBBB
+BBBBBB            BBBBBB,BBBBBB            BBBBBB
+BBBBBB            BBBBBB,BBBBBB  BBBBBBBB  BBBBBB
+BBBBBB            BBBBBB,BBBBBB  BBBBBBBB  BBBBBB
+BBBBBB            BBBBBB,BBBBBB  BBBBBBBB  BBBBBB
+BBBBBB            BBBBBB,BBBBBB  BBBBBBBB  BBBBBB
+BBBBBBBB        BBBBBBBB,BBBBBBBBBBBBBBBBBBBBBBBB
+BBBBBBBB        BBBBBBBB,BBBBBBBBBBBBBBBBBBBBBBBB
+BBBBBBBB        BBBBBBBB,BBBBBBBBBBBBBBBBBBBBBBBB
+BBBBBBBB        BBBBBBBB,BBBBBBBBBBBBBBBBBBBBBBBB
+BBBBBB            BBBBBB,BBBBBB            BBBBBB
+BBBBBB            BBBBBB,BBBBBB            BBBBBB
+PIECE 24,10,2
+CCCCCC            CCCCCC,CCCCCC  CCCCCCCC  CCCCCC
+CCCCCC            CCCCCC,CCCCCC  CCCCCCCC  CCCCCC
+CCCCCC            CCCCCC,CCCCCC  CCCCCCCC  CCCCCC
+CCCCCC            CCCCCC,CCCCCC  CCCCCCCC  CCCCCC
+CCCCCCCC        CCCCCCCC,CCCCCCCCCCCCCCCCCCCCCCCC
+CCCCCCCC        CCCCCCCC,CCCCCCCCCCCCCCCCCCCCCCCC
+CCCCCCCC        CCCCCCCC,CCCCCCCCCCCCCCCCCCCCCCCC
+CCCCCCCC        CCCCCCCC,CCCCCCCCCCCCCCCCCCCCCCCC
+CCCCCCCC        CCCCCCCC,CCCCCCCC        CCCCCCCC
+CCCCCCCC        CCCCCCCC,CCCCCCCC        CCCCCCCC
+PIECE 24,10,2
+DDDDDD            DDDDDD,DDDDDD  DDDDDDDD  DDDDDD
+DDDDDD            DDDDDD,DDDDDD  DDDDDDDD  DDDDDD
+DDDDDD            DDDDDD,DDDDDD  DDDDDDDD  DDDDDD
+DDDDDD            DDDDDD,DDDDDD  DDDDDDDD  DDDDDD
+DDDDDDDD        DDDDDDDD,DDDDDDDDDDDDDDDDDDDDDDDD
+DDDDDDDD        DDDDDDDD,DDDDDDDDDDDDDDDDDDDDDDDD
+DDDDDDDD        DDDDDDDD,DDDDDDDDDDDDDDDDDDDDDDDD
+DDDDDDDD        DDDDDDDD,DDDDDDDDDDDDDDDDDDDDDDDD
+DDDDDDDD        DDDDDDDD,DDDDDDDD        DDDDDDDD
+DDDDDDDD        DDDDDDDD,DDDDDDDD        DDDDDDDD
+PIECE 24,10,2
+EEEEEE            EEEEEE,EEEEEE  EEEEEEEE  EEEEEE
+EEEEEE            EEEEEE,EEEEEE  EEEEEEEE  EEEEEE
+EEEEEE            EEEEEE,EEEEEE  EEEEEEEE  EEEEEE
+EEEEEE            EEEEEE,EEEEEE  EEEEEEEE  EEEEEE
+EEEEEEEE        EEEEEEEE,EEEEEEEEEEEEEEEEEEEEEEEE
+EEEEEEEE        EEEEEEEE,EEEEEEEEEEEEEEEEEEEEEEEE
+EEEEEEEE        EEEEEEEE,EEEEEEEEEEEEEEEEEEEEEEEE
+EEEEEEEE        EEEEEEEE,EEEEEEEEEEEEEEEEEEEEEEEE
+EEEEEEEE        EEEEEEEE,EEEEEEEE        EEEEEEEE
+EEEEEEEE        EEEEEEEE,EEEEEEEE        EEEEEEEE
+PIECE 24,10,2
+FFFFFF            FFFFFF,FFFFFF  FFFFFFFF  FFFFFF
+FFFFFF            FFFFFF,FFFFFF  FFFFFFFF  FFFFFF
+FFFFFF            FFFFFF,FFFFFF  FFFFFFFF  FFFFFF
+FFFFFF            FFFFFF,FFFFFF  FFFFFFFF  FFFFFF
+FFFFFFFF        FFFFFFFF,FFFFFFFFFFFFFFFFFFFFFFFF
+FFFFFFFF        FFFFFFFF,FFFFFFFFFFFFFFFFFFFFFFFF
+FFFFFFFF        FFFFFFFF,FFFFFFFFFFFFFFFFFFFFFFFF
+FFFFFFFF        FFFFFFFF,FFFFFFFFFFFFFFFFFFFFFFFF
+FFFFFFFF        FFFFFFFF,FFFFFFFF        FFFFFFFF
+FFFFFFFF        FFFFFFFF,FFFFFFFF        FFFFFFFF
+PIECE 24,8,2
+GGGGGG            GGGGGG,GGGGGG  GGGGGGGG  GGGGGG
+GGGGGG            GGGGGG,GGGGGG  GGGGGGGG  GGGGGG
+GGGGGG            GGGGGG,GGGGGG  GGGGGGGG  GGGGGG
+GGGGGG            GGGGGG,GGGGGG  GGGGGGGG  GGGGGG
+GGGGGGGG        GGGGGGGG,GGGGGGGGGGGGGGGGGGGGGGGG
+GGGGGGGG        GGGGGGGG,GGGGGGGGGGGGGGGGGGGGGGGG
+GGGGGGGG        GGGGGGGG,GGGGGGGGGGGGGGGGGGGGGGGG
+GGGGGGGG        GGGGGGGG,GGGGGGGGGGGGGGGGGGGGGGGG
+PIECE 24,8,2
+HHHHHH            HHHHHH,HHHHHH  HHHHHHHH  HHHHHH
+HHHHHH            HHHHHH,HHHHHH  HHHHHHHH  HHHHHH
+HHHHHH            HHHHHH,HHHHHH  HHHHHHHH  HHHHHH
+HHHHHH            HHHHHH,HHHHHH  HHHHHHHH  HHHHHH
+HHHHHHHH        HHHHHHHH,HHHHHHHHHHHHHHHHHHHHHHHH
+HHHHHHHH        HHHHHHHH,HHHHHHHHHHHHHHHHHHHHHHHH
+HHHHHHHH        HHHHHHHH,HHHHHHHHHHHHHHHHHHHHHHHH
+HHHHHHHH        HHHHHHHH,HHHHHHHHHHHHHHHHHHHHHHHH
+PIECE 24,12,2
+                  IIIIII,                  IIIIII
+                  IIIIII,                  IIIIII
+IIIIII            IIIIII,IIIIII  IIIIIIII  IIIIII
+IIIIII            IIIIII,IIIIII  IIIIIIII  IIIIII
+IIIIII            IIIIII,IIIIII  IIIIIIII  IIIIII
+IIIIII            IIIIII,IIIIII  IIIIIIII  IIIIII
+IIIIIIII        IIIIIIII,IIIIIIIIIIIIIIIIIIIIIIII
+IIIIIIII        IIIIIIII,IIIIIIIIIIIIIIIIIIIIIIII
+IIIIIIII        IIIIIIII,IIIIIIIIIIIIIIIIIIIIIIII
+IIIIIIII        IIIIIIII,IIIIIIIIIIIIIIIIIIIIIIII
+                  IIIIII,                  IIIIII
+                  IIIIII,                  IIIIII
+PIECE 24,12,2
+                  JJJJJJ,                  JJJJJJ
+                  JJJJJJ,                  JJJJJJ
+JJJJJJ            JJJJJJ,JJJJJJ  JJJJJJJJ  JJJJJJ
+JJJJJJ            JJJJJJ,JJJJJJ  JJJJJJJJ  JJJJJJ
+JJJJJJ            JJJJJJ,JJJJJJ  JJJJJJJJ  JJJJJJ
+JJJJJJ            JJJJJJ,JJJJJJ  JJJJJJJJ  JJJJJJ
+JJJJJJJJ        JJJJJJJJ,JJJJJJJJJJJJJJJJJJJJJJJJ
+JJJJJJJJ        JJJJJJJJ,JJJJJJJJJJJJJJJJJJJJJJJJ
+JJJJJJJJ        JJJJJJJJ,JJJJJJJJJJJJJJJJJJJJJJJJ
+JJJJJJJJ        JJJJJJJJ,JJJJJJJJJJJJJJJJJJJJJJJJ
+                  JJJJJJ,                  JJJJJJ
+                  JJJJJJ,                  JJJJJJ
+PIECE 24,12,2
+KKKKKK                  ,KKKKKK                  
+KKKKKK                  ,KKKKKK                  
+KKKKKK            KKKKKK,KKKKKK  KKKKKKKK  KKKKKK
+KKKKKK            KKKKKK,KKKKKK  KKKKKKKK  KKKKKK
+KKKKKK            KKKKKK,KKKKKK  KKKKKKKK  KKKKKK
+KKKKKK            KKKKKK,KKKKKK  KKKKKKKK  KKKKKK
+KKKKKKKK        KKKKKKKK,KKKKKKKKKKKKKKKKKKKKKKKK
+KKKKKKKK        KKKKKKKK,KKKKKKKKKKKKKKKKKKKKKKKK
+KKKKKKKK        KKKKKKKK,KKKKKKKKKKKKKKKKKKKKKKKK
+KKKKKKKK        KKKKKKKK,KKKKKKKKKKKKKKKKKKKKKKKK
+KKKKKK                  ,KKKKKK                  
+KKKKKK                  ,KKKKKK                  
+PIECE 24,12,2
+LLLLLL                  ,LLLLLL                  
+LLLLLL                  ,LLLLLL                  
+LLLLLL            LLLLLL,LLLLLL  LLLLLLLL  LLLLLL
+LLLLLL            LLLLLL,LLLLLL  LLLLLLLL  LLLLLL
+LLLLLL            LLLLLL,LLLLLL  LLLLLLLL  LLLLLL
+LLLLLL            LLLLLL,LLLLLL  LLLLLLLL  LLLLLL
+LLLLLLLL        LLLLLLLL,LLLLLLLLLLLLLLLLLLLLLLLL
+LLLLLLLL        LLLLLLLL,LLLLLLLLLLLLLLLLLLLLLLLL
+LLLLLLLL        LLLLLLLL,LLLLLLLLLLLLLLLLLLLLLLLL
+LLLLLLLL        LLLLLLLL,LLLLLLLLLLLLLLLLLLLLLLLL
+LLLLLL                  ,LLLLLL                  
+LLLLLL                  ,LLLLLL                  
+RESULT 24,24,24
+                        ,                        ,                        ,                        ,                        ,                        ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,                        ,                        ,                        ,                        ,                        ,                        
+                        ,                        ,                        ,                        ,                        ,                        ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,                        ,                        ,                        ,                        ,                        ,                        
+                        ,                        ,                        ,                        ,                        ,                        ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,                        ,                        ,                        ,                        ,                        ,                        
+                        ,                        ,                        ,                        ,                        ,                        ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,                        ,                        ,                        ,                        ,                        ,                        
+                        ,                        ,                        ,                        ,                        ,                        ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,                        ,                        ,                        ,                        ,                        ,                        
+                        ,                        ,                        ,                        ,                        ,                        ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,                        ,                        ,                        ,                        ,                        ,                        
+      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      
+      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      
+      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      
+      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      
+      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      
+      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      
+      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      
+      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      
+      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      
+      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      
+      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      
+      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,AAAAAAAAAAAAAAAAAAAAAAAA,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      
+                        ,                        ,                        ,                        ,                        ,                        ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,                        ,                        ,                        ,                        ,                        ,                        
+                        ,                        ,                        ,                        ,                        ,                        ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,                        ,                        ,                        ,                        ,                        ,                        
+                        ,                        ,                        ,                        ,                        ,                        ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,                        ,                        ,                        ,                        ,                        ,                        
+                        ,                        ,                        ,                        ,                        ,                        ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,                        ,                        ,                        ,                        ,                        ,                        
+                        ,                        ,                        ,                        ,                        ,                        ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,                        ,                        ,                        ,                        ,                        ,                        
+                        ,                        ,                        ,                        ,                        ,                        ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AA        AA      ,      AAAAAAAAAAAA      ,      AAAAAAAAAAAA      ,                        ,                        ,                        ,                        ,                        ,                        
+OPTIONS 1,1,1,0
+PIECEPLACEMENTS 1,48
+3600,0
+9360,0
+3462,1
+9222,1
+3600,2
+9360,2
+3462,3
+9222,3
+3600,4
+3840,4
+150,5
+390,5
+3600,6
+3840,6
+150,7
+390,7
+3600,8
+9360,8
+3462,9
+9222,9
+3600,10
+9360,10
+3462,11
+9222,11
+3600,12
+3840,12
+150,13
+390,13
+3600,14
+3840,14
+150,15
+390,15
+150,16
+160,16
+3462,17
+3472,17
+150,18
+160,18
+3462,19
+3472,19
+150,20
+160,20
+3462,21
+3472,21
+150,22
+160,22
+3462,23
+3472,23
+PIECEPLACEMENTS 3,48
+3648,0
+9408,0
+3462,1
+9222,1
+3600,2
+9360,2
+3464,3
+9224,3
+4752,4
+4992,4
+150,5
+390,5
+3600,6
+3840,6
+152,7
+392,7
+3600,8
+9360,8
+3462,9
+9222,9
+3648,10
+9408,10
+3464,11
+9224,11
+3600,12
+3840,12
+150,13
+390,13
+4752,14
+4992,14
+152,15
+392,15
+198,16
+208,16
+4614,17
+4624,17
+150,18
+160,18
+3462,19
+3472,19
+150,20
+160,20
+4614,21
+4624,21
+198,22
+208,22
+3462,23
+3472,23
+PIECEPLACEMENTS 7,48
+3648,0
+9408,0
+3464,1
+9224,1
+3648,2
+9408,2
+3464,3
+9224,3
+4752,4
+4992,4
+152,5
+392,5
+4752,6
+4992,6
+152,7
+392,7
+3648,8
+9408,8
+3464,9
+9224,9
+3648,10
+9408,10
+3464,11
+9224,11
+4752,12
+4992,12
+152,13
+392,13
+4752,14
+4992,14
+152,15
+392,15
+198,16
+208,16
+4614,17
+4624,17
+198,18
+208,18
+4614,19
+4624,19
+198,20
+208,20
+4614,21
+4624,21
+198,22
+208,22
+4614,23
+4624,23
+PIECEPLACEMENTS 9,48
+3600,0
+9360,0
+3462,1
+9222,1
+3600,2
+9360,2
+3462,3
+9222,3
+3600,4
+3840,4
+150,5
+390,5
+3600,6
+3840,6
+150,7
+390,7
+3600,8
+9360,8
+3462,9
+9222,9
+3600,10
+9360,10
+3462,11
+9222,11
+3600,12
+3840,12
+150,13
+390,13
+3600,14
+3840,14
+150,15
+390,15
+150,16
+160,16
+3462,17
+3472,17
+150,18
+160,18
+3462,19
+3472,19
+150,20
+160,20
+3462,21
+3472,21
+150,22
+160,22
+3462,23
+3472,23
+PIECEPLACEMENTS 11,48
+3600,0
+9360,0
+3462,1
+9222,1
+3600,2
+9360,2
+3462,3
+9222,3
+3600,4
+3840,4
+150,5
+390,5
+3600,6
+3840,6
+150,7
+390,7
+3600,8
+9360,8
+3462,9
+9222,9
+3600,10
+9360,10
+3462,11
+9222,11
+3600,12
+3840,12
+150,13
+390,13
+3600,14
+3840,14
+150,15
+390,15
+150,16
+160,16
+3462,17
+3472,17
+150,18
+160,18
+3462,19
+3472,19
+150,20
+160,20
+3462,21
+3472,21
+150,22
+160,22
+3462,23
+3472,23
+ENGINEVERSION 2
+ANALYZED
+STATS 0,0,0,0,0,0,0,0
+SOLVELOG 27
+20:01:07.730 ******************************Analyzing************************
+20:01:08.170 Calculating the positions of every piece
+20:01:08.280 Piece 2 is the same as piece 1 information copied
+20:01:08.340 Piece 4 is the same as piece 3 information copied
+20:01:08.340 Piece 5 is the same as piece 3 information copied
+20:01:08.390 Piece 6 is the same as piece 3 information copied
+20:01:08.450 Piece 8 is the same as piece 7 information copied
+20:01:08.500 Piece 10 is the same as piece 9 information copied
+20:01:08.610 Piece 12 is the same as piece 11 information copied
+20:01:08.610 Completly filled puzzle
+20:01:08.890 Piece: 1  blocks:384 positions:48 
+20:01:09.600 Piece: 3  blocks:352 positions:48 
+20:01:10.430 Piece: 7  blocks:288 positions:48 
+20:01:10.590 Piece: 9  blocks:336 positions:48 
+20:01:10.760 Piece: 11 blocks:336 positions:48 
+20:01:10.920 *******************************************************************
+20:03:34.930 ******************************Analyzing************************
+20:03:35.760 Calculating the positions of every piece
+20:03:35.870 Piece 2 is the same as piece 1 information copied
+20:03:35.980 Piece 4 is the same as piece 3 information copied
+20:03:35.980 Piece 5 is the same as piece 3 information copied
+20:03:35.980 Piece 6 is the same as piece 3 information copied
+20:03:36.30 Piece 8 is the same as piece 7 information copied
+20:03:36.140 Piece 10 is the same as piece 9 information copied
+20:03:36.250 Piece 12 is the same as piece 11 information copied
+20:03:36.250 Completly filled puzzle
+20:03:36.360 *******************************************************************

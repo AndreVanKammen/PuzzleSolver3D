@@ -1,0 +1,75 @@
+PIECE 4,4,4
+AAAA,A  A,   A,AAAA
+AAAA,A  A,   A,A  A
+AAAA,   A,   A,AAAA
+AAAA,AAAA,AAAA,AAAA
+PIECE 4,4,4
+BBBB,BB B,   B,BBBB
+  BB,   B,   B,B  B
+B BB,B  B,   B,BBBB
+BBBB,BBBB,BBBB,BBBB
+PIECE 4,4,4
+CCCC,C  C,C  C,CC C
+  CC,   C,   C,CC C
+C CC,C  C,   C,CCCC
+CCCC,CCCC,CCCC,CCCC
+RESULT 6,6,6
+      ,  AAAA,  AAAA,  AAAA,  AAAA,      
+      ,  AAAA,AAAAAA,AAAAAA,AAAAAA,AAAA  
+ AAAA , AAAAA,AAAAAA,AAAAAA,AAAAAA,AAAA  
+ AAAA , AAAAA,AAAAAA,AAAAAA,AAAAAA,AAAA  
+ AAAA , AAAA ,AAAAA ,AAAAA ,AAAA  ,AAAA  
+ AAAA , AAAA , AAAA , AAAA ,      ,      
+OPTIONS 1,1,1,0
+PIECEPLACEMENTS 1,6
+38,3
+78,5
+38,8
+78,14
+13,16
+13,23
+PIECEPLACEMENTS 2,6
+38,3
+78,5
+38,8
+78,14
+13,16
+13,23
+PIECEPLACEMENTS 3,6
+38,3
+78,5
+38,8
+78,14
+13,16
+13,23
+ENGINEVERSION 2
+FINISHED
+STATS 1,1,28,0,3,0,0,0
+SOLUTION 6,6,6,5,16,13,3,38,14,78
+      ,  BBBB,  BBBB,  BBBB,  BBBB,      
+      ,  BBBB,CCCC B,CC   B,CCBCBB,CCCC  
+ AAAA , AB AB,CABCAB,CAA AB,C BCBB,CCCC  
+ AAAA , AB BB,CABCBB,CAA AB,C BBBB,CCCC  
+ AAAA , A  A ,CACCA ,CACCA ,CCCC  ,CCCC  
+ AAAA , AAAA , AAAA , AAAA ,      ,      
+0,0,0,0
+0,0,1,1,3
+1,0,0,1,2
+0,0,-41,1,1
+40,0,0,1,2
+SOLVELOG 15
+22:47:23.740 ******************************Analyzing************************
+22:47:23.740 Calculating the positions of every piece
+22:47:23.800 Empty blocks in puzzle: 12
+22:47:23.800 Piece: 1  blocks:46  positions:6  
+22:47:23.800 Piece: 2  blocks:44  positions:6  
+22:47:23.800 Piece: 3  blocks:44  positions:6  
+22:47:23.800 ******************************Start solving************************
+22:47:23.850 Memory used for bit compare 368
+22:47:23.850 ***************Solutions found
+22:47:23.850 Fitting: 1
+22:47:23.850 Not locked: 1
+22:47:23.850 After checking 28 pieces
+22:47:23.850 Backtracking 0 times
+22:47:23.850 And placing 3 pieces
+22:47:23.850 ******************************Finished solving************************

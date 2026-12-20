@@ -1,0 +1,61 @@
+Stuk 5,5,3
+     ,     ,  AA 
+     ,     ,   A 
+     ,     ,   A 
+     ,     ,   A 
+A    ,AAAAA,   AA
+Stuk 5,5,3
+     ,     ,  BB 
+     ,     ,   B 
+     ,     ,   B 
+     ,     ,   B 
+B    ,BBBBB,   BB
+Stuk 5,5,3
+     ,     ,  CC 
+     ,     ,   C 
+     ,     ,   C 
+     ,     ,   C 
+C    ,CCCCC,   CC
+Stuk 5,5,3
+D    ,DDDDD,   DD
+     ,     ,   D 
+     ,     ,   D 
+     ,     ,   D 
+     ,     ,  DD 
+Stuk 5,5,3
+E    ,EEEEE,   EE
+     ,     ,   E 
+     ,     ,   E 
+     ,     ,   E 
+     ,     ,  EE 
+Stuk 5,5,3
+F    ,FFFFF,   FF
+     ,     ,   F 
+     ,     ,   F 
+     ,     ,   F 
+     ,     ,  FF 
+Stuk 5,5,2
+G  GG,GGGGG
+   G ,     
+   G ,     
+   G ,     
+  GG ,     
+Stuk 5,5,2
+  HH ,     
+   H ,     
+   H ,     
+   H ,     
+H  HH,HHHHH
+Stuk 2,5,1
+II
+I 
+I 
+I 
+I 
+Stuk 2,5,1
+JJ
+J 
+J 
+J 
+J 
+Oplossing 0,0,0

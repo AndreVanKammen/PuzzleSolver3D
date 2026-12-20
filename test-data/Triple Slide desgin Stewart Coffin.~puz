@@ -1,0 +1,46 @@
+PIECE 8,2,2,
+AA  AAAA,AAAAAAAA
+AA   AAA,AAAAAAAA
+PIECE 8,2,2,
+BBB   BB,BBBBBBBB
+BB    BB,BBB  BBB
+PIECE 8,2,2,
+CC    CC,CCCCCCCC
+CC    CC,CCC  CCC
+PIECE 8,2,2,
+DD D DDD,DDDDDDDD
+DD D  DD,DDDDDDDD
+PIECE 8,2,2,
+EE EE EE,EEEEEEEE
+EE  E EE,EEEEEEEE
+PIECE 8,2,2,
+FF  F FF,FFFFFFFF
+FF    FF,FFFF FFF
+RESULT 8,8,8,
+        ,        ,        ,  AAAA  ,  AAAA  ,        ,        ,        
+        ,        ,        ,  AAAA  ,  AAAA  ,        ,        ,        
+   AA   ,   AA   ,   AA   ,  AAAA  ,  AAAA  ,   AA   ,   AA   ,   AA   
+   AA   ,   AA   ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,   AA   ,   AA   
+   AA   ,   AA   ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,   AA   ,   AA   
+   AA   ,   AA   ,   AA   ,  AAAA  ,  AAAA  ,   AA   ,   AA   ,   AA   
+        ,        ,        ,  AAAA  ,  AAAA  ,        ,        ,        
+        ,        ,        ,  AAAA  ,  AAAA  ,        ,        ,        
+FINISHED
+SOLUTION 8,8,8,9
+        ,        ,        ,  FFEE  ,  FFEE  ,        ,        ,        
+        ,        ,        ,  FFEE  ,  FFEE  ,        ,        ,        
+   AA   ,   AA   ,   AA   ,  FAAE  ,  FAAE  ,   AA   ,   AA   ,   AA   
+   AA   ,   AA   ,BBBAABBB,BBFAEEBB,CCF EECC,CCCCCCCC,   AA   ,   AA   
+   DD   ,   DD   ,BBBBBBBB,BBBDDEBB,CCFFEECC,CCCD CCC,   DD   ,   DD   
+   DD   ,   DD   ,   DD   ,  FDDE  ,  FDDE  ,   DD   ,   DD   ,   DD   
+        ,        ,        ,  FFEE  ,  FFEE  ,        ,        ,        
+        ,        ,        ,  FFEE  ,  FFEE  ,        ,        ,        
+5036,363,1924,0
+0,0,1,3,5,3,1
+-1,0,0,3,6,2,1
+0,0,1,3,6,3,1
+-41,0,0,1,6
+41,0,0,1,5
+0,41,0,1,4
+0,41,0,1,3
+0,0,41,1,2

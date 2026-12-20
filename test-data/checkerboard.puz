@@ -1,0 +1,599 @@
+PIECE 9,9,3
+         ,AAAAAA   ,         
+ A       ,AAAAAA   , A       
+         ,AAAAAA   ,         
+         ,AAAAAAAAA,         
+    A    ,AAAAAAAAA,    A    
+         ,AAAAAAAAA,         
+         ,   AAA   ,         
+         ,   AAA   ,         
+         ,   AAA   ,         
+PIECE 12,6,3
+            ,BBBBBBBBBBBB,            
+ B     B    ,BBBBBBBBBBBB, B     B    
+            ,BBBBBBBBBBBB,            
+            ,   BBBBBB   ,            
+    B       ,   BBBBBB   ,    B       
+            ,   BBBBBB   ,            
+PIECE 6,12,3
+      ,   CCC,      
+    C ,   CCC,    C 
+      ,   CCC,      
+      ,CCCCCC,      
+ C    ,CCCCCC, C    
+      ,CCCCCC,      
+      ,CCCCCC,      
+    C ,CCCCCC,    C 
+      ,CCCCCC,      
+      ,CCC   ,      
+ C    ,CCC   , C    
+      ,CCC   ,      
+PIECE 9,9,3
+         ,DDD      ,         
+ D       ,DDD      , D       
+         ,DDD      ,         
+         ,DDDDDD   ,         
+    D    ,DDDDDD   ,    D    
+         ,DDDDDD   ,         
+         ,DDDDDDDDD,         
+ D     D ,DDDDDDDDD, D     D 
+         ,DDDDDDDDD,         
+PIECE 9,9,3
+         ,EEEEEEEEE,         
+ E     E ,EEEEEEEEE, E     E 
+         ,EEEEEEEEE,         
+         ,EEEEEE   ,         
+    E    ,EEEEEE   ,    E    
+         ,EEEEEE   ,         
+         ,   EEE   ,         
+         ,   EEE   ,         
+         ,   EEE   ,         
+PIECE 3,3,1
+FFF
+FFF
+FFF
+PIECE 9,6,3
+         ,GGGGGGGGG,         
+    G    ,GGGGGGGGG,    G    
+         ,GGGGGGGGG,         
+         ,GGGGGGGGG,         
+ G     G ,GGGGGGGGG, G     G 
+         ,GGGGGGGGG,         
+PIECE 12,6,3
+            ,HHHHHH      ,            
+ H          ,HHHHHH      , H          
+            ,HHHHHH      ,            
+            ,HHHHHHHHHHHH,            
+    H     H ,HHHHHHHHHHHH,    H     H 
+            ,HHHHHHHHHHHH,            
+PIECE 9,9,3
+         ,III      ,         
+         ,III      ,         
+         ,III      ,         
+         ,IIIIIIIII,         
+ I     I ,IIIIIIIII, I     I 
+         ,IIIIIIIII,         
+         ,   IIIIII,         
+    I    ,   IIIIII,    I    
+         ,   IIIIII,         
+RESULT 21,21,3
+                     ,AAAAAAAAAAAAAAAAAAAAA,                     
+ A     A     A     A ,AAAAAAAAAAAAAAAAAAAAA, A     A     A     A 
+                     ,AAAAAAAAAAAAAAAAAAAAA,                     
+                     ,AAAAAAAAAAAAAAAAAAAAA,                     
+    A     A     A    ,AAAAAAAAAAAAAAAAAAAAA,    A     A     A    
+                     ,AAAAAAAAAAAAAAAAAAAAA,                     
+                     ,AAAAAAAAAAAAAAAAAAAAA,                     
+ A     A     A     A ,AAAAAAAAAAAAAAAAAAAAA, A     A     A     A 
+                     ,AAAAAAAAAAAAAAAAAAAAA,                     
+                     ,AAAAAAAAAAAAAAAAAAAAA,                     
+    A     A     A    ,AAAAAAAAAAAAAAAAAAAAA,    A     A     A    
+                     ,AAAAAAAAAAAAAAAAAAAAA,                     
+                     ,AAAAAAAAAAAAAAAAAAAAA,                     
+ A     A     A     A ,AAAAAAAAAAAAAAAAAAAAA, A     A     A     A 
+                     ,AAAAAAAAAAAAAAAAAAAAA,                     
+                     ,AAAAAAAAAAAAAAAAAAAAA,                     
+    A     A     A    ,AAAAAAAAAAAAAAAAAAAAA,    A     A     A    
+                     ,AAAAAAAAAAAAAAAAAAAAA,                     
+                     ,AAAAAAAAAAAAAAAAAAAAA,                     
+ A     A     A     A ,AAAAAAAAAAAAAAAAAAAAA, A     A     A     A 
+                     ,AAAAAAAAAAAAAAAAAAAAA,                     
+INFORMATION 1
+
+OPTIONS 1,1,1,0
+PIECEPLACEMENTS 1,36
+0,0
+6,0
+72,0
+126,0
+132,0
+138,0
+192,0
+198,0
+258,0
+6,1
+12,1
+66,1
+126,1
+132,1
+138,1
+192,1
+198,1
+258,1
+6,2
+66,2
+72,2
+126,2
+132,2
+138,2
+192,2
+258,2
+264,2
+6,3
+66,3
+72,3
+126,3
+132,3
+138,3
+198,3
+252,3
+258,3
+PIECEPLACEMENTS 2,64
+0,0
+6,0
+126,0
+132,0
+192,0
+198,0
+258,0
+318,0
+9,1
+15,1
+63,1
+69,1
+129,1
+135,1
+141,1
+195,1
+6,2
+66,2
+126,2
+132,2
+192,2
+198,2
+318,2
+324,2
+9,3
+63,3
+69,3
+75,3
+135,3
+141,3
+189,3
+195,3
+3,8
+69,8
+129,8
+135,8
+189,8
+195,8
+315,8
+321,8
+6,9
+66,9
+72,9
+78,9
+126,9
+132,9
+198,9
+204,9
+3,10
+9,10
+129,10
+135,10
+189,10
+195,10
+255,10
+321,10
+0,11
+6,11
+72,11
+78,11
+126,11
+132,11
+138,11
+198,11
+PIECEPLACEMENTS 3,40
+9,0
+15,0
+63,0
+69,0
+75,0
+129,0
+135,0
+141,0
+189,0
+195,0
+0,1
+6,1
+66,1
+126,1
+132,1
+192,1
+198,1
+258,1
+318,1
+324,1
+0,8
+6,8
+66,8
+72,8
+78,8
+126,8
+132,8
+138,8
+198,8
+204,8
+3,9
+9,9
+69,9
+129,9
+135,9
+189,9
+195,9
+255,9
+315,9
+321,9
+PIECEPLACEMENTS 4,44
+0,0
+6,0
+66,0
+72,0
+126,0
+132,0
+138,0
+198,0
+252,0
+258,0
+264,0
+0,1
+6,1
+12,1
+72,1
+126,1
+132,1
+138,1
+192,1
+198,1
+252,1
+258,1
+0,2
+6,2
+12,2
+66,2
+126,2
+132,2
+138,2
+192,2
+198,2
+258,2
+264,2
+6,3
+12,3
+66,3
+72,3
+126,3
+132,3
+138,3
+192,3
+252,3
+258,3
+264,3
+PIECEPLACEMENTS 5,80
+0,0
+6,0
+12,0
+72,0
+126,0
+132,0
+138,0
+192,0
+198,0
+258,0
+6,1
+12,1
+66,1
+126,1
+132,1
+138,1
+192,1
+198,1
+258,1
+264,1
+6,2
+66,2
+72,2
+126,2
+132,2
+138,2
+192,2
+252,2
+258,2
+264,2
+0,3
+6,3
+66,3
+72,3
+126,3
+132,3
+138,3
+198,3
+252,3
+258,3
+6,8
+66,8
+72,8
+126,8
+132,8
+138,8
+198,8
+252,8
+258,8
+264,8
+6,9
+12,9
+66,9
+72,9
+126,9
+132,9
+138,9
+192,9
+258,9
+264,9
+0,10
+6,10
+12,10
+66,10
+126,10
+132,10
+138,10
+192,10
+198,10
+258,10
+0,11
+6,11
+72,11
+126,11
+132,11
+138,11
+192,11
+198,11
+252,11
+258,11
+PIECEPLACEMENTS 6,24
+444,0
+450,0
+456,0
+504,0
+510,0
+516,0
+522,0
+570,0
+576,0
+582,0
+630,0
+636,0
+642,0
+648,0
+696,0
+702,0
+708,0
+756,0
+762,0
+768,0
+774,0
+822,0
+828,0
+834,0
+PIECEPLACEMENTS 7,44
+3,0
+9,0
+69,0
+129,0
+135,0
+189,0
+195,0
+201,0
+315,0
+321,0
+327,0
+0,1
+6,1
+72,1
+78,1
+126,1
+132,1
+138,1
+198,1
+204,1
+252,1
+258,1
+0,2
+6,2
+12,2
+126,2
+132,2
+138,2
+192,2
+198,2
+258,2
+318,2
+324,2
+9,3
+15,3
+63,3
+69,3
+129,3
+135,3
+141,3
+189,3
+195,3
+261,3
+267,3
+PIECEPLACEMENTS 8,40
+126,0
+132,0
+192,0
+198,0
+324,0
+9,1
+69,1
+135,1
+189,1
+195,1
+0,2
+126,2
+132,2
+192,2
+198,2
+9,3
+15,3
+69,3
+135,3
+195,3
+9,8
+129,8
+135,8
+189,8
+195,8
+0,9
+6,9
+72,9
+132,9
+198,9
+129,10
+135,10
+189,10
+195,10
+315,10
+6,11
+72,11
+132,11
+198,11
+204,11
+PIECEPLACEMENTS 9,56
+63,0
+69,0
+129,0
+135,0
+195,0
+201,0
+261,0
+9,1
+69,1
+129,1
+135,1
+189,1
+195,1
+255,1
+3,2
+63,2
+69,2
+129,2
+135,2
+195,2
+201,2
+9,3
+69,3
+75,3
+129,3
+135,3
+195,3
+255,3
+9,8
+69,8
+75,8
+129,8
+135,8
+189,8
+195,8
+3,9
+63,9
+69,9
+129,9
+135,9
+195,9
+261,9
+69,10
+75,10
+129,10
+135,10
+189,10
+195,10
+255,10
+3,11
+69,11
+129,11
+135,11
+195,11
+201,11
+261,11
+ENGINEVERSION 3
+FINISHED
+STATS 1,1,979745,11532,13206,0,0,0
+SOLUTION 21,21,3,10,0,0,0,6,0,15,0,126,0,132,0,648,0,315,0,324,0,201
+                     ,AAAAAABBBBBBBBBBBBCCC,                     
+ A     B     B     C ,AAAAAABBBBBBBBBBBBCCC, A     B     B     C 
+                     ,AAAAAABBBBBBBBBBBBCCC,                     
+                     ,AAAAAAAAABBBBBBCCCCCC,                     
+    A     B     C    ,AAAAAAAAABBBBBBCCCCCC,    A     B     C    
+                     ,AAAAAAAAABBBBBBCCCCCC,                     
+                     ,DDDAAAEEEEEEEEECCCCCC,                     
+ D     E     E     C ,DDDAAAEEEEEEEEECCCCCC, D     E     E     C 
+                     ,DDDAAAEEEEEEEEECCCCCC,                     
+                     ,DDDDDDEEEEEEIIICCCFFF,                     
+    D     E     C    ,DDDDDDEEEEEEIIICCCFFF,    D     E     C    
+                     ,DDDDDDEEEEEEIIICCCFFF,                     
+                     ,DDDDDDDDDEEEIIIIIIIII,                     
+ D     D     I     I ,DDDDDDDDDEEEIIIIIIIII, D     D     I     I 
+                     ,DDDDDDDDDEEEIIIIIIIII,                     
+                     ,GGGGGGGGGHHHHHHIIIIII,                     
+    G     H     I    ,GGGGGGGGGHHHHHHIIIIII,    G     H     I    
+                     ,GGGGGGGGGHHHHHHIIIIII,                     
+                     ,GGGGGGGGGHHHHHHHHHHHH,                     
+ G     G     H     H ,GGGGGGGGGHHHHHHHHHHHH, G     G     H     H 
+                     ,GGGGGGGGGHHHHHHHHHHHH,                     
+0,0,0,0
+0,0,41,1,1
+0,0,41,1,2
+0,0,41,1,3
+0,0,41,1,4
+0,0,41,1,5
+0,0,41,1,6
+0,0,41,1,7
+0,0,41,1,8
+0,0,0,0
+SOLVELOG 23
+15:34:50.570 ******************************Analyzing************************
+15:34:50.570 Calculating the positions of every piece
+15:34:50.570 Completly filled puzzle
+15:34:50.620 Piece: 1  blocks:58  positions:36 
+15:34:50.680 Piece: 2  blocks:60  positions:64 
+15:34:50.680 Piece: 3  blocks:62  positions:40 
+15:34:50.730 Piece: 4  blocks:62  positions:44 
+15:34:50.790 Piece: 5  blocks:60  positions:80 
+15:34:51.10 Piece: 6  blocks:9   positions:24 
+15:34:51.10 Piece: 7  blocks:60  positions:44 
+15:34:51.60 Piece: 8  blocks:60  positions:40 
+15:34:51.120 Piece: 9  blocks:60  positions:56 
+15:34:51.230 ******************************Start solving************************
+15:34:51.230 Memory used for bit compare 25 780
+15:34:51.500 ***************Solutions found
+15:34:51.500 Fitting: 1
+15:34:51.500 Not locked: 1
+15:34:51.500 Checking 979745 pieces
+15:34:51.500 Backtracking 11532 times
+15:34:51.500 Placing 13206 pieces
+15:34:51.500 Moving 9 pieces
+15:34:51.500 Checking 9 assemblies for movements
+15:34:51.500 ******************************Finished solving************************

@@ -1,0 +1,598 @@
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
+use puzzlesolver_core::{Int3D, VoxelGrid, MAX_DIM};
+
+use crate::icons::{glyph_button, AppIcons};
+use crate::palette::{darken_color, piece_color};
+
+#[derive(Clone, Debug)]
+pub struct EditorState {
+    pub z_layer: i16,
+    pub sym_x: bool,
+    pub sym_y: bool,
+    pub sym_z: bool,
+    pub stream_x: bool,
+    pub stream_y: bool,
+    pub stream_z: bool,
+    pub checkered: bool,
+    pub show_ghost: bool,
+    pub undo_snapshot: Option<VoxelGrid>,
+    pub undo_owner_key: String,
+    last_stroke_owner: String,
+}
+
+impl Default for EditorState {
+    fn default() -> Self {
+        Self {
+            z_layer: 0,
+            sym_x: false,
+            sym_y: false,
+            sym_z: false,
+            stream_x: false,
+            stream_y: false,
+            stream_z: false,
+            checkered: true,
+            show_ghost: true,
+            undo_snapshot: None,
+            undo_owner_key: String::new(),
+            last_stroke_owner: String::new(),
+        }
+    }
+}
+
+impl EditorState {
+    pub fn ensure_undo_snapshot(&mut self, owner_key: &str, grid: &VoxelGrid) {
+        if self.last_stroke_owner != owner_key {
+            self.undo_snapshot = Some(grid.clone());
+            self.undo_owner_key = owner_key.to_string();
+            self.last_stroke_owner = owner_key.to_string();
+        }
+    }
+
+    pub fn push_undo(&mut self, owner_key: &str, grid: &VoxelGrid) {
+        self.undo_snapshot = Some(grid.clone());
+        self.undo_owner_key = owner_key.to_string();
+        self.last_stroke_owner.clear();
+    }
+
+    pub fn can_undo(&self, owner_key: &str) -> bool {
+        self.undo_snapshot.is_some() && self.undo_owner_key == owner_key
+    }
+
+    pub fn apply_undo(&mut self, owner_key: &str, grid: &mut VoxelGrid) -> bool {
+        if self.undo_owner_key != owner_key {
+            return false;
+        }
+        if let Some(prev) = self.undo_snapshot.take() {
+            let current = grid.clone();
+            *grid = prev;
+            self.undo_snapshot = Some(current);
+            self.last_stroke_owner.clear();
+            return true;
+        }
+        false
+    }
+
+    fn apply_paint(&self, grid: &mut VoxelGrid, x: i16, y: i16, z: i16, val: u8) -> bool {
+        let mut changed = false;
+        let max = grid.max;
+
+        let mut stamp = |gx: i16, gy: i16, gz: i16| {
+            let xs = if self.sym_x { [gx, max.x - 1 - gx] } else { [gx, gx] };
+            let ys = if self.sym_y { [gy, max.y - 1 - gy] } else { [gy, gy] };
+            let zs = if self.sym_z { [gz, max.z - 1 - gz] } else { [gz, gz] };
+            for &px in &xs {
+                for &py in &ys {
+                    for &pz in &zs {
+                        if grid.in_bounds(px, py, pz) && grid.get(px, py, pz) != val {
+                            grid.set(px, py, pz, val);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        };
+
+        if self.stream_x {
+            for px in 0..max.x {
+                stamp(px, y, z);
+            }
+        }
+        if self.stream_y {
+            for py in 0..max.y {
+                stamp(x, py, z);
+            }
+        }
+        if self.stream_z {
+            for pz in 0..max.z {
+                stamp(x, y, pz);
+            }
+        }
+        stamp(x, y, z);
+        changed
+    }
+
+    fn is_highlighted(&self, max: Int3D, hx: i16, hy: i16, hz: i16, cx: i16, cy: i16, cz: i16) -> bool {
+        let match_sym = |a: i16, b: i16, m: i16, sym: bool| a == b || (sym && a == m - 1 - b);
+        if hx == cx && hy == cy && hz == cz {
+            return true;
+        }
+        if match_sym(cx, hx, max.x, self.sym_x)
+            && match_sym(cy, hy, max.y, self.sym_y)
+            && match_sym(cz, hz, max.z, self.sym_z)
+        {
+            return true;
+        }
+        if self.stream_x
+            && match_sym(cy, hy, max.y, self.sym_y)
+            && match_sym(cz, hz, max.z, self.sym_z)
+        {
+            return true;
+        }
+        if self.stream_y
+            && match_sym(cx, hx, max.x, self.sym_x)
+            && match_sym(cz, hz, max.z, self.sym_z)
+        {
+            return true;
+        }
+        if self.stream_z
+            && match_sym(cx, hx, max.x, self.sym_x)
+            && match_sym(cy, hy, max.y, self.sym_y)
+        {
+            return true;
+        }
+        false
+    }
+
+    /// Render the interactive 2D Z-layer voxel editor and tools.
+    /// Returns `true` if `grid` was modified.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        icons: &AppIcons,
+        grid: &mut VoxelGrid,
+        draw_color: u8,
+        owner_key: &str,
+        editable: bool,
+        allow_resize: bool,
+    ) -> bool {
+        let mut modified = false;
+
+        if grid.max.x <= 0 || grid.max.y <= 0 || grid.max.z <= 0 {
+            *grid = VoxelGrid::new(Int3D::new(6, 6, 6));
+        }
+
+        if self.z_layer < 0 {
+            self.z_layer = 0;
+        }
+        if self.z_layer >= grid.max.z {
+            self.z_layer = grid.max.z - 1;
+        }
+
+        // Z-layer bar
+        ui.horizontal(|ui| {
+            ui.label(format!("Layer Z: {} / {}", self.z_layer + 1, grid.max.z));
+            if ui.small_button("−").clicked() && self.z_layer > 0 {
+                self.z_layer -= 1;
+            }
+            let max_z = (grid.max.z - 1).max(0);
+            ui.add(egui::Slider::new(&mut self.z_layer, 0..=max_z).show_value(false));
+            if ui.small_button("+").clicked() && self.z_layer < max_z {
+                self.z_layer += 1;
+            }
+        });
+
+        // Interactive X×Y grid canvas
+        let avail_w = ui.available_width().max(120.0);
+        let canvas_h = (avail_w * (grid.max.y as f32 / grid.max.x.max(1) as f32))
+            .clamp(140.0, 260.0);
+        let (canvas_rect, response) =
+            ui.allocate_exact_size(Vec2::new(avail_w, canvas_h), Sense::click_and_drag());
+
+        let painter = ui.painter_at(canvas_rect);
+        painter.rect_filled(canvas_rect, 4.0, Color32::from_rgb(18, 19, 24));
+
+        let cell_size = ((canvas_rect.width() - 8.0) / grid.max.x as f32)
+            .min((canvas_rect.height() - 8.0) / grid.max.y as f32)
+            .floor()
+            .max(4.0);
+        let grid_w = cell_size * grid.max.x as f32;
+        let grid_h = cell_size * grid.max.y as f32;
+        let origin = Pos2::new(
+            canvas_rect.center().x - grid_w * 0.5,
+            canvas_rect.center().y - grid_h * 0.5,
+        );
+
+        let hovered_cell = response.hover_pos().and_then(|pos| {
+            let lx = pos.x - origin.x;
+            let ly = pos.y - origin.y;
+            if lx >= 0.0 && lx < grid_w && ly >= 0.0 && ly < grid_h {
+                Some((
+                    (lx / cell_size) as i16,
+                    (ly / cell_size) as i16,
+                    self.z_layer,
+                ))
+            } else {
+                None
+            }
+        });
+
+        // Mouse wheel scrolls Z slice when hovering grid.
+        if response.hovered() {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll.abs() > 8.0 {
+                let delta = if scroll > 0.0 { 1 } else { -1 };
+                self.z_layer = (self.z_layer + delta).clamp(0, grid.max.z - 1);
+            }
+        }
+
+        // Paint / erase handling.
+        if editable {
+            let primary_down = response.is_pointer_button_down_on()
+                && ui.input(|i| i.pointer.primary_down());
+            let secondary_down = response.is_pointer_button_down_on()
+                && ui.input(|i| i.pointer.secondary_down());
+
+            if (primary_down || secondary_down) && hovered_cell.is_some() {
+                let (cx, cy, cz) = hovered_cell.unwrap();
+                let val = if primary_down { draw_color } else { 0 };
+                self.ensure_undo_snapshot(owner_key, grid);
+                if self.apply_paint(grid, cx, cy, cz, val) {
+                    modified = true;
+                }
+            } else if !primary_down && !secondary_down {
+                self.last_stroke_owner.clear();
+            }
+        }
+
+        // Draw cells.
+        for y in 0..grid.max.y {
+            for x in 0..grid.max.x {
+                let rect = Rect::from_min_size(
+                    Pos2::new(origin.x + x as f32 * cell_size, origin.y + y as f32 * cell_size),
+                    Vec2::splat(cell_size),
+                );
+                let v = grid.get(x, y, self.z_layer);
+                let fill = if v != 0 {
+                    let base = piece_color(v);
+                    if self.checkered && ((self.z_layer + x + y) & 1) == 1 {
+                        darken_color(base, 2)
+                    } else {
+                        base
+                    }
+                } else if self.show_ghost {
+                    let v1 = grid.get(x, y, self.z_layer + 1);
+                    let v2 = grid.get(x, y, self.z_layer + 2);
+                    if v1 != 0 {
+                        darken_color(piece_color(v1), 11)
+                    } else if v2 != 0 {
+                        darken_color(piece_color(v2), 18)
+                    } else {
+                        Color32::from_rgb(28, 30, 38)
+                    }
+                } else {
+                    Color32::from_rgb(28, 30, 38)
+                };
+
+                painter.rect_filled(rect, 0.0, fill);
+                let border = if v != 0 {
+                    Color32::from_rgba_unmultiplied(0, 0, 0, 90)
+                } else {
+                    Color32::from_rgb(65, 70, 82)
+                };
+                painter.rect_stroke(
+                    rect,
+                    0.0,
+                    Stroke::new(0.8, border),
+                    StrokeKind::Inside,
+                );
+
+                if editable {
+                    if let Some((hx, hy, hz)) = hovered_cell {
+                        if self.is_highlighted(grid.max, hx, hy, hz, x, y, self.z_layer) {
+                            painter.rect_stroke(
+                                rect.shrink(1.0),
+                                0.0,
+                                Stroke::new(1.5, Color32::from_rgb(255, 230, 120)),
+                                StrokeKind::Inside,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // Caption row
+        ui.horizontal(|ui| {
+            if let Some((hx, hy, hz)) = hovered_cell {
+                ui.weak(format!("({}, {}, {})", hx + 1, hy + 1, hz + 1));
+            } else {
+                ui.weak("LMB: draw  RMB: erase");
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.weak(format!("{} voxels", grid.count_nonzero()));
+            });
+        });
+
+        ui.separator();
+
+        if !editable {
+            ui.weak("Read-only (clear solver results to edit).");
+            return false;
+        }
+
+        // Size controls
+        if allow_resize {
+            ui.label(egui::RichText::new("Dimensions").strong());
+            let mut sx = grid.max.x;
+            let mut sy = grid.max.y;
+            let mut sz = grid.max.z;
+            let max_d = MAX_DIM as i16;
+            let mut changed = false;
+
+            egui::Grid::new("editor_dims_grid")
+                .num_columns(6)
+                .spacing([6.0, 4.0])
+                .show(ui, |ui| {
+                    ui.label("X:");
+                    changed |= ui
+                        .add_sized([46.0, 22.0], egui::DragValue::new(&mut sx).range(1..=max_d))
+                        .changed();
+                    ui.label("Y:");
+                    changed |= ui
+                        .add_sized([46.0, 22.0], egui::DragValue::new(&mut sy).range(1..=max_d))
+                        .changed();
+                    ui.label("Z:");
+                    changed |= ui
+                        .add_sized([46.0, 22.0], egui::DragValue::new(&mut sz).range(1..=max_d))
+                        .changed();
+                    ui.end_row();
+                });
+
+            if changed {
+                self.push_undo(owner_key, grid);
+                *grid = grid.resized(Int3D::new(sx, sy, sz));
+                self.z_layer = self.z_layer.min(sz - 1);
+                modified = true;
+            }
+            ui.add_space(4.0);
+        }
+
+        // Drawing symmetry & stream toggles with original Delphi glyphs
+        let tool_sz = Vec2::new(40.0, 32.0);
+        egui::Grid::new("editor_sym_grid")
+            .num_columns(4)
+            .spacing([6.0, 4.0])
+            .show(ui, |ui| {
+                ui.label("Sym:");
+                if glyph_button(ui, icons.sym_x.as_ref(), tool_sz, "X", self.sym_x, true)
+                    .on_hover_text("Symmetry along X axis")
+                    .clicked()
+                {
+                    self.sym_x = !self.sym_x;
+                }
+                if glyph_button(ui, icons.sym_y.as_ref(), tool_sz, "Y", self.sym_y, true)
+                    .on_hover_text("Symmetry along Y axis")
+                    .clicked()
+                {
+                    self.sym_y = !self.sym_y;
+                }
+                if glyph_button(ui, icons.sym_z.as_ref(), tool_sz, "Z", self.sym_z, true)
+                    .on_hover_text("Symmetry along Z axis")
+                    .clicked()
+                {
+                    self.sym_z = !self.sym_z;
+                }
+                ui.end_row();
+
+                ui.label("Line:");
+                if glyph_button(ui, icons.stream_x.as_ref(), tool_sz, "X", self.stream_x, true)
+                    .on_hover_text("Fill line along X axis")
+                    .clicked()
+                {
+                    self.stream_x = !self.stream_x;
+                }
+                if glyph_button(ui, icons.stream_y.as_ref(), tool_sz, "Y", self.stream_y, true)
+                    .on_hover_text("Fill line along Y axis")
+                    .clicked()
+                {
+                    self.stream_y = !self.stream_y;
+                }
+                if glyph_button(ui, icons.stream_z.as_ref(), tool_sz, "Z", self.stream_z, true)
+                    .on_hover_text("Fill line along Z axis")
+                    .clicked()
+                {
+                    self.stream_z = !self.stream_z;
+                }
+                ui.end_row();
+            });
+
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.checkered, "Checkered");
+            ui.checkbox(&mut self.show_ghost, "Ghost Z+1/Z+2");
+        });
+
+        ui.add_space(4.0);
+
+        // Transform controls matching original PuzzEditFrame icons & axis alignment
+        ui.label(egui::RichText::new("Transform").strong());
+        let pair_btn = Vec2::new(28.0, 26.0);
+        let pair_gap = 3.0;
+        let mirror_btn = Vec2::new(pair_btn.x * 2.0 + pair_gap, 24.0);
+
+        let mut move_delta: Option<(i16, i16, i16)> = None;
+        let mut rot_idx: Option<u8> = None;
+        let mut mirror_axis: Option<u8> = None;
+
+        egui::Grid::new("editor_transform_grid")
+            .num_columns(4)
+            .spacing([8.0, 5.0])
+            .show(ui, |ui| {
+                // Header row
+                ui.label("");
+                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                    ui.weak("X");
+                });
+                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                    ui.weak("Y");
+                });
+                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                    ui.weak("Z");
+                });
+                ui.end_row();
+
+                // Move row
+                ui.label("Move:");
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = pair_gap;
+                    if glyph_button(ui, icons.move_left.as_ref(), pair_btn, "−X", false, true)
+                        .on_hover_text("Move −X (left)")
+                        .clicked()
+                    {
+                        move_delta = Some((-1, 0, 0));
+                    }
+                    if glyph_button(ui, icons.move_right.as_ref(), pair_btn, "+X", false, true)
+                        .on_hover_text("Move +X (right)")
+                        .clicked()
+                    {
+                        move_delta = Some((1, 0, 0));
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = pair_gap;
+                    if glyph_button(ui, icons.move_up.as_ref(), pair_btn, "−Y", false, true)
+                        .on_hover_text("Move −Y (up)")
+                        .clicked()
+                    {
+                        move_delta = Some((0, -1, 0));
+                    }
+                    if glyph_button(ui, icons.move_down.as_ref(), pair_btn, "+Y", false, true)
+                        .on_hover_text("Move +Y (down)")
+                        .clicked()
+                    {
+                        move_delta = Some((0, 1, 0));
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = pair_gap;
+                    if glyph_button(ui, icons.move_front.as_ref(), pair_btn, "−Z", false, true)
+                        .on_hover_text("Move −Z (front)")
+                        .clicked()
+                    {
+                        move_delta = Some((0, 0, -1));
+                    }
+                    if glyph_button(ui, icons.move_back.as_ref(), pair_btn, "+Z", false, true)
+                        .on_hover_text("Move +Z (back)")
+                        .clicked()
+                    {
+                        move_delta = Some((0, 0, 1));
+                    }
+                });
+                ui.end_row();
+
+                // Rotate row
+                ui.label("Rotate:");
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = pair_gap;
+                    if glyph_button(ui, icons.rot_x_up.as_ref(), pair_btn, "X+", false, true)
+                        .on_hover_text("Rotate X+")
+                        .clicked()
+                    {
+                        rot_idx = Some(12);
+                    }
+                    if glyph_button(ui, icons.rot_x_down.as_ref(), pair_btn, "X−", false, true)
+                        .on_hover_text("Rotate X−")
+                        .clicked()
+                    {
+                        rot_idx = Some(4);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = pair_gap;
+                    if glyph_button(ui, icons.rot_y_left.as_ref(), pair_btn, "Y−", false, true)
+                        .on_hover_text("Rotate Y−")
+                        .clicked()
+                    {
+                        rot_idx = Some(16);
+                    }
+                    if glyph_button(ui, icons.rot_y_right.as_ref(), pair_btn, "Y+", false, true)
+                        .on_hover_text("Rotate Y+")
+                        .clicked()
+                    {
+                        rot_idx = Some(22);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = pair_gap;
+                    if glyph_button(ui, icons.rot_z_left.as_ref(), pair_btn, "Z−", false, true)
+                        .on_hover_text("Rotate Z−")
+                        .clicked()
+                    {
+                        rot_idx = Some(3);
+                    }
+                    if glyph_button(ui, icons.rot_z_right.as_ref(), pair_btn, "Z+", false, true)
+                        .on_hover_text("Rotate Z+")
+                        .clicked()
+                    {
+                        rot_idx = Some(1);
+                    }
+                });
+                ui.end_row();
+
+                // Mirror row
+                ui.label("Mirror:");
+                if glyph_button(ui, icons.mirror_x.as_ref(), mirror_btn, "X", false, true)
+                    .on_hover_text("Mirror along X axis")
+                    .clicked()
+                {
+                    mirror_axis = Some(0);
+                }
+                if glyph_button(ui, icons.mirror_y.as_ref(), mirror_btn, "Y", false, true)
+                    .on_hover_text("Mirror along Y axis")
+                    .clicked()
+                {
+                    mirror_axis = Some(1);
+                }
+                if glyph_button(ui, icons.mirror_z.as_ref(), mirror_btn, "Z", false, true)
+                    .on_hover_text("Mirror along Z axis")
+                    .clicked()
+                {
+                    mirror_axis = Some(2);
+                }
+                ui.end_row();
+            });
+
+        if let Some((dx, dy, dz)) = move_delta {
+            self.push_undo(owner_key, grid);
+            *grid = grid.moved(dx, dy, dz);
+            modified = true;
+        }
+        if let Some(r) = rot_idx {
+            self.push_undo(owner_key, grid);
+            *grid = grid.rotated(r);
+            self.z_layer = self.z_layer.min(grid.max.z - 1);
+            modified = true;
+        }
+        if let Some(axis) = mirror_axis {
+            self.push_undo(owner_key, grid);
+            *grid = grid.mirrored(axis);
+            modified = true;
+        }
+
+        ui.add_space(4.0);
+        if ui
+            .add_sized([ui.available_width().min(120.0), 24.0], egui::Button::new("Trim empty space"))
+            .on_hover_text("Remove empty outer layers around the shape")
+            .clicked()
+        {
+            self.push_undo(owner_key, grid);
+            if grid.trim() {
+                self.z_layer = self.z_layer.min(grid.max.z - 1);
+                modified = true;
+            }
+        }
+
+        modified
+    }
+}

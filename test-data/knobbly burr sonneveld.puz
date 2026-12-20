@@ -1,0 +1,123 @@
+PIECE 5,3,3
+  AAA,     ,     
+  A A,     ,AAA  
+  AAA,  A  ,  A  
+PIECE 5,3,3
+  BBB,     ,     
+  B B,     ,BBB  
+  BBB,  B  ,  B  
+PIECE 5,3,3
+  CCC,     ,     
+  C C,     ,CCC  
+  CCC,  C  ,  C  
+PIECE 3,3,5
+D  ,D  ,DDD,   ,   
+D  ,   ,D D,  D,  D
+D  ,D  ,D  ,   ,   
+PIECE 3,3,5
+E  ,E  ,EEE,   ,   
+E  ,   ,E E,  E,  E
+E  ,E  ,E  ,   ,   
+PIECE 3,3,5
+F  ,F  ,FFF,   ,   
+F  ,   ,F F,  F,  F
+F  ,F  ,F  ,   ,   
+RESULT 7,7,7
+       ,       ,       ,   A   ,       ,       ,       
+       ,       ,  AAA  ,  AAA  ,  AAA  ,       ,       
+       ,  AAA  , AAAAA , AAAAA , AAAAA ,  AAA  ,       
+   A   ,  AAA  , AAAAA ,AAAAAAA, AAAAA ,  AAA  ,   A   
+       ,  AAA  , AAAAA , AAAAA , AAAAA ,  AAA  ,       
+       ,       ,  AAA  ,  AAA  ,  AAA  ,       ,       
+       ,       ,       ,   A   ,       ,       ,       
+OPTIONS 1,1,1,0
+PIECEPLACEMENTS 1,24
+63,0
+51,1
+65,2
+65,3
+119,4
+23,5
+121,6
+121,7
+161,8
+163,9
+163,10
+149,11
+105,12
+107,13
+107,14
+9,15
+113,16
+99,17
+15,18
+113,19
+115,20
+115,21
+17,22
+101,23
+PIECEPLACEMENTS 4,24
+113,0
+107,1
+115,2
+121,3
+99,4
+51,5
+101,6
+149,7
+15,8
+23,9
+17,10
+9,11
+113,12
+163,13
+115,14
+65,15
+163,16
+107,17
+65,18
+121,19
+161,20
+119,21
+63,22
+105,23
+ENGINEVERSION 3
+FINISHED
+STATS 1,240,13641,2277,3570,0,0,0
+SOLUTION 7,7,7,8,22,17,12,105,9,163,19,121,5,51,0,113
+       ,       ,       ,   E   ,       ,       ,       
+       ,       ,  BBB  ,  BEB  ,  BBB  ,       ,       
+       ,  EEE  , FB EA , F EEA , FFF A ,  CCC  ,       
+   A   ,  EAE  , FBA A ,BBB DDD, F FDA ,  CFC  ,   F   
+       ,  EEE  , F AAA , FCC A , FC DA ,  CCC  ,       
+       ,       ,  DDD  ,  DCD  ,  DDD  ,       ,       
+       ,       ,       ,   C   ,       ,       ,       
+0,0,0,0
+0,0,1,3,1,3,4
+0,14,0,3,1,4,5
+-41,0,0,1,4
+0,0,40,1,1
+0,0,41,1,5
+0,0,40,1,3
+41,0,0,1,2
+SOLVELOG 20
+23:24:32.10 ******************************Analyzing************************
+23:24:32.10 Calculating the positions of every piece
+23:24:32.10 Piece 2 is the same as piece 1 information copied
+23:24:32.10 Piece 3 is the same as piece 1 information copied
+23:24:32.10 Piece 5 is the same as piece 4 information copied
+23:24:32.10 Piece 6 is the same as piece 4 information copied
+23:24:32.10 Empty blocks in puzzle: 9
+23:24:32.10 Piece: 1  blocks:13  positions:24 
+23:24:32.10 Piece: 4  blocks:13  positions:24 
+23:24:32.10 ******************************Start solving************************
+23:24:32.10 Memory used for bit compare 964
+23:24:32.230 ***************Solutions found
+23:24:32.230 Fitting: 240
+23:24:32.230 Not locked: 1
+23:24:32.230 Checking 13641 pieces
+23:24:32.230 Backtracking 2277 times
+23:24:32.230 Placing 3570 pieces
+23:24:32.230 Moving 414 pieces
+23:24:32.230 Checking 472 assemblies for movements
+23:24:32.230 ******************************Finished solving************************

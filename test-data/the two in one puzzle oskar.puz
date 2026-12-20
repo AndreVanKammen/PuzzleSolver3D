@@ -1,0 +1,131 @@
+PIECE 2,9,2,
+AA,AA
+AA,AA
+AA,AA
+  ,AA
+  ,AA
+AA,AA
+  ,AA
+  ,AA
+AA,AA
+PIECE 2,9,2,
+BB,BB
+BB,BB
+BB,BB
+  ,BB
+  ,BB
+BB,BB
+  ,BB
+  ,BB
+BB,BB
+PIECE 2,9,2,
+CC,CC
+CC,CC
+CC,CC
+  ,CC
+  ,CC
+CC,CC
+  ,CC
+  ,CC
+CC,CC
+PIECE 2,9,2,
+DD,DD
+DD,DD
+  ,DD
+  ,DD
+DD,DD
+DD,  
+DD,  
+DD,DD
+DD,DD
+PIECE 2,9,2,
+EE,EE
+EE,EE
+  ,EE
+  ,EE
+EE,EE
+EE,  
+EE,  
+EE,EE
+EE,EE
+PIECE 2,9,2,
+FF,FF
+FF,FF
+  ,FF
+  ,FF
+FF,FF
+FF,  
+FF,  
+FF,FF
+FF,FF
+PIECE 2,9,2,
+GG,GG
+GG,GG
+G ,G 
+G ,G 
+GG,GG
+GG,GG
+  ,GG
+  ,GG
+GG,GG
+PIECE 2,9,2,
+HH,HH
+HH,HH
+H ,H 
+H ,H 
+HH,HH
+HH,HH
+  ,HH
+  ,HH
+HH,HH
+PIECE 2,9,2,
+II,II
+II,II
+  ,II
+  ,II
+II,II
+II,II
+I ,I 
+I ,I 
+II,II
+PIECE 2,9,2,
+JJ,JJ
+JJ,JJ
+  ,JJ
+  ,JJ
+J ,J 
+J ,J 
+JJ,JJ
+JJ,JJ
+JJ,JJ
+PIECE 2,9,2,
+KK,KK
+KK,KK
+K ,K 
+K ,K 
+  ,KK
+  ,KK
+KK,KK
+KK,KK
+KK,KK
+PIECE 2,9,2,
+LL,LL
+LL,LL
+L ,L 
+L ,L 
+  ,LL
+  ,LL
+LL,LL
+LL,LL
+LL,LL
+RESULT 9,9,9,
+         ,  AA     ,  AA     ,     AA  ,  AA AA  ,  AA     ,     AA  ,     AA  ,         
+         ,  AA     ,  AA     ,     AA  ,  AA AA  ,AAAAAAAAA,AAAAAAAAA,     AA  ,         
+ AA AA   , AAAAA   , AAAAA   , AA AAA  , AAAAAA  ,AAAAAAAAA,AAAAAAAAA, AA AAA  , AA AA   
+ AA AA   , AAAAA   ,AAAAAAAAA,AAAAAAAAA, AAAAAA  , AAAAA   , AA AAA  , AA AAA  , AA AA   
+         ,  AA     ,AAAAAAAAA,AAAAAAAAA,  AA AA  ,AAAAAAAAA,AAAAAAAAA,     AA  ,         
+   AA AA ,  AAA AA ,  AAA AA ,   AA AA ,  AAAAAA ,AAAAAAAAA,AAAAAAAAA,   AAAAA ,   AA AA 
+   AA AA ,  AAA AA ,AAAAAAAAA,AAAAAAAAA,  AAAAAA ,  AAA AA ,   AAAAA ,   AAAAA ,   AA AA 
+         ,  AA     ,AAAAAAAAA,AAAAAAAAA,  AA AA  ,  AA     ,     AA  ,     AA  ,         
+         ,  AA     ,  AA     ,     AA  ,  AA AA  ,  AA     ,     AA  ,     AA  ,         
+FINISHED

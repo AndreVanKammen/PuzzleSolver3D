@@ -1,0 +1,76 @@
+PIECE 8,2,2,
+AA AAAAA,AAAAAAAA
+AA   AAA,AAA  AAA
+PIECE 8,2,2,
+BBBB BBB,BBBB BBB
+BBBBBB B,BBBBBB B
+PIECE 8,2,2,
+CCC CCCC,CCCCCCCC
+C    CCC,C    CCC
+PIECE 8,2,2,
+DD DD DD,DDDDDDDD
+DD    DD,DDD  DDD
+PIECE 8,2,2,
+EEE  EEE,EEEEEEEE
+EE    EE,EE    EE
+PIECE 8,2,2,
+FFF  FFF,FFFFFFFF
+FF    FF,FF    FF
+PIECE 8,2,2,
+GGGGGGGG,GGGGGGGG
+GG    GG,GGG   GG
+PIECE 8,2,2,
+HH    HH,HHHHHHHH
+HH   HHH,HHH  HHH
+PIECE 8,2,2,
+II   III,III  III
+II    II,IIIIIIII
+RESULT 8,8,8,
+        ,        ,        , AAAAAA , AAAAAA ,        ,        ,        
+        ,        ,        , AAAAAA , AAAAAA ,        ,        ,        
+  AAAA  ,  AAAA  ,  AAAA  , AAAAAA , AAAAAA ,  AAAA  ,  AAAA  ,  AAAA  
+  AAAA  ,  AAAA  ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,  AAAA  ,  AAAA  
+  AAAA  ,  AAAA  ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,  AAAA  ,  AAAA  
+  AAAA  ,  AAAA  ,  AAAA  , AAAAAA , AAAAAA ,  AAAA  ,  AAAA  ,  AAAA  
+        ,        ,        , AAAAAA , AAAAAA ,        ,        ,        
+        ,        ,        , AAAAAA , AAAAAA ,        ,        ,        
+FINISHED
+SOLUTION 8,8,8,10
+        ,        ,        , EEAADD , EEAADD ,        ,        ,        
+        ,        ,        , EEAADD , EEAADD ,        ,        ,        
+  GGII  ,  GGII  ,  GGII  , EGGAID , EGGAID ,  GGII  ,  GGII  ,  GGII  
+  GGII  ,  GGII  ,CCCCICCC,CCCAADDC,BEBBBBBB,BBBGBBBB,  GGII  ,  GGII  
+  HHFF  ,  HHFF  ,CCCCCCCC,CCCAADDC,BEBBBBBB,BBBHBBBB,  HHFF  ,  HHFF  
+  HHFF  ,  HHFF  ,  HHFF  , EHAAFD , EHAAFD ,  HHFF  ,  HHFF  ,  HHFF  
+        ,        ,        , EEAADD , EEAADD ,        ,        ,        
+        ,        ,        , EEAADD , EEAADD ,        ,        ,        
+0,0,0,0
+2,0,0,5,9,3,1,4,6
+0,0,-41,1,5
+0,41,0,1,8
+0,-41,0,1,7
+41,0,0,1,2
+0,41,0,1,1
+-41,0,0,1,6
+0,41,0,1,3
+-41,0,0,1,9
+SOLUTION 8,8,8,11
+        ,        ,        , EEDDAA , EEDDAA ,        ,        ,        
+        ,        ,        , EEDDAA , EEDDAA ,        ,        ,        
+  IIGG  ,  IIGG  ,  IIGG  , EIDGGA , EIDGGA ,  IIGG  ,  IIGG  ,  IIGG  
+  IIGG  ,  IIGG  ,CCCCGCCC,CCCDDAAC,BEBBBBBB,BBBIBBBB,  IIGG  ,  IIGG  
+  HHFF  ,  HHFF  ,CCCCCCCC,CCCDDAAC,BEBBBBBB,BBBHBBBB,  HHFF  ,  HHFF  
+  HHFF  ,  HHFF  ,  HHFF  , EHDFAA , EHDFAA ,  HHFF  ,  HHFF  ,  HHFF  
+        ,        ,        , EEDDAA , EEDDAA ,        ,        ,        
+        ,        ,        , EEDDAA , EEDDAA ,        ,        ,        
+0,0,0,0
+-2,0,0,4,9,2,5,8
+0,0,-41,1,5
+0,-41,0,1,9
+0,41,0,1,8
+41,0,0,1,2
+0,0,1,1,4
+-41,0,0,1,4
+0,41,0,1,6
+0,41,0,1,3
+-41,0,0,1,7

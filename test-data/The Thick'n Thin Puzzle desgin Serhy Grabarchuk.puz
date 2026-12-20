@@ -1,0 +1,40 @@
+PIECE 5,4,2,
+     ,AAA  
+  AAA,AAA  
+  AAA,AAA  
+  AAA,     
+PIECE 5,5,2,
+     ,BBB  
+     ,BBB  
+  BBB,BBB  
+  BBB,     
+  BBB,     
+PIECE 4,4,2,
+    ,CCC 
+ CCC,CCC 
+ CCC,CCC 
+ CCC,    
+PIECE 5,4,2,
+     ,DDD D
+    D,DD DD
+DD DD,D    
+D DDD,     
+RESULT 12,6,2,
+            , AAAAAA     
+            , AAAAAA     
+AAAAAAAAAAAA, AAAAAA     
+AAAAAAAAAAAA,    AAAAAA  
+AAAAAAAAAAAA,    AAAAAA  
+            ,    AAAAAA  
+FINISHED
+SOLUTION 12,6,2,4
+            , DDDBBB     
+            , DDDBBB     
+DDDCCCBBBAAA, DDDBBB     
+DDDCCCBBBAAA,    CCCAAA  
+DDDCCCBBBAAA,    CCCAAA  
+            ,    CCCAAA  
+0,0,0,0
+0,0,41,1,4
+0,41,0,1,3
+0,0,-41,1,2

@@ -1,0 +1,179 @@
+PIECE 8,2,2
+AA  AAAA,AAAAAAAA
+AA AAAAA,AAAAAAAA
+PIECE 8,2,2
+BB    BB,BBBBBBBB
+BB    BB,BBB  BBB
+PIECE 8,2,2
+CCC   CC,CCCCCCCC
+CCCC  CC,CCCCCCCC
+PIECE 8,2,2
+DDDD  DD,DDDDDDDD
+DD    DD,DDD  DDD
+PIECE 8,2,2
+EE EEEEE,EEEEEEEE
+EE   EEE,EEE  EEE
+PIECE 8,2,2
+FF    FF,FFFFFFFF
+FF    FF,FFFF FFF
+RESULT 8,8,8
+        ,        ,        ,  AAAA  ,  AAAA  ,        ,        ,        
+        ,        ,        ,  AAAA  ,  AAAA  ,        ,        ,        
+   AA   ,   AA   ,   AA   ,  AAAA  ,  AAAA  ,   AA   ,   AA   ,   AA   
+   AA   ,   AA   ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,   AA   ,   AA   
+   AA   ,   AA   ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,   AA   ,   AA   
+   AA   ,   AA   ,   AA   ,  AAAA  ,  AAAA  ,   AA   ,   AA   ,   AA   
+        ,        ,        ,  AAAA  ,  AAAA  ,        ,        ,        
+        ,        ,        ,  AAAA  ,  AAAA  ,        ,        ,        
+OPTIONS 1,1,1,0
+PIECEPLACEMENTS 1,12
+280,0
+280,2
+19,5
+19,7
+152,8
+152,10
+35,13
+35,15
+196,17
+196,19
+194,21
+194,23
+PIECEPLACEMENTS 2,12
+280,0
+280,2
+19,5
+19,7
+152,8
+152,10
+35,13
+35,15
+196,17
+196,19
+194,21
+194,23
+PIECEPLACEMENTS 3,12
+280,0
+280,2
+19,5
+19,7
+152,8
+152,10
+35,13
+35,15
+196,17
+196,19
+194,21
+194,23
+PIECEPLACEMENTS 4,12
+280,0
+280,2
+19,5
+19,7
+152,8
+152,10
+35,13
+35,15
+196,17
+196,19
+194,21
+194,23
+PIECEPLACEMENTS 5,12
+280,0
+280,2
+19,5
+19,7
+152,8
+152,10
+35,13
+35,15
+196,17
+196,19
+194,21
+194,23
+PIECEPLACEMENTS 6,12
+280,0
+280,2
+19,5
+19,7
+152,8
+152,10
+35,13
+35,15
+196,17
+196,19
+194,21
+194,23
+ENGINEVERSION 2
+FINISHED
+STATS 3,4,1099,34,72,0,0,0
+SOLUTION 8,8,8,7,15,35,0,280,17,196,8,152,7,19,23,194
+        ,        ,        ,  FFCC  ,  FFCC  ,        ,        ,        
+        ,        ,        ,  FFCC  ,  FFCC  ,        ,        ,        
+   EE   ,   EE   ,   EE   ,  FECC  ,  FECC  ,   EE   ,   EE   ,   EE   
+   EE   ,   EE   ,DDDEEDDD,DDFE CDD,BBFECCBB,BBBBBBBB,   EE   ,   EE   
+   AA   ,   AA   ,DDDDDDDD,DDDDACDD,BBFAACBB,BBBAABBB,   AA   ,   AA   
+   AA   ,   AA   ,   AA   ,  FAAC  ,  FAAC  ,   AA   ,   AA   ,   AA   
+        ,        ,        ,  FFCC  ,  FFCC  ,        ,        ,        
+        ,        ,        ,  FFCC  ,  FFCC  ,        ,        ,        
+0,0,0,0
+0,0,-3,2,1,4
+0,41,0,1,2
+41,0,0,1,3
+0,0,41,1,5
+0,-41,0,1,4
+0,0,44,1,1
+SOLUTION 8,8,8,8,17,196,0,280,23,194,5,19,15,35,8,152
+        ,        ,        ,  CCAA  ,  CCAA  ,        ,        ,        
+        ,        ,        ,  CCAA  ,  CCAA  ,        ,        ,        
+   DD   ,   DD   ,   DD   ,  CCDA  ,  CCDA  ,   DD   ,   DD   ,   DD   
+   DD   ,   DD   ,FFFFDFFF,FFCCDAFF,BBC AABB,BBBBBBBB,   DD   ,   DD   
+   EE   ,   EE   ,FFFFFFFF,FFCEAAFF,BBCEAABB,BBBEEBBB,   EE   ,   EE   
+   EE   ,   EE   ,   EE   ,  CEAA  ,  CEAA  ,   EE   ,   EE   ,   EE   
+        ,        ,        ,  CCAA  ,  CCAA  ,        ,        ,        
+        ,        ,        ,  CCAA  ,  CCAA  ,        ,        ,        
+0,0,0,0
+0,-1,0,2,1,4
+0,0,41,1,2
+0,-3,0,2,1,4
+0,0,41,1,3
+-41,0,0,1,4
+0,0,41,1,1
+0,41,0,1,5
+SOLUTION 8,8,8,9,19,196,0,280,13,35,8,152,7,19,23,194
+        ,        ,        ,  FFAA  ,  FFAA  ,        ,        ,        
+        ,        ,        ,  FFAA  ,  FFAA  ,        ,        ,        
+   EE   ,   EE   ,   EE   ,  FEAA  ,  FEAA  ,   EE   ,   EE   ,   EE   
+   EE   ,   EE   ,DDDEEDDD,DDFEAADD,BBFEAABB,BBBBBBBB,   EE   ,   EE   
+   CC   ,   CC   ,DDDDDDDD,DDDDAADD,BBFC ABB,BBBCCBBB,   CC   ,   CC   
+   CC   ,   CC   ,   CC   ,  FCCA  ,  FCCA  ,   CC   ,   CC   ,   CC   
+        ,        ,        ,  FFAA  ,  FFAA  ,        ,        ,        
+        ,        ,        ,  FFAA  ,  FFAA  ,        ,        ,        
+0,0,0,0
+0,0,1,3,1,2,5
+1,0,0,3,1,2,3
+0,1,0,2,1,3
+0,0,-41,1,4
+-41,0,0,1,6
+-42,0,0,1,3
+0,40,0,1,1
+0,41,0,1,2
+SOLVELOG 18
+22:44:44.790 ******************************Analyzing************************
+22:44:44.790 Calculating the positions of every piece
+22:44:44.790 Empty blocks in puzzle: 1
+22:44:44.840 Piece: 1  blocks:29  positions:12 
+22:44:44.840 Piece: 2  blocks:22  positions:12 
+22:44:44.840 Piece: 3  blocks:27  positions:12 
+22:44:44.840 Piece: 4  blocks:24  positions:12 
+22:44:44.840 Piece: 5  blocks:26  positions:12 
+22:44:44.840 Piece: 6  blocks:23  positions:12 
+22:44:44.840 ******************************Start solving************************
+22:44:44.900 Memory used for bit compare 1.712
+22:44:44.950 ***************Solutions found
+22:44:44.950 Fitting: 4
+22:44:44.950 Not locked: 3
+22:44:44.950 After checking 1099 pieces
+22:44:44.950 Backtracking 34 times
+22:44:44.950 And placing 72 pieces
+22:44:44.950 ******************************Finished solving************************

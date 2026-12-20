@@ -1,0 +1,63 @@
+Stuk 2,8,2
+AA,AA
+AA,AA
+  ,AA
+A ,AA
+ A, A
+  ,AA
+AA,AA
+AA,AA
+Stuk 2,8,2
+BB,BB
+BB,BB
+BB,B 
+ B,  
+ B,  
+BB,B 
+BB,BB
+BB,BB
+Stuk 2,8,2
+CC,CC
+CC,CC
+CC,C 
+  ,C 
+ C,C 
+CC,CC
+CC,CC
+CC,CC
+Stuk 2,8,2
+DD,DD
+DD,DD
+DD,  
+ D,  
+DD,  
+DD,  
+DD,DD
+DD,DD
+Stuk 2,8,4
+  ,EE,EE,  
+  ,EE,EE,  
+  ,E ,EE,  
+  ,  ,E ,  
+  ,  ,EE,  
+  ,E ,EE,  
+  ,EE,EE,  
+  ,EE,EE,  
+Stuk 2,8,2
+FF,FF
+FF,FF
+F ,F 
+F ,  
+F ,  
+F ,F 
+FF,FF
+FF,FF
+Oplossing 8,8,8
+        ,        ,   GG   ,   GG   ,   GG   ,   GG   ,        ,        
+        ,        ,   GG   ,   GG   ,   GG   ,   GG   ,        ,        
+        ,        ,   GG   ,GGGGGGGG,GGGGGGGG,   GG   ,        ,        
+  GGGG  ,  GGGG  ,  GGGG  ,GGGGGGGG,GGGGGGGG,  GGGG  ,  GGGG  ,  GGGG  
+  GGGG  ,  GGGG  ,  GGGG  ,GGGGGGGG,GGGGGGGG,  GGGG  ,  GGGG  ,  GGGG  
+        ,        ,   GG   ,GGGGGGGG,GGGGGGGG,   GG   ,        ,        
+        ,        ,   GG   ,   GG   ,   GG   ,   GG   ,        ,        
+        ,        ,   GG   ,   GG   ,   GG   ,   GG   ,        ,        

@@ -1,0 +1,72 @@
+PIECE 6,2,2,
+AA   A,AAAAAA
+A    A,AA  AA
+PIECE 6,2,2,
+B    B,BBBBBB
+B    B,BB BBB
+PIECE 6,2,2,
+CC   C,CCCCCC
+C    C,CC  CC
+PIECE 6,2,2,
+D    D,DDDDDD
+D    D,DDD DD
+PIECE 6,2,2,
+E EE E,EEEEEE
+E EE E,EE  EE
+PIECE 6,2,2,
+F F FF,FFFFFF
+F   FF,FFFFFF
+RESULT 6,6,6,
+      ,      , AAAA , AAAA ,      ,      
+  AA  ,  AA  , AAAA , AAAA ,  AA  ,  AA  
+  AA  ,AAAAAA,AAAAAA,AAAAAA,AAAAAA,  AA  
+  AA  ,AAAAAA,AAAAAA,AAAAAA,AAAAAA,  AA  
+  AA  ,  AA  , AAAA , AAAA ,  AA  ,  AA  
+      ,      , AAAA , AAAA ,      ,      
+FINISHED
+SOLUTION 6,6,6,16
+      ,      , EEFF , EEFF ,      ,      
+  BB  ,  BB  , EBBF , EB F ,  BB  ,  BB  
+  BB  ,DDDDDD,DEEFFD,AAE FA,AAAAAA,  BB  
+  CC  ,DDCDDD,DEE FD,A E FA,AA  AA,  CC  
+  CC  ,  CC  , ECFF , ECFF ,  CC  ,  CC  
+      ,      , EEFF , EEFF ,      ,      
+0,0,0,0
+0,1,0,1,1
+0,0,-1,1,2
+0,-2,0,1,6
+0,0,1,1,2
+0,-1,0,1,1
+0,0,-1,1,3
+0,1,0,1,4
+0,0,1,2,1,2
+0,41,0,1,1
+0,0,-1,1,2
+0,-1,0,1,4
+41,0,0,1,3
+0,41,0,1,4
+41,0,0,1,6
+-41,0,0,1,5
+SOLUTION 6,6,6,16
+      ,      , DDCC , DDCC ,      ,      
+  EE  ,  EE  , DECC , DE C ,  EE  ,  EE  
+  EE  ,BBBBBB,BDEECB,AAEE A,AAAAAA,  EE  
+  FF  ,BBB BB,BDF CB,AD   A,AAFFAA,  FF  
+  FF  ,  FF  , DFFC , DFFC ,  FF  ,  FF  
+      ,      , DDCC , DDCC ,      ,      
+0,0,0,0
+0,0,1,1,3
+-1,0,0,1,2
+0,0,-2,1,6
+1,0,0,1,2
+0,0,-1,1,3
+-1,0,0,1,1
+0,0,1,1,4
+1,0,0,2,3,2
+0,0,41,1,3
+-1,0,0,1,2
+0,0,-1,1,4
+0,41,0,1,1
+0,0,41,1,4
+0,41,0,1,6
+0,-41,0,1,5

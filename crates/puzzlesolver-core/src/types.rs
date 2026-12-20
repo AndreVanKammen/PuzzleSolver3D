@@ -1,0 +1,829 @@
+use std::collections::HashSet;
+
+/// Legacy engine constants from `PuzzDef.pas`.
+pub const OUT_OF_PUZ_POS: i16 = 41;
+pub const SOLVE_ENGINE_VERSION: i32 = 3;
+pub const MAX_MOVES_PER_PIECE: usize = 10_000;
+pub const MAX_SOLUTION_STEPS_TOTAL: usize = 250;
+pub const MAX_PLACEMENTS: usize = 2_000;
+pub const MAX_PIECES: usize = 32;
+pub const MAX_DIM: usize = 24;
+pub const MAX_DATA_SIZE: usize = MAX_DIM * MAX_DIM * MAX_DIM;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Int3D {
+    pub x: i16,
+    pub y: i16,
+    pub z: i16,
+}
+
+impl Int3D {
+    pub const ZERO: Int3D = Int3D { x: 0, y: 0, z: 0 };
+
+    #[inline]
+    pub const fn new(x: i16, y: i16, z: i16) -> Self {
+        Self { x, y, z }
+    }
+
+    #[inline]
+    pub fn add(self, other: Int3D) -> Int3D {
+        Int3D::new(self.x + other.x, self.y + other.y, self.z + other.z)
+    }
+
+    #[inline]
+    pub fn sub(self, other: Int3D) -> Int3D {
+        Int3D::new(self.x - other.x, self.y - other.y, self.z - other.z)
+    }
+}
+
+/// 3D voxel grid stored in row-major X-fastest layout:
+/// `offset(x, y, z) = max.x * (max.y * z + y) + x`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct VoxelGrid {
+    pub max: Int3D,
+    pub data: Vec<u8>,
+}
+
+impl VoxelGrid {
+    pub fn new(max: Int3D) -> Self {
+        let len = Self::calc_size(max);
+        Self {
+            max,
+            data: vec![0; len],
+        }
+    }
+
+    #[inline]
+    pub fn calc_size(max: Int3D) -> usize {
+        if max.x <= 0 || max.y <= 0 || max.z <= 0 {
+            0
+        } else {
+            (max.x as usize) * (max.y as usize) * (max.z as usize)
+        }
+    }
+
+    #[inline]
+    pub fn data_size(&self) -> usize {
+        self.data.len()
+    }
+
+    #[inline]
+    pub fn in_bounds(&self, x: i16, y: i16, z: i16) -> bool {
+        x >= 0 && x < self.max.x && y >= 0 && y < self.max.y && z >= 0 && z < self.max.z
+    }
+
+    #[inline]
+    pub fn offset(&self, x: i16, y: i16, z: i16) -> usize {
+        offset_for_max(self.max, Int3D::new(x, y, z))
+    }
+
+    #[inline]
+    pub fn get(&self, x: i16, y: i16, z: i16) -> u8 {
+        if self.in_bounds(x, y, z) {
+            self.data[self.offset(x, y, z)]
+        } else {
+            0
+        }
+    }
+
+    #[inline]
+    pub fn set(&mut self, x: i16, y: i16, z: i16, value: u8) {
+        if self.in_bounds(x, y, z) {
+            let idx = self.offset(x, y, z);
+            self.data[idx] = value;
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.data.fill(0);
+    }
+
+    pub fn force_color(&mut self, color: u8) {
+        if color != 0 {
+            for v in &mut self.data {
+                if *v != 0 {
+                    *v = color;
+                }
+            }
+        }
+    }
+
+    pub fn count_nonzero(&self) -> usize {
+        self.data.iter().filter(|&&v| v != 0).count()
+    }
+
+    /// Rotate the grid by one of the 24 proper octahedral orientations (`0..24`).
+    pub fn rotated(&self, rot: u8) -> VoxelGrid {
+        let (_, new_max) = do_rot(rot, Int3D::ZERO, self.max);
+        let mut out = VoxelGrid::new(new_max);
+        for x in 0..self.max.x {
+            for y in 0..self.max.y {
+                for z in 0..self.max.z {
+                    let v = self.data[offset_for_max(self.max, Int3D::new(x, y, z))];
+                    if v != 0 {
+                        let (np, _) = do_rot(rot, Int3D::new(x, y, z), self.max);
+                        if out.in_bounds(np.x, np.y, np.z) {
+                            let dst = offset_for_max(out.max, np);
+                            out.data[dst] = v;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Mirror along `axis` (`0 = X`, `1 = Y`, `2 = Z`).
+    pub fn mirrored(&self, axis: u8) -> VoxelGrid {
+        let mut out = VoxelGrid::new(self.max);
+        for x in 0..self.max.x {
+            for y in 0..self.max.y {
+                for z in 0..self.max.z {
+                    let v = self.data[offset_for_max(self.max, Int3D::new(x, y, z))];
+                    if v != 0 {
+                        let np = match axis {
+                            0 => Int3D::new(self.max.x - x - 1, y, z),
+                            1 => Int3D::new(x, self.max.y - y - 1, z),
+                            2 => Int3D::new(x, y, self.max.z - z - 1),
+                            _ => Int3D::new(x, y, z),
+                        };
+                        let dst = offset_for_max(out.max, np);
+                        out.data[dst] = v;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Translate voxels by `(dx, dy, dz)`, clipping outside bounds.
+    pub fn moved(&self, dx: i16, dy: i16, dz: i16) -> VoxelGrid {
+        let mut out = VoxelGrid::new(self.max);
+        for x in 0..self.max.x {
+            for y in 0..self.max.y {
+                for z in 0..self.max.z {
+                    let v = self.data[offset_for_max(self.max, Int3D::new(x, y, z))];
+                    if v != 0 {
+                        out.set(x + dx, y + dy, z + dz, v);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Resize grid to `new_max`, preserving overlapping voxels.
+    pub fn resized(&self, new_max: Int3D) -> VoxelGrid {
+        let mut out = VoxelGrid::new(new_max);
+        for x in 0..self.max.x.min(new_max.x) {
+            for y in 0..self.max.y.min(new_max.y) {
+                for z in 0..self.max.z.min(new_max.z) {
+                    out.set(x, y, z, self.get(x, y, z));
+                }
+            }
+        }
+        out
+    }
+
+    /// Trim empty outer bounding planes. Returns `false` if the grid is empty.
+    pub fn trim(&mut self) -> bool {
+        let mut found = false;
+        let mut min_p = self.max;
+        let mut max_p = Int3D::ZERO;
+
+        for x in 0..self.max.x {
+            for y in 0..self.max.y {
+                for z in 0..self.max.z {
+                    if self.get(x, y, z) != 0 {
+                        found = true;
+                        min_p.x = min_p.x.min(x);
+                        min_p.y = min_p.y.min(y);
+                        min_p.z = min_p.z.min(z);
+                        max_p.x = max_p.x.max(x);
+                        max_p.y = max_p.y.max(y);
+                        max_p.z = max_p.z.max(z);
+                    }
+                }
+            }
+        }
+
+        if !found {
+            return false;
+        }
+
+        let new_max = Int3D::new(
+            max_p.x - min_p.x + 1,
+            max_p.y - min_p.y + 1,
+            max_p.z - min_p.z + 1,
+        );
+        let mut trimmed = VoxelGrid::new(new_max);
+        for x in 0..new_max.x {
+            for y in 0..new_max.y {
+                for z in 0..new_max.z {
+                    let v = self.get(x + min_p.x, y + min_p.y, z + min_p.z);
+                    trimmed.set(x, y, z, v);
+                }
+            }
+        }
+        *self = trimmed;
+        true
+    }
+
+    /// Count 6-connected non-zero voxel components (`Count3DObjectFragments`).
+    pub fn count_fragments(&self) -> usize {
+        let mut visited = vec![false; self.data.len()];
+        let mut stack = Vec::new();
+        let mut count = 0usize;
+
+        for x in 0..self.max.x {
+            for y in 0..self.max.y {
+                for z in 0..self.max.z {
+                    let idx = self.offset(x, y, z);
+                    if self.data[idx] != 0 && !visited[idx] {
+                        count += 1;
+                        visited[idx] = true;
+                        stack.push(Int3D::new(x, y, z));
+                        while let Some(p) = stack.pop() {
+                            const DIRS: [(i16, i16, i16); 6] = [
+                                (1, 0, 0),
+                                (-1, 0, 0),
+                                (0, 1, 0),
+                                (0, -1, 0),
+                                (0, 0, 1),
+                                (0, 0, -1),
+                            ];
+                            for (dx, dy, dz) in DIRS {
+                                let (nx, ny, nz) = (p.x + dx, p.y + dy, p.z + dz);
+                                if self.in_bounds(nx, ny, nz) {
+                                    let nidx = self.offset(nx, ny, nz);
+                                    if self.data[nidx] != 0 && !visited[nidx] {
+                                        visited[nidx] = true;
+                                        stack.push(Int3D::new(nx, ny, nz));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        count
+    }
+
+    /// Auto-generate default `EdgeObj` shell from `ResultObj` (`TPuzzle.SetDefaultEdgeObj`).
+    pub fn default_edge_grid(&self, first_last_only: bool) -> VoxelGrid {
+        let mut edge = VoxelGrid::new(self.max);
+        let size = edge.data.len();
+        let stride_x = self.max.x as usize;
+        let stride_xy = (self.max.x as usize) * (self.max.y as usize);
+
+        let mut add_rand = |off: usize| {
+            if off < size {
+                edge.data[off] = 2;
+            }
+        };
+
+        // Sweep X
+        for z in 0..self.max.z {
+            for y in 0..self.max.y {
+                let mut prev = 0u8;
+                let mut first: Option<usize> = None;
+                let mut last: Option<usize> = None;
+                for x in 0..self.max.x {
+                    let p = offset_for_max(self.max, Int3D::new(x, y, z));
+                    let cur = self.data[p];
+                    if prev != 0 && cur == 0 {
+                        if first_last_only {
+                            if first.is_none() {
+                                first = Some(p - 1);
+                            }
+                            last = Some(p - 1);
+                        } else {
+                            add_rand(p - 1);
+                        }
+                    }
+                    if cur != 0 {
+                        if prev == 0 {
+                            if first_last_only {
+                                if first.is_none() {
+                                    first = Some(p);
+                                }
+                                last = Some(p);
+                            } else {
+                                add_rand(p);
+                            }
+                        }
+                        if x == self.max.x - 1 {
+                            if first_last_only {
+                                if first.is_none() {
+                                    first = Some(p);
+                                }
+                                last = Some(p);
+                            } else {
+                                add_rand(p);
+                            }
+                        }
+                    }
+                    prev = cur;
+                }
+                if first_last_only {
+                    if let Some(f) = first {
+                        add_rand(f);
+                    }
+                    if let Some(l) = last {
+                        add_rand(l);
+                    }
+                }
+            }
+        }
+
+        // Sweep Y
+        for z in 0..self.max.z {
+            for x in 0..self.max.x {
+                let mut prev = 0u8;
+                let mut first: Option<usize> = None;
+                let mut last: Option<usize> = None;
+                for y in 0..self.max.y {
+                    let p = offset_for_max(self.max, Int3D::new(x, y, z));
+                    let cur = self.data[p];
+                    if prev != 0 && cur == 0 {
+                        let off = p - stride_x;
+                        if first_last_only {
+                            if first.is_none() {
+                                first = Some(off);
+                            }
+                            last = Some(off);
+                        } else {
+                            add_rand(off);
+                        }
+                    }
+                    if cur != 0 {
+                        if prev == 0 {
+                            if first_last_only {
+                                if first.is_none() {
+                                    first = Some(p);
+                                }
+                                last = Some(p);
+                            } else {
+                                add_rand(p);
+                            }
+                        }
+                        if y == self.max.y - 1 {
+                            if first_last_only {
+                                if first.is_none() {
+                                    first = Some(p);
+                                }
+                                last = Some(p);
+                            } else {
+                                add_rand(p);
+                            }
+                        }
+                    }
+                    prev = cur;
+                }
+                if first_last_only {
+                    if let Some(f) = first {
+                        add_rand(f);
+                    }
+                    if let Some(l) = last {
+                        add_rand(l);
+                    }
+                }
+            }
+        }
+
+        // Sweep Z
+        for y in 0..self.max.y {
+            for x in 0..self.max.x {
+                let mut prev = 0u8;
+                let mut first: Option<usize> = None;
+                let mut last: Option<usize> = None;
+                for z in 0..self.max.z {
+                    let p = offset_for_max(self.max, Int3D::new(x, y, z));
+                    let cur = self.data[p];
+                    if prev != 0 && cur == 0 {
+                        let off = p - stride_xy;
+                        if first_last_only {
+                            if first.is_none() {
+                                first = Some(off);
+                            }
+                            last = Some(off);
+                        } else {
+                            add_rand(off);
+                        }
+                    }
+                    if cur != 0 {
+                        if prev == 0 {
+                            if first_last_only {
+                                if first.is_none() {
+                                    first = Some(p);
+                                }
+                                last = Some(p);
+                            } else {
+                                add_rand(p);
+                            }
+                        }
+                        if z == self.max.z - 1 {
+                            if first_last_only {
+                                if first.is_none() {
+                                    first = Some(p);
+                                }
+                                last = Some(p);
+                            } else {
+                                add_rand(p);
+                            }
+                        }
+                    }
+                    prev = cur;
+                }
+                if first_last_only {
+                    if let Some(f) = first {
+                        add_rand(f);
+                    }
+                    if let Some(l) = last {
+                        add_rand(l);
+                    }
+                }
+            }
+        }
+
+        edge
+    }
+}
+
+#[inline]
+pub fn offset_for_max(max: Int3D, p: Int3D) -> usize {
+    let mx = max.x as usize;
+    let my = max.y as usize;
+    mx * (my * (p.z as usize) + (p.y as usize)) + (p.x as usize)
+}
+
+#[inline]
+pub fn xyz_from_offset(max: Int3D, offset: usize) -> Int3D {
+    let mx = max.x as usize;
+    let my = max.y as usize;
+    let x = offset % mx;
+    let rem = offset / mx;
+    let y = rem % my;
+    let z = rem / my;
+    Int3D::new(x as i16, y as i16, z as i16)
+}
+
+/// Exact 24-orientation proper octahedral rotation matching `DoRot` in `Alg/AKTypes.pas:314-364`.
+///
+/// Returns `(rotated_coord, rotated_max)` for `rot in 0..24`.
+pub fn do_rot(rot: u8, input: Int3D, max: Int3D) -> (Int3D, Int3D) {
+    #[inline]
+    fn rot90(k: u8, xi: i16, yi: i16, xm: i16, ym: i16) -> (i16, i16, i16, i16) {
+        match k {
+            0 => (xi, yi, xm, ym),
+            1 => (ym - 1 - yi, xi, ym, xm),
+            2 => (xm - 1 - xi, ym - 1 - yi, xm, ym),
+            3 => (yi, xm - 1 - xi, ym, xm),
+            _ => unreachable!(),
+        }
+    }
+
+    debug_assert!(rot < 24, "rotation index must be in 0..24, got {rot}");
+    let mut r = rot;
+    if r > 19 {
+        r += 4;
+    }
+
+    let (mut mx, mut my, mut mz) = (max.x, max.y, max.z);
+    let (ox, oy);
+    (ox, oy, mx, my) = rot90(r % 4, input.x, input.y, mx, my);
+    let oz = input.z;
+
+    r /= 4;
+    let (iy, iz);
+    (iy, iz, my, mz) = rot90(r % 4, oy, oz, my, mz);
+    let ix = ox;
+
+    r /= 4;
+    let (oz2, ox2);
+    (oz2, ox2, mz, mx) = rot90(r % 4, iz, ix, mz, mx);
+    let oy2 = iy;
+
+    (Int3D::new(ox2, oy2, oz2), Int3D::new(mx, my, mz))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PiecePlacement {
+    pub offset: u16,
+    pub rotation: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ShiftEntry {
+    pub delta: Int3D,
+    pub pieces: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PuzzleSolution {
+    pub grid: VoxelGrid,
+    /// Placement per 0-based piece index (`rotation == 255` or empty indicates unavailable metadata).
+    pub placements: Vec<PiecePlacement>,
+    /// Relative shift steps starting with `(0,0,0, [])`.
+    pub shifts: Vec<ShiftEntry>,
+    /// Cumulative piece positions derived from `shifts` (`positions[step][piece_idx]`).
+    pub positions: Vec<[Int3D; MAX_PIECES]>,
+}
+
+impl PuzzleSolution {
+    pub fn new(grid: VoxelGrid, placements: Vec<PiecePlacement>, shifts: Vec<ShiftEntry>) -> Self {
+        let mut sol = Self {
+            grid,
+            placements,
+            shifts,
+            positions: Vec::new(),
+        };
+        sol.make_positions_from_shifts();
+        sol
+    }
+
+    pub fn has_placement_metadata(&self) -> bool {
+        !self.placements.is_empty() && self.placements[0].rotation != 255
+    }
+
+    pub fn make_positions_from_shifts(&mut self) {
+        self.positions.clear();
+        if self.shifts.is_empty() {
+            return;
+        }
+        self.positions.reserve(self.shifts.len());
+        self.positions.push([Int3D::ZERO; MAX_PIECES]);
+        for t in 1..self.shifts.len() {
+            let mut cur = self.positions[t - 1];
+            let sh = &self.shifts[t];
+            for &piece_nr in &sh.pieces {
+                if piece_nr >= 1 && (piece_nr as usize) <= MAX_PIECES {
+                    let idx = (piece_nr - 1) as usize;
+                    cur[idx] = cur[idx].add(sh.delta);
+                }
+            }
+            self.positions.push(cur);
+        }
+    }
+
+    /// Shift-level summary string matching `TPuzzleSolution.GetOplInfoStr`.
+    pub fn shift_level_string(&self) -> String {
+        let mut out = String::new();
+        let mut last = 0usize;
+        for (i, sh) in self.shifts.iter().enumerate().skip(1) {
+            if sh.delta.x.abs() > 30 || sh.delta.y.abs() > 30 || sh.delta.z.abs() > 30 {
+                if !out.is_empty() {
+                    out.push('-');
+                }
+                out.push_str(&(i - last).to_string());
+                last = i;
+            }
+        }
+        out
+    }
+}
+
+/// Checks whether two solved grids are identical up to a bijection of piece indices (`1..=MAX_PIECES`).
+pub fn same_object_up_to_relabeling(a: &VoxelGrid, b: &VoxelGrid) -> bool {
+    if a.max != b.max || a.data.len() != b.data.len() {
+        return false;
+    }
+    let mut fwd = [0u8; MAX_PIECES + 1];
+    let mut rev = [0u8; MAX_PIECES + 1];
+
+    for (&va, &vb) in a.data.iter().zip(b.data.iter()) {
+        if va > 0 && (va as usize) <= MAX_PIECES {
+            if vb == 0 || (vb as usize) > MAX_PIECES {
+                return false;
+            }
+            let fa = fwd[va as usize];
+            let rb = rev[vb as usize];
+            if fa == 0 && rb == 0 {
+                fwd[va as usize] = vb;
+                rev[vb as usize] = va;
+            } else if fa != vb || rb != va {
+                return false;
+            }
+        } else if vb > 0 && (vb as usize) <= MAX_PIECES {
+            return false;
+        }
+    }
+    true
+}
+
+/// Checks whether `candidate` matches any existing solution under any of the 48 octahedral
+/// symmetries (24 proper rotations × optional Y-axis mirror), up to piece relabeling.
+pub fn is_duplicate_solution(existing: &[PuzzleSolution], candidate: &VoxelGrid) -> bool {
+    if existing.is_empty() {
+        return false;
+    }
+    for rot in 0..24u8 {
+        let rotated = candidate.rotated(rot);
+        if rotated.max != candidate.max {
+            continue;
+        }
+        if existing
+            .iter()
+            .any(|sol| same_object_up_to_relabeling(&sol.grid, &rotated))
+        {
+            return true;
+        }
+        let mirrored = rotated.mirrored(1);
+        if existing
+            .iter()
+            .any(|sol| same_object_up_to_relabeling(&sol.grid, &mirrored))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SolveOptions {
+    pub outer_limits: bool,
+    pub disassemble: bool,
+    pub allow_doubles: bool,
+    pub save_solutions: bool,
+    pub scan_for_placement: bool,
+}
+
+impl Default for SolveOptions {
+    fn default() -> Self {
+        Self {
+            outer_limits: true,
+            disassemble: true,
+            allow_doubles: false,
+            save_solutions: true,
+            scan_for_placement: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PuzzleStats {
+    pub solutions_disassembled: i64,
+    pub solutions_assembled: i64,
+    pub total_piece_checked: u64,
+    pub total_piece_backtrack: u64,
+    pub total_piece_fit: u64,
+    pub progress: i32,
+    pub recurse_progress: [usize; MAX_PIECES],
+    pub recurse_count_to: [usize; MAX_PIECES],
+    pub msecs_left: u64,
+    pub msecs_elapsed: u64,
+    pub total_piece_moved: u64,
+    pub total_puzzle_move_check: u64,
+}
+
+impl Default for PuzzleStats {
+    fn default() -> Self {
+        Self {
+            solutions_disassembled: 0,
+            solutions_assembled: 0,
+            total_piece_checked: 0,
+            total_piece_backtrack: 0,
+            total_piece_fit: 0,
+            progress: 0,
+            recurse_progress: [0; MAX_PIECES],
+            recurse_count_to: [0; MAX_PIECES],
+            msecs_left: 0,
+            msecs_elapsed: 0,
+            total_piece_moved: 0,
+            total_puzzle_move_check: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Puzzle {
+    pub pieces: Vec<VoxelGrid>,
+    pub result: VoxelGrid,
+    pub edge: VoxelGrid,
+    pub edge_edited: bool,
+    pub options: SolveOptions,
+    pub piece_placements: [Option<Vec<PiecePlacement>>; MAX_PIECES],
+    pub engine_version: Option<i32>,
+    pub solve_analyzed: bool,
+    pub solve_started: bool,
+    pub solve_finished: bool,
+    pub stats: PuzzleStats,
+    pub solutions: Vec<PuzzleSolution>,
+    pub info: Vec<String>,
+    pub solve_log: Vec<String>,
+}
+
+impl Default for Puzzle {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Puzzle {
+    pub fn new() -> Self {
+        Self {
+            pieces: Vec::new(),
+            result: VoxelGrid::default(),
+            edge: VoxelGrid::default(),
+            edge_edited: false,
+            options: SolveOptions::default(),
+            piece_placements: std::array::from_fn(|_| None),
+            engine_version: None,
+            solve_analyzed: false,
+            solve_started: false,
+            solve_finished: false,
+            stats: PuzzleStats::default(),
+            solutions: Vec::new(),
+            info: Vec::new(),
+            solve_log: Vec::new(),
+        }
+    }
+
+    pub fn ensure_edge_grid(&mut self) {
+        if !self.edge_edited {
+            self.edge = self.result.default_edge_grid(false);
+        }
+    }
+}
+
+/// Returns the number of unique proper rotation matrices produced by `do_rot(0..24)`.
+pub fn count_unique_rotations() -> usize {
+    let mut seen = HashSet::new();
+    let probe = Int3D::new(10, 20, 30);
+    for r in 0..24u8 {
+        let (o, _) = do_rot(r, Int3D::ZERO, probe);
+        let (ex, _) = do_rot(r, Int3D::new(1, 0, 0), probe);
+        let (ey, _) = do_rot(r, Int3D::new(0, 1, 0), probe);
+        let (ez, _) = do_rot(r, Int3D::new(0, 0, 1), probe);
+        let m = (
+            (ex.x - o.x, ex.y - o.y, ex.z - o.z),
+            (ey.x - o.x, ey.y - o.y, ey.z - o.z),
+            (ez.x - o.x, ez.y - o.y, ez.z - o.z),
+        );
+        seen.insert(m);
+    }
+    seen.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn do_rot_has_24_unique_proper_rotations() {
+        assert_eq!(count_unique_rotations(), 24);
+        let probe = Int3D::new(10, 20, 30);
+        for r in 0..24u8 {
+            let (o, _) = do_rot(r, Int3D::ZERO, probe);
+            let (ex, _) = do_rot(r, Int3D::new(1, 0, 0), probe);
+            let (ey, _) = do_rot(r, Int3D::new(0, 1, 0), probe);
+            let (ez, _) = do_rot(r, Int3D::new(0, 0, 1), probe);
+            let c0 = [ex.x - o.x, ex.y - o.y, ex.z - o.z];
+            let c1 = [ey.x - o.x, ey.y - o.y, ey.z - o.z];
+            let c2 = [ez.x - o.x, ez.y - o.y, ez.z - o.z];
+            let det = (c0[0] as i32) * ((c1[1] * c2[2] - c1[2] * c2[1]) as i32)
+                - (c1[0] as i32) * ((c0[1] * c2[2] - c0[2] * c2[1]) as i32)
+                + (c2[0] as i32) * ((c0[1] * c1[2] - c0[2] * c1[1]) as i32);
+            assert_eq!(det, 1, "rotation {r} must have det=+1, got {det}");
+        }
+    }
+
+    #[test]
+    fn do_rot_matches_spec_samples() {
+        let m = Int3D::new(3, 5, 7);
+        assert_eq!(do_rot(0, Int3D::new(1, 2, 3), m), (Int3D::new(1, 2, 3), Int3D::new(3, 5, 7)));
+        assert_eq!(do_rot(1, Int3D::new(1, 2, 3), m), (Int3D::new(2, 1, 3), Int3D::new(5, 3, 7)));
+        assert_eq!(do_rot(4, Int3D::new(1, 2, 3), m), (Int3D::new(1, 3, 2), Int3D::new(3, 7, 5)));
+        assert_eq!(do_rot(16, Int3D::new(1, 2, 3), m), (Int3D::new(3, 2, 1), Int3D::new(7, 5, 3)));
+        assert_eq!(do_rot(20, Int3D::new(1, 2, 3), m), (Int3D::new(3, 2, 1), Int3D::new(7, 5, 3)));
+        assert_eq!(do_rot(23, Int3D::new(1, 2, 3), m), (Int3D::new(3, 1, 2), Int3D::new(7, 3, 5)));
+    }
+
+    #[test]
+    fn trim_and_fragments() {
+        let mut g = VoxelGrid::new(Int3D::new(5, 5, 5));
+        g.set(1, 2, 3, 1);
+        g.set(2, 2, 3, 1);
+        g.set(4, 4, 4, 1);
+        assert_eq!(g.count_fragments(), 2);
+        assert!(g.trim());
+        assert_eq!(g.max, Int3D::new(4, 3, 2));
+        assert_eq!(g.get(0, 0, 0), 1);
+        assert_eq!(g.get(1, 0, 0), 1);
+        assert_eq!(g.get(3, 2, 1), 1);
+    }
+
+    #[test]
+    fn offset_roundtrip() {
+        let m = Int3D::new(7, 5, 9);
+        for z in 0..m.z {
+            for y in 0..m.y {
+                for x in 0..m.x {
+                    let p = Int3D::new(x, y, z);
+                    assert_eq!(xyz_from_offset(m, offset_for_max(m, p)), p);
+                }
+            }
+        }
+    }
+}

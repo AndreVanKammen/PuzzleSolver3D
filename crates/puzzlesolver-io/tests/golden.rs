@@ -1,0 +1,115 @@
+use std::path::PathBuf;
+
+use puzzlesolver_core::{analyze_puzzle, disassemble_solution, solve_puzzle};
+use puzzlesolver_io::parse_puz_file;
+
+fn test_data_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("test-data")
+        .join(name)
+}
+
+fn verify_golden(file_name: &str) {
+    let puzzle = parse_puz_file(test_data_path(file_name))
+        .unwrap_or_else(|e| panic!("failed to parse {file_name}: {e}"));
+
+    let expected_assembled = puzzle.stats.solutions_assembled;
+    let expected_disassembled = puzzle.stats.solutions_disassembled;
+
+    let report = solve_puzzle(&puzzle)
+        .unwrap_or_else(|e| panic!("failed to solve {file_name}: {e}"));
+
+    assert_eq!(
+        report.stats.solutions_assembled, expected_assembled,
+        "{file_name}: assembled (Fitting) count mismatch: got {}, expected {}",
+        report.stats.solutions_assembled, expected_assembled
+    );
+    assert_eq!(
+        report.stats.solutions_disassembled, expected_disassembled,
+        "{file_name}: disassembled (Not locked) count mismatch: got {}, expected {}",
+        report.stats.solutions_disassembled, expected_disassembled
+    );
+    assert_eq!(
+        report.solutions.len() as i64,
+        expected_disassembled,
+        "{file_name}: saved solution count mismatch"
+    );
+
+    // Every saved solution in the file with valid placement metadata should be disassemblable.
+    let analysis = analyze_puzzle(&puzzle).expect("analyze for disassembly check");
+    for (i, sol) in puzzle.solutions.iter().enumerate() {
+        if sol.has_placement_metadata() && puzzle.options.disassemble {
+            let result = disassemble_solution(&analysis, &sol.placements, puzzle.pieces.len());
+            assert!(
+                result.is_some(),
+                "{file_name}: saved solution #{i} failed disassembly"
+            );
+        }
+    }
+}
+
+#[test]
+fn golden_1pbb() {
+    verify_golden("1pbb.puz");
+}
+
+#[test]
+fn golden_simple() {
+    verify_golden("Simple.puz");
+}
+
+#[test]
+fn golden_dnorty() {
+    verify_golden("dnorty.puz");
+}
+
+#[test]
+fn golden_checkerboard() {
+    verify_golden("checkerboard.puz");
+}
+
+#[test]
+fn regression_dd_31_duplicate_groups_and_progress() {
+    use puzzlesolver_core::{IncrementalSolver, StepStatus};
+
+    let puzzle = parse_puz_file(test_data_path("dd 31.puz")).expect("parse dd 31.puz");
+    let mut solver = IncrementalSolver::new(&puzzle).expect("init dd 31.puz solver");
+
+    // Verify every duplicate group occupies a contiguous slice in `sorted_indices`,
+    // starting with its canonical representative (`group_count > 0`).
+    let mut i = 0;
+    while i < solver.analysis.sorted_indices.len() {
+        let rep = &solver.analysis.pieces[solver.analysis.sorted_indices[i]];
+        assert!(
+            rep.group_count > 0,
+            "expected canonical representative at sorted slot {i}"
+        );
+        for offset in 1..rep.group_count {
+            let dup = &solver.analysis.pieces[solver.analysis.sorted_indices[i + offset]];
+            assert_eq!(
+                dup.canonical_index, rep.canonical_index,
+                "duplicate piece at sorted slot {} does not match group {}",
+                i + offset,
+                rep.canonical_index
+            );
+            assert_eq!(dup.group_count, 0);
+        }
+        i += rep.group_count;
+    }
+
+    // Run several batches and confirm assemblies and disassemblable solutions are found cleanly.
+    let mut found_any = false;
+    for _ in 0..10 {
+        let status = solver.step_budget(2048);
+        if solver.stats.solutions_disassembled > 0 {
+            found_any = true;
+            break;
+        }
+        if status == StepStatus::Finished {
+            break;
+        }
+    }
+    assert!(found_any, "expected dd 31.puz to find disassemblable solutions");
+}

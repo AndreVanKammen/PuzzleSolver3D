@@ -1,0 +1,90 @@
+PIECE 4,7,1
+ AA 
+A  A
+A  A
+A  A
+A  A
+A  A
+ AA 
+PIECE 4,7,1
+  B 
+ BB 
+  B 
+  B 
+  B 
+  B 
+ BBB
+PIECE 4,7,1
+ CC 
+C  C
+   C
+  C 
+ C  
+C   
+CCCC
+PIECE 4,7,1
+DDD 
+   D
+   D
+DDD 
+   D
+   D
+DDD 
+PIECE 4,7,1
+E   
+E  E
+E  E
+EEEE
+   E
+   E
+   E
+PIECE 4,7,1
+FFFF
+F   
+F   
+FFF 
+   F
+   F
+FFF 
+PIECE 4,7,1
+ GG 
+   G
+   G
+ GGG
+G  G
+G  G
+ GG 
+PIECE 4,7,1
+HHHH
+   H
+   H
+  H 
+  H 
+ H  
+ H  
+PIECE 4,7,1
+ II 
+I  I
+I  I
+ II 
+I  I
+I  I
+ II 
+PIECE 4,7,1
+ JJ 
+J  J
+J  J
+ JJJ
+   J
+   J
+ JJ 
+RESULT 6,8,2
+      , AAA  
+      ,    A 
+      ,    A 
+      , AAA  
+      ,    A 
+      ,    A 
+      , AAA  
+      ,      
+OPTIONS 1,1,1,0

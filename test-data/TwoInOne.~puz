@@ -1,0 +1,153 @@
+PIECE 9,2,2
+AA  AAAAA,AA  AAAAA
+AAAAA  AA,AAAAA  AA
+PIECE 9,2,2
+BB  BBBBB,BB  BBBBB
+BBBBB  BB,BBBBB  BB
+PIECE 9,2,2
+CC  CCCCC,CC  CCCCC
+CCCCC  CC,CCCCC  CC
+PIECE 9,2,2
+DD  DD  D,DDDDDD  D
+DD  DDDDD,DDDDDDDDD
+PIECE 9,2,2
+EE  EEEEE,EEEEEEEEE
+EE  EE  E,EEEEEE  E
+PIECE 9,2,2
+FF  FFFFF,FFFFFFFFF
+FF  FF  F,FFFFFF  F
+PIECE 9,2,2
+GG    GGG,GG  GGGGG
+GGGG  GGG,GGGGGGGGG
+PIECE 9,2,2
+HH    HHH,HH  HHHHH
+HHHH  HHH,HHHHHHHHH
+PIECE 9,2,2
+III    II,IIIII  II
+III  IIII,IIIIIIIII
+PIECE 9,2,2
+J  J  JJJ,J  J  JJJ
+JJJJJJJJJ,JJJJJJJJJ
+PIECE 9,2,2
+K  K  KKK,K  K  KKK
+KKKKKKKKK,KKKKKKKKK
+PIECE 9,2,2
+L  L  LLL,L  L  LLL
+LLLLLLLLL,LLLLLLLLL
+RESULT 9,9,9
+         ,         , AA AA   , AA AA   ,         ,   AA AA ,   AA AA ,         ,         
+     AA  ,     AA  , AA AAA  , AA AAA  ,     AA  ,   AAAAA ,   AAAAA ,     AA  ,     AA  
+     AA  ,AAAAAAAAA,AAAAAAAAA, AA AAA  ,AAAAAAAAA,AAAAAAAAA,   AAAAA ,     AA  ,     AA  
+  AA     ,AAAAAAAAA,AAAAAAAAA, AAAAA   ,AAAAAAAAA,AAAAAAAAA,  AAA AA ,  AA     ,  AA     
+  AA AA  ,  AA AA  , AAAAAA  , AAAAAA  ,  AA AA  ,  AAAAAA ,  AAAAAA ,  AA AA  ,  AA AA  
+     AA  ,     AA  , AA AAA  ,AAAAAAAAA,AAAAAAAAA,   AAAAA ,AAAAAAAAA,AAAAAAAAA,     AA  
+  AA     ,  AA     , AAAAA   ,AAAAAAAAA,AAAAAAAAA,  AAA AA ,AAAAAAAAA,AAAAAAAAA,  AA     
+  AA     ,  AA     , AAAAA   , AAAAA   ,  AA     ,  AAA AA ,  AAA AA ,  AA     ,  AA     
+         ,         , AA AA   , AA AA   ,         ,   AA AA ,   AA AA ,         ,         
+OPTIONS 1,1,1,0
+PIECEPLACEMENTS 1,12
+99,8
+288,8
+342,8
+531,8
+14,13
+29,13
+41,13
+56,13
+163,17
+166,17
+408,17
+411,17
+PIECEPLACEMENTS 4,6
+163,1
+531,4
+166,9
+288,14
+41,18
+14,20
+PIECEPLACEMENTS 5,6
+408,1
+342,4
+411,9
+99,14
+56,18
+29,20
+PIECEPLACEMENTS 7,6
+99,8
+342,10
+56,13
+29,15
+411,17
+408,19
+PIECEPLACEMENTS 9,6
+531,0
+288,2
+41,5
+14,7
+166,21
+163,23
+PIECEPLACEMENTS 10,12
+166,1
+408,3
+288,4
+342,6
+163,9
+411,11
+99,12
+531,14
+56,16
+14,18
+41,20
+29,22
+ENGINEVERSION 1
+FINISHED
+STATS 1,6,3540,81,284,0,0,0
+SOLUTION 9,9,9,14
+         ,         , CC DD   , CC DD   ,         ,   JJ EE ,   JJ EE ,         ,         
+     LL  ,     LL  , CC DLL  , CC DLL  ,     LL  ,   JJLLE ,   JJLLE ,     LL  ,     LL  
+     LL  ,GGGGGGGGG,GGGGD GGG, CC DLL  ,KKKKKKKKK,KKKJJK EK,   JJLLE ,     LL  ,     LL  
+  HH     ,GGHHGGGGG,GG HDDGGG, CCHDD   ,KKKKKKKKK,KKK JKEEK,  HHJ EE ,  HH     ,  HH     
+  HH BB  ,  HH BB  , CCHDDB  , CCHDDB  ,  HH BB  ,  HHJBEE ,  HHJBEE ,  HH BB  ,  HH BB  
+     BB  ,     BB  , CC DDB  ,AAAAA BAA,AAAAABBAA,   JJBEE ,IIIJJB II,IIIIIBBII,     BB  
+  FF     ,  FF     , CCFDD   ,AA FAAAAA,AAFFAAAAA,  FFJ EE ,III JIIII,IIIIIIIII,  FF     
+  FF     ,  FF     , CCFDD   , CCFDD   ,  FF     ,  FFJ EE ,  FFJ EE ,  FF     ,  FF     
+         ,         , CC DD   , CC DD   ,         ,   JJ EE ,   JJ EE ,         ,         
+0,0,0,0
+-41,0,0,1,3
+0,0,1,3,10,9,6
+1,0,0,2,11,5
+0,41,0,1,5
+41,0,0,1,12
+0,-41,0,1,11
+0,0,41,1,8
+0,0,-41,1,7
+0,-41,0,1,2
+0,-41,0,1,9
+0,0,41,1,10
+0,0,41,1,6
+0,0,-41,1,4
+SOLVELOG 24
+20:02:05.20 ******************************Analyzing************************
+20:02:05.20 Calculating the positions of every piece
+20:02:05.20 Piece 2 is the same as piece 1 information copied
+20:02:05.20 Piece 3 is the same as piece 1 information copied
+20:02:05.20 Piece 6 is the same as piece 5 information copied
+20:02:05.20 Piece 8 is the same as piece 7 information copied
+20:02:05.20 Piece 11 is the same as piece 10 information copied
+20:02:05.20 Piece 12 is the same as piece 10 information copied
+20:02:05.20 Empty blocks in puzzle: 8
+20:02:05.80 Piece: 1  blocks:28  positions:12 
+20:02:05.190 Piece: 4  blocks:28  positions:6  
+20:02:05.300 Piece: 5  blocks:28  positions:6  
+20:02:05.350 Piece: 7  blocks:28  positions:6  
+20:02:05.410 Piece: 9  blocks:28  positions:6  
+20:02:05.410 Piece: 10 blocks:28  positions:12 
+20:02:05.410 ******************************Start solving************************
+20:02:05.460 Memory used for bit compare 4.608
+20:02:05.790 ***************Solutions found
+20:02:05.790 Fitting: 6
+20:02:05.790 Not locked: 1
+20:02:05.790 After checking 3540 pieces
+20:02:05.790 Backtracking 81 times
+20:02:05.790 And placing 284 pieces
+20:02:05.790 ******************************Finished solving************************

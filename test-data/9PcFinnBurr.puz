@@ -1,0 +1,261 @@
+PIECE 8,2,2
+AA AAAAA,AAAAAAAA
+AA   AAA,AAA  AAA
+PIECE 8,2,2
+BBBB BBB,BBBB BBB
+BBBBBB B,BBBBBB B
+PIECE 8,2,2
+CCC CCCC,CCCCCCCC
+C    CCC,C    CCC
+PIECE 8,2,2
+DD DD DD,DDDDDDDD
+DD    DD,DDD  DDD
+PIECE 8,2,2
+EEE  EEE,EEEEEEEE
+EE    EE,EE    EE
+PIECE 8,2,2
+FFF  FFF,FFFFFFFF
+FF    FF,FF    FF
+PIECE 8,2,2
+GGGGGGGG,GGGGGGGG
+GG    GG,GGG   GG
+PIECE 8,2,2
+HH    HH,HHHHHHHH
+HH   HHH,HHH  HHH
+PIECE 8,2,2
+II   III,III  III
+II    II,IIIIIIII
+RESULT 8,8,8
+        ,        ,        , AAAAAA , AAAAAA ,        ,        ,        
+        ,        ,        , AAAAAA , AAAAAA ,        ,        ,        
+  AAAA  ,  AAAA  ,  AAAA  , AAAAAA , AAAAAA ,  AAAA  ,  AAAA  ,  AAAA  
+  AAAA  ,  AAAA  ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,  AAAA  ,  AAAA  
+  AAAA  ,  AAAA  ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,  AAAA  ,  AAAA  
+  AAAA  ,  AAAA  ,  AAAA  , AAAAAA , AAAAAA ,  AAAA  ,  AAAA  ,  AAAA  
+        ,        ,        , AAAAAA , AAAAAA ,        ,        ,        
+        ,        ,        , AAAAAA , AAAAAA ,        ,        ,        
+OPTIONS 1,1,1,0
+PIECEPLACEMENTS 1,36
+152,0
+280,0
+195,1
+152,2
+280,2
+195,3
+152,4
+280,4
+18,5
+20,5
+152,6
+280,6
+18,7
+20,7
+152,8
+280,8
+195,9
+152,10
+280,10
+195,11
+152,12
+280,12
+34,13
+36,13
+152,14
+280,14
+34,15
+36,15
+195,17
+197,17
+195,19
+197,19
+193,21
+195,21
+193,23
+195,23
+PIECEPLACEMENTS 2,4
+152,4
+280,6
+280,12
+152,14
+PIECEPLACEMENTS 3,4
+152,4
+280,6
+280,12
+152,14
+PIECEPLACEMENTS 4,24
+152,0
+280,0
+152,2
+280,2
+152,4
+280,4
+152,6
+280,6
+152,8
+280,8
+152,10
+280,10
+152,12
+280,12
+152,14
+280,14
+195,17
+197,17
+195,19
+197,19
+193,21
+195,21
+193,23
+195,23
+PIECEPLACEMENTS 5,32
+152,0
+280,0
+195,1
+197,1
+152,2
+280,2
+193,3
+195,3
+152,4
+280,4
+152,6
+280,6
+152,8
+280,8
+195,9
+197,9
+152,10
+280,10
+193,11
+195,11
+152,12
+280,12
+152,14
+280,14
+18,16
+20,16
+34,18
+36,18
+34,20
+36,20
+18,22
+20,22
+PIECEPLACEMENTS 7,20
+152,0
+152,2
+152,4
+280,4
+152,6
+280,6
+280,8
+280,10
+152,12
+280,12
+152,14
+280,14
+18,16
+20,16
+34,18
+36,18
+34,20
+36,20
+18,22
+20,22
+PIECEPLACEMENTS 8,20
+152,0
+152,2
+152,4
+280,4
+18,5
+20,5
+152,6
+280,6
+18,7
+20,7
+280,8
+280,10
+152,12
+280,12
+34,13
+36,13
+152,14
+280,14
+34,15
+36,15
+PIECEPLACEMENTS 9,12
+280,4
+18,5
+20,5
+152,6
+18,7
+20,7
+152,12
+34,13
+36,13
+280,14
+34,15
+36,15
+ENGINEVERSION 2
+FINISHED
+STATS 2,2,1751,15,36,0,0,0
+SOLUTION 8,8,8,10,17,195,6,280,14,152,17,197,18,36,3,193,16,18,15,34,7,20
+        ,        ,        , FFAADD , FFAADD ,        ,        ,        
+        ,        ,        , FFAADD , FFAADD ,        ,        ,        
+  GGII  ,  GGII  ,  GGII  , FGGAID , FGGAID ,  GGII  ,  GGII  ,  GGII  
+  GGII  ,  GGII  ,CCCCICCC,CCCAADDC,BFBBBBBB,BBBGBBBB,  GGII  ,  GGII  
+  HHEE  ,  HHEE  ,CCCCCCCC,CCCAADDC,BFBBBBBB,BBBHBBBB,  HHEE  ,  HHEE  
+  HHEE  ,  HHEE  ,  HHEE  , FHAAED , FHAAED ,  HHEE  ,  HHEE  ,  HHEE  
+        ,        ,        , FFAADD , FFAADD ,        ,        ,        
+        ,        ,        , FFAADD , FFAADD ,        ,        ,        
+0,0,0,0
+-2,0,0,4,2,6,7,8
+0,0,-41,1,6
+0,-41,0,1,7
+0,41,0,1,8
+43,0,0,1,2
+0,41,0,1,1
+-41,0,0,1,5
+0,41,0,1,3
+41,0,0,1,4
+SOLUTION 8,8,8,11,17,197,6,280,14,152,21,195,20,36,3,193,22,20,15,34,5,18
+        ,        ,        , FFDDAA , FFDDAA ,        ,        ,        
+        ,        ,        , FFDDAA , FFDDAA ,        ,        ,        
+  IIGG  ,  IIGG  ,  IIGG  , FIDGGA , FIDGGA ,  IIGG  ,  IIGG  ,  IIGG  
+  IIGG  ,  IIGG  ,CCCCGCCC,CCCDDAAC,BFBBBBBB,BBBIBBBB,  IIGG  ,  IIGG  
+  HHEE  ,  HHEE  ,CCCCCCCC,CCCDDAAC,BFBBBBBB,BBBHBBBB,  HHEE  ,  HHEE  
+  HHEE  ,  HHEE  ,  HHEE  , FHDEAA , FHDEAA ,  HHEE  ,  HHEE  ,  HHEE  
+        ,        ,        , FFDDAA , FFDDAA ,        ,        ,        
+        ,        ,        , FFDDAA , FFDDAA ,        ,        ,        
+0,0,0,0
+-2,0,0,4,2,6,8,9
+0,0,-41,1,6
+0,41,0,1,8
+0,-41,0,1,9
+43,0,0,1,2
+0,0,1,1,4
+-41,0,0,1,4
+0,41,0,1,5
+0,41,0,1,3
+41,0,0,1,1
+SOLVELOG 21
+23:06:49.920 ******************************Analyzing************************
+23:06:49.920 Calculating the positions of every piece
+23:06:49.980 Piece 6 is the same as piece 5 information copied
+23:06:49.980 Completly filled puzzle
+23:06:50.30 Piece: 1  blocks:26  positions:36 
+23:06:50.80 Piece: 2  blocks:28  positions:4  
+23:06:50.140 Piece: 3  blocks:23  positions:4  
+23:06:50.140 Piece: 4  blocks:24  positions:24 
+23:06:50.190 Piece: 5  blocks:22  positions:32 
+23:06:50.190 Piece: 7  blocks:25  positions:20 
+23:06:50.190 Piece: 8  blocks:23  positions:20 
+23:06:50.190 Piece: 9  blocks:23  positions:12 
+23:06:50.250 ******************************Start solving************************
+23:06:50.300 Memory used for bit compare 4.504
+23:06:50.300 ***************Solutions found
+23:06:50.300 Fitting: 2
+23:06:50.300 Not locked: 2
+23:06:50.300 After checking 1751 pieces
+23:06:50.300 Backtracking 15 times
+23:06:50.300 And placing 36 pieces
+23:06:50.300 ******************************Finished solving************************

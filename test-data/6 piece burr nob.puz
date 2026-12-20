@@ -1,0 +1,31 @@
+PIECE 3,3,4,
+AAA,A  ,A  ,A  
+AAA,A  ,   ,   
+AAA,   ,   ,   
+PIECE 3,3,3,
+BBB,B  ,B  
+BBB,  B,   
+BBB,B B,B  
+PIECE 3,3,3,
+CCC,   ,   
+CCC,C C,C C
+CCC,   ,   
+PIECE 3,3,4,
+DDD, D ,   ,   
+DDD,  D,   ,   
+DDD,D  ,D  ,D  
+PIECE 3,3,3,
+EEE, E ,   
+EEE,E  ,E  
+EEE,E E,   
+PIECE 3,3,3,
+FFF,F  ,   
+FFF,   ,   
+FFF, F , F 
+RESULT 5,5,5,
+     , AAA , AAA , AAA ,     
+ AAA ,AAAAA,AAAAA,AAAAA, AAA 
+ AAA ,AAAAA,AAAAA,AAAAA, AAA 
+ AAA ,AAAAA,AAAAA,AAAAA, AAA 
+     , AAA , AAA , AAA ,     
+FINISHED

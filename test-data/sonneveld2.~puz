@@ -1,0 +1,119 @@
+PIECE 6,6,6
+   AAA,   AAA,   AAA,      ,      ,      
+   AAA,     A,     A,      ,      ,      
+   AAA,   A A,     A,      ,      ,      
+      ,   A  ,      ,A     ,A     ,AAA   
+      ,   A  ,   A  ,A AA  ,A     ,AAA   
+      ,      ,      ,AAA   ,AAA   ,AAA   
+PIECE 6,6,6
+   BBB,   BBB,   BBB,      ,      ,      
+   BBB,     B,     B,      ,      ,      
+   BBB,  BB B,  B  B,      ,      ,      
+      ,      ,  B   ,B B   ,B B   ,BBB   
+      ,      ,      ,B     ,B     ,BBB   
+      ,      ,      ,BBB   ,BBB   ,BBB   
+PIECE 6,6,6
+   CCC,   CCC,   CCC,      ,      ,      
+   CCC,     C,     C,      ,      ,      
+   CCC,   C C,     C,      ,      ,      
+      ,   C  ,      ,C     ,C     ,CCC   
+      ,   C  ,   C  ,C CC  ,C     ,CCC   
+      ,      ,      ,CCC   ,CCC   ,CCC   
+PIECE 6,6,6
+   DDD,   DDD,   DDD,      ,      ,      
+   DDD,     D,     D,      ,      ,      
+   DDD,   D D,   D D,  DD  ,  D   ,      
+      ,      ,      ,D     ,D D   ,DDD   
+      ,      ,      ,D     ,D     ,DDD   
+      ,      ,      ,DDD   ,DDD   ,DDD   
+RESULT 6,6,6
+AAAAAA,AAAAAA,AAAAAA,AAAAAA,AAAAAA,AAAAAA
+AAAAAA,AAAAAA,AAAAAA,AAAAAA,AAAAAA,AAAAAA
+AAAAAA,AAAAAA,AAAAAA,AAAAAA,AAAAAA,AAAAAA
+AAAAAA,AAAAAA,AAAAAA,AAAAAA,AAAAAA,AAAAAA
+AAAAAA,AAAAAA,AAAAAA,AAAAAA,AAAAAA,AAAAAA
+AAAAAA,AAAAAA,AAAAAA,AAAAAA,AAAAAA,AAAAAA
+OPTIONS 1,1,1,0
+PIECEPLACEMENTS 1,24
+0,0
+0,1
+0,2
+0,3
+0,4
+0,5
+0,6
+0,7
+0,8
+0,9
+0,10
+0,11
+0,12
+0,13
+0,14
+0,15
+0,16
+0,17
+0,18
+0,19
+0,20
+0,21
+0,22
+0,23
+PIECEPLACEMENTS 2,24
+0,0
+0,1
+0,2
+0,3
+0,4
+0,5
+0,6
+0,7
+0,8
+0,9
+0,10
+0,11
+0,12
+0,13
+0,14
+0,15
+0,16
+0,17
+0,18
+0,19
+0,20
+0,21
+0,22
+0,23
+ENGINEVERSION 2
+FINISHED
+STATS 1,84,1636,88,300,0,0,0
+SOLUTION 6,6,6,6,15,0,2,0,5,0,0,0
+CCCDDD,CCCDDD,CCCDDD,AAABBB,AAABBB,AAABBB
+CCCDDD,C    D,C    D,A AAAB,A    B,AAABBB
+CCCDDD,C DD D,CCDB D,AC BAB,A  B B,AAABBB
+BBBAAA,B BB A,B DBAA,DCD AC,D D  C,DDDCCC
+BBBAAA,B    A,B    A,DCCC C,D    C,DDDCCC
+BBBAAA,BBBAAA,BBBAAA,DDDCCC,DDDCCC,DDDCCC
+0,0,0,0
+0,0,-2,2,1,3
+0,-6,0,2,1,4
+0,0,43,1,1
+0,0,-41,1,2
+0,0,43,1,3
+SOLVELOG 16
+23:27:53.650 ******************************Analyzing************************
+23:27:53.650 Calculating the positions of every piece
+23:27:53.700 Piece 3 is the same as piece 1 information copied
+23:27:53.700 Piece 4 is the same as piece 2 information copied
+23:27:53.700 Empty blocks in puzzle: 40
+23:27:53.700 Piece: 1  blocks:44  positions:24 
+23:27:53.700 Piece: 2  blocks:44  positions:24 
+23:27:53.700 ******************************Start solving************************
+23:27:53.760 Memory used for bit compare 1.732
+23:27:54.90 ***************Solutions found
+23:27:54.90 Fitting: 84
+23:27:54.90 Not locked: 1
+23:27:54.90 After checking 1636 pieces
+23:27:54.90 Backtracking 88 times
+23:27:54.90 And placing 300 pieces
+23:27:54.90 ******************************Finished solving************************

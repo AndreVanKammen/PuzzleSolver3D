@@ -1,0 +1,172 @@
+PIECE 8,4,1,
+AAA AAAA
+AA    AA
+AA AA AA
+AAAAAAAA
+PIECE 8,4,1,
+BBB  BBB
+BB    BB
+BB    BB
+BBBBBBBB
+PIECE 8,4,1,
+CCCC CCC
+CC    CC
+CC    CC
+CCCCCCCC
+PIECE 8,4,1,
+DDDD DDD
+DD D  DD
+DD    DD
+DDDDDDDD
+PIECE 8,4,1,
+EEEE EEE
+EE E  EE
+EE    EE
+EEEEEEEE
+PIECE 8,4,1,
+FFF FFFF
+FF   FFF
+FF F  FF
+FFFFFFFF
+RESULT 8,8,8,
+        ,        ,        ,  AAAA  ,  AAAA  ,        ,        ,        
+        ,        ,        ,  AAAA  ,  AAAA  ,        ,        ,        
+   AA   ,   AA   ,   AA   ,  AAAA  ,  AAAA  ,   AA   ,   AA   ,   AA   
+   AA   ,   AA   ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,   AA   ,   AA   
+   AA   ,   AA   ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,   AA   ,   AA   
+   AA   ,   AA   ,   AA   ,  AAAA  ,  AAAA  ,   AA   ,   AA   ,   AA   
+        ,        ,        ,  AAAA  ,  AAAA  ,        ,        ,        
+        ,        ,        ,  AAAA  ,  AAAA  ,        ,        ,        
+FINISHED
+SOLUTION 8,8,8,24
+        ,        ,        ,  BBBB  ,  CCCC  ,        ,        ,        
+        ,        ,        ,  BBBB  ,  CCCC  ,        ,        ,        
+   DE   ,   DE   ,   DE   ,  BDEB  ,  C  C  ,   DE   ,   DE   ,   DE   
+   DE   ,   DE   ,AAA AAAA,AABDE AA,AACAACAA,AAAAAAAA,   DE   ,   DE   
+   DE   ,   DE   ,FFF FFFF,FFB  FFF,FFCF  FF,FFFFFFFF,   DE   ,   DE   
+   DE   ,   DE   ,   DE   ,  BDEB  ,  CDEC  ,   DE   ,   DE   ,   DE   
+        ,        ,        ,  BBBB  ,  CCCC  ,        ,        ,        
+        ,        ,        ,  BBBB  ,  CCCC  ,        ,        ,        
+0,0,0,0
+0,1,0,1,3
+-1,0,0,3,6,3,1
+0,0,-41,1,2
+1,0,0,3,6,3,1
+0,-1,0,1,3
+0,0,-1,1,3
+-2,0,0,1,6
+0,0,1,1,3
+-1,0,0,1,6
+0,1,0,1,3
+-1,0,0,3,6,3,1
+0,1,0,3,6,4,1
+41,0,0,1,5
+0,1,0,1,3
+1,0,0,1,4
+0,-1,0,2,4,3
+41,0,0,1,4
+0,0,-1,2,6,3
+0,-41,0,1,1
+1,0,0,1,6
+0,0,1,1,6
+1,0,0,1,6
+0,0,41,1,6
+SOLUTION 8,8,8,24
+        ,        ,        ,  BBBB  ,  CCCC  ,        ,        ,        
+        ,        ,        ,  BBBB  ,  CCCC  ,        ,        ,        
+   DE   ,   DE   ,   DE   ,  BDEB  ,  CDEC  ,   DE   ,   DE   ,   DE   
+   DE   ,   DE   ,FFF FFFF,FFB  FFF,FFCF  FF,FFFFFFFF,   DE   ,   DE   
+   DE   ,   DE   ,AAA AAAA,AABDE AA,AACAACAA,AAAAAAAA,   DE   ,   DE   
+   DE   ,   DE   ,   DE   ,  BDEB  ,  C  C  ,   DE   ,   DE   ,   DE   
+        ,        ,        ,  BBBB  ,  CCCC  ,        ,        ,        
+        ,        ,        ,  BBBB  ,  CCCC  ,        ,        ,        
+0,0,0,0
+0,-1,0,1,3
+-1,0,0,3,6,3,1
+0,0,-41,1,2
+1,0,0,3,6,3,1
+0,1,0,1,3
+0,0,-1,1,3
+-2,0,0,1,6
+0,0,1,1,3
+-1,0,0,1,6
+0,-1,0,1,3
+-1,0,0,3,6,3,1
+0,-1,0,3,6,4,1
+41,0,0,1,5
+0,-1,0,1,3
+1,0,0,1,4
+0,1,0,2,4,3
+41,0,0,1,4
+0,0,-1,2,6,3
+0,41,0,1,1
+1,0,0,1,6
+0,0,1,1,6
+1,0,0,1,6
+0,0,41,1,6
+SOLUTION 8,8,8,24
+        ,        ,        ,  CCCC  ,  BBBB  ,        ,        ,        
+        ,        ,        ,  CCCC  ,  BBBB  ,        ,        ,        
+   DE   ,   DE   ,   DE   ,  C  C  ,  BDEB  ,   DE   ,   DE   ,   DE   
+   DE   ,   DE   ,AAAAAAAA,AACAACAA,AABDE AA,AAA AAAA,   DE   ,   DE   
+   DE   ,   DE   ,FFFFFFFF,FFCF  FF,FFB  FFF,FFF FFFF,   DE   ,   DE   
+   DE   ,   DE   ,   DE   ,  CDEC  ,  BDEB  ,   DE   ,   DE   ,   DE   
+        ,        ,        ,  CCCC  ,  BBBB  ,        ,        ,        
+        ,        ,        ,  CCCC  ,  BBBB  ,        ,        ,        
+0,0,0,0
+0,1,0,1,3
+-1,0,0,3,6,3,1
+0,0,41,1,2
+1,0,0,3,6,3,1
+0,-1,0,1,3
+0,0,1,1,3
+-2,0,0,1,6
+0,0,-1,1,3
+-1,0,0,1,6
+0,1,0,1,3
+-1,0,0,3,6,3,1
+0,1,0,3,6,4,1
+41,0,0,1,5
+0,1,0,1,3
+1,0,0,1,4
+0,-1,0,2,4,3
+41,0,0,1,4
+0,0,1,2,6,3
+0,-41,0,1,1
+1,0,0,1,6
+0,0,-1,1,6
+1,0,0,1,6
+0,0,-41,1,6
+SOLUTION 8,8,8,24
+        ,        ,        ,  CCCC  ,  BBBB  ,        ,        ,        
+        ,        ,        ,  CCCC  ,  BBBB  ,        ,        ,        
+   DE   ,   DE   ,   DE   ,  CDEC  ,  BDEB  ,   DE   ,   DE   ,   DE   
+   DE   ,   DE   ,FFFFFFFF,FFCF  FF,FFB  FFF,FFF FFFF,   DE   ,   DE   
+   DE   ,   DE   ,AAAAAAAA,AACAACAA,AABDE AA,AAA AAAA,   DE   ,   DE   
+   DE   ,   DE   ,   DE   ,  C  C  ,  BDEB  ,   DE   ,   DE   ,   DE   
+        ,        ,        ,  CCCC  ,  BBBB  ,        ,        ,        
+        ,        ,        ,  CCCC  ,  BBBB  ,        ,        ,        
+0,0,0,0
+0,-1,0,1,3
+-1,0,0,3,6,3,1
+0,0,41,1,2
+1,0,0,3,6,3,1
+0,1,0,1,3
+0,0,1,1,3
+-2,0,0,1,6
+0,0,-1,1,3
+-1,0,0,1,6
+0,-1,0,1,3
+-1,0,0,3,6,3,1
+0,-1,0,3,6,4,1
+41,0,0,1,5
+0,-1,0,1,3
+1,0,0,1,4
+0,1,0,2,4,3
+41,0,0,1,4
+0,0,1,2,6,3
+0,41,0,1,1
+1,0,0,1,6
+0,0,-1,1,6
+1,0,0,1,6
+0,0,-41,1,6

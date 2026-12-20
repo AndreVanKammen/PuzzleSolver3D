@@ -1,0 +1,188 @@
+PIECE 8,2,2
+A  A   A,AA A  AA
+A AA A A,AAAAAAAA
+PIECE 8,2,2
+B BBBB B,BBBBBBBB
+B  B   B,BB B  BB
+PIECE 8,2,2
+C     CC,C   CCCC
+C     CC,CCCCCCCC
+PIECE 8,2,2
+D    DDD,DDD DDDD
+D      D,DDDDD  D
+PIECE 8,2,2
+EE  E EE,EEEEEEEE
+E     EE,E     EE
+PIECE 8,2,2
+F      F,FFFFFFFF
+F      F,FF    FF
+PIECE 8,2,2
+GG    GG,GG  G GG
+GG    GG,GGGGGGGG
+PIECE 8,2,2
+HH     H,HH     H
+HH  HHHH,HHHHHHHH
+PIECE 8,2,2
+I      I,II    II
+II     I,IIIIIIII
+PIECE 8,2,2
+J      J,JJ    JJ
+J      J,JJJJJJJJ
+PIECE 8,2,2
+K      K,KK    KK
+K      K,KKKKKKKK
+PIECE 8,2,2
+L      L,LL    LL
+L      L,LLLLLLLL
+PIECE 8,2,2
+M      M,MM    MM
+M      M,MMMMMMMM
+PIECE 8,2,2
+N      N,NN    NN
+N      N,NNNNNNNN
+PIECE 8,2,2
+O      O,OO    OO
+O      O,OOOOOOOO
+PIECE 8,2,2
+P      P,PP    PP
+P      P,PPPPPPPP
+PIECE 8,2,2
+Q      Q,QQ    QQ
+Q      Q,QQQQQQQQ
+PIECE 8,2,2
+RRRRRRRR,RRRR  RR
+RRRR RRR,RRRR  RR
+RESULT 8,8,8
+        ,        , AAAAAA , AAAAAA , AAAAAA , AAAAAA ,        ,        
+  AAAA  ,  AAAA  , AAAAAA , AAAAAA , AAAAAA , AAAAAA ,  AAAA  ,  AAAA  
+  AAAA  ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,  AAAA  
+  AAAA  ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,  AAAA  
+  AAAA  ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,  AAAA  
+  AAAA  ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,  AAAA  
+  AAAA  ,  AAAA  , AAAAAA , AAAAAA , AAAAAA , AAAAAA ,  AAAA  ,  AAAA  
+        ,        , AAAAAA , AAAAAA , AAAAAA , AAAAAA ,        ,        
+OPTIONS 1,1,1,0
+ENGINEVERSION 1
+ANALYZED
+STATS 0,0,0,0,0,0,0,0
+SOLUTION 8,8,8,27,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        ,        , PPRRNN , PPRRNN , QQCCOO , QQCCOO ,        ,        
+  KKJJ  ,  KKJJ  , PKRRJN , PKRRJN , QKCCJO , QKCCJO ,  KKJJ  ,  KKJJ  
+  KKJJ  ,LLLLLLLL,LP RR NL,EE  E EE,EEEEEEEE,FQ CC OF,FFFFFFFF,  KKJJ  
+  BBDD  ,LLBBDDLL,LPBRDDNL,E B  DEE,E BB  EE,FQBCCDOF,FFBB DFF,  BBDD  
+  BBDD  ,MMMMMMMM,MPBRR NM,GGBRRDGG,GGBBGDGG,AQBACDOA,AA A DAA,  BBDD  
+  HHII  ,MMHH IMM,MP RR NM,GG RR GG,GGGGGGGG,AQAACAOA,AAAAAAAA,  HHII  
+  HHII  ,  HHII  , PHRRIN , PHRRIN , QHH IO , QHHCIO ,  HHII  ,  HHII  
+        ,        , PPRRNN , PPRRNN , QQCCOO , QQCCOO ,        ,        
+0,0,0,0
+1,0,0,1,5
+0,0,-1,1,4
+0,41,0,1,18
+0,0,2,1,9
+0,0,2,1,8
+0,41,0,1,13
+0,0,3,1,4
+0,-1,0,1,3
+0,0,2,2,2,1
+0,41,0,1,12
+0,0,-41,1,16
+0,0,-41,1,14
+0,0,1,4,17,6,10,11
+41,0,0,1,15
+0,-41,0,1,10
+0,41,0,1,9
+0,0,-1,1,17
+-41,0,0,1,17
+0,-41,0,1,11
+0,41,0,1,8
+0,0,41,1,6
+0,0,-41,1,5
+0,-41,0,1,2
+41,0,0,1,7
+-41,0,0,1,3
+0,0,41,1,4
+SOLUTION 8,8,8,27,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        ,        , PPRRNN , PPRRNN , QQCCOO , QQCCOO ,        ,        
+  KKJJ  ,  KKJJ  , PKRRJN , PKRRJN , QKCCJO , QKCCJO ,  KKJJ  ,  KKJJ  
+  KKJJ  ,LLLLLLLL,LP R  NL,EE RE EE,EEEEEEEE,FQ CC OF,FFFFFFFF,  KKJJ  
+  BBDD  ,LLBBDDLL,LPB DDNL,E BR DEE,E BB  EE,FQBCCDOF,FFBB DFF,  BBDD  
+  BBDD  ,MMMMMMMM,MPBRR NM,GGBRRDGG,GGBBGDGG,AQBACDOA,AA A DAA,  BBDD  
+  HHII  ,MMHH IMM,MP RR NM,GG RR GG,GGGGGGGG,AQAACAOA,AAAAAAAA,  HHII  
+  HHII  ,  HHII  , PHRRIN , PHRRIN , QHH IO , QHHCIO ,  HHII  ,  HHII  
+        ,        , PPRRNN , PPRRNN , QQCCOO , QQCCOO ,        ,        
+0,0,0,0
+1,0,0,1,5
+0,0,-1,1,4
+0,41,0,1,18
+0,0,2,1,9
+0,0,2,1,8
+0,41,0,1,13
+0,0,3,1,4
+0,-1,0,1,3
+0,0,2,2,2,1
+0,41,0,1,12
+0,0,-41,1,16
+0,0,-41,1,14
+0,0,1,4,17,6,10,11
+41,0,0,1,15
+0,-41,0,1,10
+0,41,0,1,9
+0,0,-1,1,17
+-41,0,0,1,17
+0,-41,0,1,11
+0,41,0,1,8
+0,0,41,1,6
+0,0,-41,1,5
+0,-41,0,1,2
+41,0,0,1,7
+-41,0,0,1,3
+0,0,41,1,4
+SOLUTION 8,8,8,27,255,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+        ,        , PPRRNN , PPRRNN , QQCCOO , QQCCOO ,        ,        
+  KKFF  ,  KKFF  , PKRRFN , PKRRFN , QKCCFO , QKCCFO ,  KKFF  ,  KKFF  
+  KKFF  ,LLLLLLLL,LP RR NL,EE  E EE,EEEEEEEE,JQ CC OJ,JJJJJJJJ,  KKFF  
+  BBDD  ,LLBBDDLL,LPBRDDNL,E B  DEE,E BB  EE,JQBCCDOJ,JJBB DJJ,  BBDD  
+  BBDD  ,MMMMMMMM,MPBRR NM,GGBRRDGG,GGBBGDGG,AQBACDOA,AA A DAA,  BBDD  
+  HHII  ,MMHH IMM,MP RR NM,GG RR GG,GGGGGGGG,AQAACAOA,AAAAAAAA,  HHII  
+  HHII  ,  HHII  , PHRRIN , PHRRIN , QHH IO , QHHCIO ,  HHII  ,  HHII  
+        ,        , PPRRNN , PPRRNN , QQCCOO , QQCCOO ,        ,        
+0,0,0,0
+1,0,0,1,5
+0,0,-1,1,4
+0,41,0,1,18
+0,0,2,1,9
+0,0,2,1,8
+0,41,0,1,13
+0,0,3,1,4
+0,-1,0,1,3
+0,0,2,2,2,1
+0,41,0,1,12
+0,0,-41,1,16
+0,0,-41,1,14
+0,0,1,4,17,10,6,11
+41,0,0,1,15
+0,41,0,1,9
+0,-41,0,1,6
+0,0,-1,1,17
+-41,0,0,1,17
+0,-41,0,1,11
+0,0,41,1,10
+0,41,0,1,8
+0,0,-41,1,5
+0,-41,0,1,2
+41,0,0,1,7
+-41,0,0,1,3
+0,0,41,1,4
+SOLVELOG 12
+20:08:56.850 ******************************Analyzing************************
+20:08:56.850 Calculating the positions of every piece
+20:08:56.910 Piece 10 is the same as piece 6 information copied
+20:08:56.910 Piece 11 is the same as piece 6 information copied
+20:08:56.910 Piece 12 is the same as piece 6 information copied
+20:08:56.910 Piece 13 is the same as piece 6 information copied
+20:08:56.910 Piece 14 is the same as piece 6 information copied
+20:08:56.910 Piece 15 is the same as piece 6 information copied
+20:08:56.910 Piece 16 is the same as piece 6 information copied
+20:08:56.910 Piece 17 is the same as piece 6 information copied
+20:08:56.910 Empty blocks in puzzle: 23
+20:08:57.20 *******************************************************************

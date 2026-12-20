@@ -1,0 +1,43 @@
+PIECE 4,3,2,
+AAA ,  A 
+    ,  AA
+   A,   A
+PIECE 4,3,2,
+BBB ,  B 
+    ,  BB
+   B,   B
+PIECE 4,3,2,
+CCC ,  C 
+    ,  CC
+   C,   C
+PIECE 4,3,2,
+DDD ,  D 
+    ,  DD
+   D,   D
+PIECE 4,3,2,
+EEE ,  E 
+    ,  EE
+   E,   E
+PIECE 4,3,2,
+FFF ,  F 
+    ,  FF
+   F,   F
+PIECE 4,3,2,
+GGG ,  G 
+    ,  GG
+   G,   G
+PIECE 4,3,2,
+HHH ,  H 
+    ,  HH
+   H,   H
+RESULT 4,4,4,
+AAAA,AAAA,AAAA,AAAA
+AAAA,AAAA,AAAA,AAAA
+AAAA,AAAA,AAAA,AAAA
+AAAA,AAAA,AAAA,AAAA
+FINISHED
+SOLUTION 4,4,4,0
+AAAH,EEAH,EDHH,EDDD
+BEGG,BEAA,DDHC,FFHC
+EEGA,BBGA,DFCC,DFHH
+FBBB,FBGG,FFCG,CCCG

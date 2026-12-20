@@ -1,0 +1,1025 @@
+PIECE 12,4,4
+AAAAAAAAAAAA,AAAAAAAAAAAA,AA        AA,AA        AA
+AAAAAAAAAAAA,AAAAAAAAAAAA,AA        AA,AA        AA
+AA       AAA,AA       AAA,AA        AA,AA        AA
+AA       AAA,AA       AAA,AA        AA,AA        AA
+PIECE 12,4,4
+BBBBBBBBBBBB,BBBBBBBBBBBB,BB        BB,BB        BB
+BBBBBBBBBBBB,BBBBBBBBBBBB,BB        BB,BB        BB
+BBBB    BBBB,BBBB    BBBB,BB        BB,BB        BB
+BBBB    BBBB,BBBB    BBBB,BB        BB,BB        BB
+PIECE 12,4,4
+CCCCCCCCCCCC,CCCCCCCCCCCC,CC        CC,CC        CC
+CCCCCCCCCCCC,CCCCCCCCCCCC,CC        CC,CC        CC
+CC       CCC,CC       CCC,CC        CC,CC        CC
+CC       CCC,CC       CCC,CC        CC,CC        CC
+PIECE 12,4,4
+DDDDDDDDDDDD,DDDDDDDDDDDD,DD        DD,DD        DD
+DDDDDDDDDDDD,DDDDDDDDDDDD,DD        DD,DD        DD
+DDDD    DDDD,DDDD    DDDD,DD        DD,DD        DD
+DDDD    DDDD,DDDD    DDDD,DD        DD,DD        DD
+PIECE 12,4,4
+EEEEEEEEEEEE,EEEEEEEEEEEE,EE        EE,EE        EE
+EEEEEEEEEEEE,EEEEEEEEEEEE,EE        EE,EE        EE
+EEEE      EE,EEEE      EE,EE        EE,EE        EE
+EEEE      EE,EEEE      EE,EE        EE,EE        EE
+PIECE 12,4,4
+FFFFFFFFFFFF,FFFFFFFFFFFF,FF        FF,FF        FF
+FFFFFFFFFFFF,FFFFFFFFFFFF,FF        FF,FF        FF
+FFFF      FF,FFFF      FF,FF        FF,FF        FF
+FFFF      FF,FFFF      FF,FF        FF,FF        FF
+PIECE 12,4,4
+GGGGGG    GG,GGGGGG    GG,GG        GG,GG        GG
+GGGGGGGGGGGG,GGGGGGGGGGGG,GG        GG,GG        GG
+GG        GG,GG        GG,GG        GG,GG        GG
+GG        GG,GG        GG,GG        GG,GG        GG
+PIECE 12,4,4
+HHHHHHHHHHHH,HHH   HHHHHH,HH        HH,HH        HH
+HHHHHHHHHHHH,HHH   HHHHHH,HH        HH,HH        HH
+HHHH     HHH,HHH      HHH,HH        HH,HH        HH
+HHHH     HHH,HHH      HHH,HH        HH,HH        HH
+PIECE 12,4,4
+IIIIIIIIIIII,IIIIIIIIIIII,II        II,II        II
+IIIIIIIIIIII,IIIIIIIIIIII,II        II,II        II
+II        II,II        II,II        II,II        II
+II        II,II        II,II        II,II        II
+PIECE 12,4,4
+JJJJJJ    JJ,JJJJJJ    JJ,JJ        JJ,JJ        JJ
+JJJJJJJJJJJJ,JJJJJJJJJJJJ,JJ        JJ,JJ        JJ
+JJJJ    JJJJ,JJJJ    JJJJ,JJ        JJ,JJ        JJ
+JJJJ    JJJJ,JJJJ    JJJJ,JJ        JJ,JJ        JJ
+PIECE 12,4,4
+KKKKKKKKKKKK,KKKKKK    KK,KK        KK,KK        KK
+KKKKKKKKKKKK,KKKKKK    KK,KK        KK,KK        KK
+KKKK     KKK,KKKK      KK,KK        KK,KK        KK
+KKKK     KKK,KKKK      KK,KK        KK,KK        KK
+PIECE 12,4,4
+LLLLLLLLLLLL,LL        LL,LL        LL,LL        LL
+LLLLLLLLLLLL,LL        LL,LL        LL,LL        LL
+LL        LL,LL        LL,LL        LL,LL        LL
+LL        LL,LL        LL,LL        LL,LL        LL
+RESULT 12,12,12
+            ,            ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,            ,            
+            ,            ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,            ,            
+  AAAAAAAA  ,  AAAAAAAA  ,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,  AAAAAAAA  ,  AAAAAAAA  
+  AAAAAAAA  ,  AAAAAAAA  ,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,  AAAAAAAA  ,  AAAAAAAA  
+  AAAAAAAA  ,  AAAAAAAA  ,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,  AAAAAAAA  ,  AAAAAAAA  
+  AAAAAAAA  ,  AAAAAAAA  ,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,  AAAAAAAA  ,  AAAAAAAA  
+  AAAAAAAA  ,  AAAAAAAA  ,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,  AAAAAAAA  ,  AAAAAAAA  
+  AAAAAAAA  ,  AAAAAAAA  ,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,  AAAAAAAA  ,  AAAAAAAA  
+  AAAAAAAA  ,  AAAAAAAA  ,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,  AAAAAAAA  ,  AAAAAAAA  
+  AAAAAAAA  ,  AAAAAAAA  ,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,  AAAAAAAA  ,  AAAAAAAA  
+            ,            ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,            ,            
+            ,            ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,  AAAAAAAA  ,            ,            
+OPTIONS 1,1,1,0
+PIECEPLACEMENTS 1,96
+312,0
+360,0
+888,0
+936,0
+290,1
+294,1
+866,1
+870,1
+312,2
+360,2
+888,2
+936,2
+290,3
+294,3
+866,3
+870,3
+312,4
+360,4
+888,4
+936,4
+26,5
+30,5
+74,5
+78,5
+312,6
+360,6
+888,6
+936,6
+26,7
+30,7
+74,7
+78,7
+312,8
+360,8
+888,8
+936,8
+290,9
+294,9
+866,9
+870,9
+312,10
+360,10
+888,10
+936,10
+290,11
+294,11
+866,11
+870,11
+312,12
+360,12
+888,12
+936,12
+26,13
+30,13
+74,13
+78,13
+312,14
+360,14
+888,14
+936,14
+26,15
+30,15
+74,15
+78,15
+26,16
+30,16
+74,16
+78,16
+290,17
+294,17
+866,17
+870,17
+26,18
+30,18
+74,18
+78,18
+290,19
+294,19
+866,19
+870,19
+26,20
+30,20
+74,20
+78,20
+290,21
+294,21
+866,21
+870,21
+26,22
+30,22
+74,22
+78,22
+290,23
+294,23
+866,23
+870,23
+PIECEPLACEMENTS 2,96
+312,0
+360,0
+888,0
+936,0
+290,1
+294,1
+866,1
+870,1
+312,2
+360,2
+888,2
+936,2
+290,3
+294,3
+866,3
+870,3
+312,4
+360,4
+888,4
+936,4
+26,5
+30,5
+74,5
+78,5
+312,6
+360,6
+888,6
+936,6
+26,7
+30,7
+74,7
+78,7
+312,8
+360,8
+888,8
+936,8
+290,9
+294,9
+866,9
+870,9
+312,10
+360,10
+888,10
+936,10
+290,11
+294,11
+866,11
+870,11
+312,12
+360,12
+888,12
+936,12
+26,13
+30,13
+74,13
+78,13
+312,14
+360,14
+888,14
+936,14
+26,15
+30,15
+74,15
+78,15
+26,16
+30,16
+74,16
+78,16
+290,17
+294,17
+866,17
+870,17
+26,18
+30,18
+74,18
+78,18
+290,19
+294,19
+866,19
+870,19
+26,20
+30,20
+74,20
+78,20
+290,21
+294,21
+866,21
+870,21
+26,22
+30,22
+74,22
+78,22
+290,23
+294,23
+866,23
+870,23
+PIECEPLACEMENTS 5,96
+312,0
+360,0
+888,0
+936,0
+290,1
+294,1
+866,1
+870,1
+312,2
+360,2
+888,2
+936,2
+290,3
+294,3
+866,3
+870,3
+312,4
+360,4
+888,4
+936,4
+26,5
+30,5
+74,5
+78,5
+312,6
+360,6
+888,6
+936,6
+26,7
+30,7
+74,7
+78,7
+312,8
+360,8
+888,8
+936,8
+290,9
+294,9
+866,9
+870,9
+312,10
+360,10
+888,10
+936,10
+290,11
+294,11
+866,11
+870,11
+312,12
+360,12
+888,12
+936,12
+26,13
+30,13
+74,13
+78,13
+312,14
+360,14
+888,14
+936,14
+26,15
+30,15
+74,15
+78,15
+26,16
+30,16
+74,16
+78,16
+290,17
+294,17
+866,17
+870,17
+26,18
+30,18
+74,18
+78,18
+290,19
+294,19
+866,19
+870,19
+26,20
+30,20
+74,20
+78,20
+290,21
+294,21
+866,21
+870,21
+26,22
+30,22
+74,22
+78,22
+290,23
+294,23
+866,23
+870,23
+PIECEPLACEMENTS 7,96
+312,0
+360,0
+888,0
+936,0
+290,1
+294,1
+866,1
+870,1
+312,2
+360,2
+888,2
+936,2
+290,3
+294,3
+866,3
+870,3
+312,4
+360,4
+888,4
+936,4
+26,5
+30,5
+74,5
+78,5
+312,6
+360,6
+888,6
+936,6
+26,7
+30,7
+74,7
+78,7
+312,8
+360,8
+888,8
+936,8
+290,9
+294,9
+866,9
+870,9
+312,10
+360,10
+888,10
+936,10
+290,11
+294,11
+866,11
+870,11
+312,12
+360,12
+888,12
+936,12
+26,13
+30,13
+74,13
+78,13
+312,14
+360,14
+888,14
+936,14
+26,15
+30,15
+74,15
+78,15
+26,16
+30,16
+74,16
+78,16
+290,17
+294,17
+866,17
+870,17
+26,18
+30,18
+74,18
+78,18
+290,19
+294,19
+866,19
+870,19
+26,20
+30,20
+74,20
+78,20
+290,21
+294,21
+866,21
+870,21
+26,22
+30,22
+74,22
+78,22
+290,23
+294,23
+866,23
+870,23
+PIECEPLACEMENTS 8,96
+312,0
+360,0
+888,0
+936,0
+290,1
+294,1
+866,1
+870,1
+312,2
+360,2
+888,2
+936,2
+290,3
+294,3
+866,3
+870,3
+312,4
+360,4
+888,4
+936,4
+26,5
+30,5
+74,5
+78,5
+312,6
+360,6
+888,6
+936,6
+26,7
+30,7
+74,7
+78,7
+312,8
+360,8
+888,8
+936,8
+290,9
+294,9
+866,9
+870,9
+312,10
+360,10
+888,10
+936,10
+290,11
+294,11
+866,11
+870,11
+312,12
+360,12
+888,12
+936,12
+26,13
+30,13
+74,13
+78,13
+312,14
+360,14
+888,14
+936,14
+26,15
+30,15
+74,15
+78,15
+26,16
+30,16
+74,16
+78,16
+290,17
+294,17
+866,17
+870,17
+26,18
+30,18
+74,18
+78,18
+290,19
+294,19
+866,19
+870,19
+26,20
+30,20
+74,20
+78,20
+290,21
+294,21
+866,21
+870,21
+26,22
+30,22
+74,22
+78,22
+290,23
+294,23
+866,23
+870,23
+PIECEPLACEMENTS 9,48
+312,0
+360,0
+888,0
+936,0
+290,1
+294,1
+866,1
+870,1
+312,2
+360,2
+888,2
+936,2
+290,3
+294,3
+866,3
+870,3
+26,5
+30,5
+74,5
+78,5
+312,6
+360,6
+888,6
+936,6
+26,7
+30,7
+74,7
+78,7
+290,9
+294,9
+866,9
+870,9
+312,10
+360,10
+888,10
+936,10
+290,11
+294,11
+866,11
+870,11
+26,13
+30,13
+74,13
+78,13
+26,15
+30,15
+74,15
+78,15
+PIECEPLACEMENTS 10,96
+312,0
+360,0
+888,0
+936,0
+290,1
+294,1
+866,1
+870,1
+312,2
+360,2
+888,2
+936,2
+290,3
+294,3
+866,3
+870,3
+312,4
+360,4
+888,4
+936,4
+26,5
+30,5
+74,5
+78,5
+312,6
+360,6
+888,6
+936,6
+26,7
+30,7
+74,7
+78,7
+312,8
+360,8
+888,8
+936,8
+290,9
+294,9
+866,9
+870,9
+312,10
+360,10
+888,10
+936,10
+290,11
+294,11
+866,11
+870,11
+312,12
+360,12
+888,12
+936,12
+26,13
+30,13
+74,13
+78,13
+312,14
+360,14
+888,14
+936,14
+26,15
+30,15
+74,15
+78,15
+26,16
+30,16
+74,16
+78,16
+290,17
+294,17
+866,17
+870,17
+26,18
+30,18
+74,18
+78,18
+290,19
+294,19
+866,19
+870,19
+26,20
+30,20
+74,20
+78,20
+290,21
+294,21
+866,21
+870,21
+26,22
+30,22
+74,22
+78,22
+290,23
+294,23
+866,23
+870,23
+PIECEPLACEMENTS 11,96
+312,0
+360,0
+888,0
+936,0
+290,1
+294,1
+866,1
+870,1
+312,2
+360,2
+888,2
+936,2
+290,3
+294,3
+866,3
+870,3
+312,4
+360,4
+888,4
+936,4
+26,5
+30,5
+74,5
+78,5
+312,6
+360,6
+888,6
+936,6
+26,7
+30,7
+74,7
+78,7
+312,8
+360,8
+888,8
+936,8
+290,9
+294,9
+866,9
+870,9
+312,10
+360,10
+888,10
+936,10
+290,11
+294,11
+866,11
+870,11
+312,12
+360,12
+888,12
+936,12
+26,13
+30,13
+74,13
+78,13
+312,14
+360,14
+888,14
+936,14
+26,15
+30,15
+74,15
+78,15
+26,16
+30,16
+74,16
+78,16
+290,17
+294,17
+866,17
+870,17
+26,18
+30,18
+74,18
+78,18
+290,19
+294,19
+866,19
+870,19
+26,20
+30,20
+74,20
+78,20
+290,21
+294,21
+866,21
+870,21
+26,22
+30,22
+74,22
+78,22
+290,23
+294,23
+866,23
+870,23
+PIECEPLACEMENTS 12,96
+312,0
+360,0
+888,0
+936,0
+290,1
+294,1
+866,1
+870,1
+312,2
+360,2
+888,2
+936,2
+290,3
+294,3
+866,3
+870,3
+312,4
+360,4
+888,4
+936,4
+26,5
+30,5
+74,5
+78,5
+312,6
+360,6
+888,6
+936,6
+26,7
+30,7
+74,7
+78,7
+312,8
+360,8
+888,8
+936,8
+290,9
+294,9
+866,9
+870,9
+312,10
+360,10
+888,10
+936,10
+290,11
+294,11
+866,11
+870,11
+312,12
+360,12
+888,12
+936,12
+26,13
+30,13
+74,13
+78,13
+312,14
+360,14
+888,14
+936,14
+26,15
+30,15
+74,15
+78,15
+26,16
+30,16
+74,16
+78,16
+290,17
+294,17
+866,17
+870,17
+26,18
+30,18
+74,18
+78,18
+290,19
+294,19
+866,19
+870,19
+26,20
+30,20
+74,20
+78,20
+290,21
+294,21
+866,21
+870,21
+26,22
+30,22
+74,22
+78,22
+290,23
+294,23
+866,23
+870,23
+ENGINEVERSION 2
+ABORTED,1,11,7,10,10,9,2,1,2,2,1,1
+STATS 0,372293,27621190,732936,1913551,7027,49690860,3755730
+SOLVELOG 122
+20:52:32.410 ******************************Analyzing************************
+20:52:32.460 Calculating the positions of every piece
+20:52:32.520 Piece 3 is the same as piece 1 information copied
+20:52:32.520 Piece 4 is the same as piece 2 information copied
+20:52:32.520 Piece 6 is the same as piece 5 information copied
+20:52:32.620 Empty blocks in puzzle: 82
+20:52:37.460 Piece: 1  blocks:100 positions:96 
+20:52:41.250 Piece: 2  blocks:112 positions:96 
+20:52:44.380 Piece: 5  blocks:104 positions:96 
+20:52:47.240 Piece: 7  blocks:88  positions:96 
+20:52:49.600 Piece: 8  blocks:100 positions:96 
+20:52:50.750 Piece: 9  blocks:96  positions:48 
+20:52:52.620 Piece: 10 blocks:104 positions:96 
+20:52:53.990 Piece: 11 blocks:98  positions:96 
+20:52:55.140 Piece: 12 blocks:80  positions:96 
+20:52:55.200 ******************************Start solving************************
+20:52:57.950 Memory used for bit compare 121.636
+21:20:01.930 Removed piece 1 in 3 levels after checking 8 moves
+21:20:02.40 Removed piece 1 in 3 levels after checking 7 moves
+21:20:02.40 Removed piece 1 in 3 levels after checking 4 moves
+21:20:16.920 Removed piece 1 in 3 levels after checking 10 moves
+21:20:17.200 Removed piece 1 in 3 levels after checking 9 moves
+21:20:17.310 Removed piece 1 in 3 levels after checking 6 moves
+21:33:08.130 Removed piece 1 in 3 levels after checking 4 moves
+21:33:08.190 Removed piece 1 in 3 levels after checking 4 moves
+21:33:08.240 Removed piece 1 in 3 levels after checking 8 moves
+21:33:08.350 Removed piece 1 in 3 levels after checking 7 moves
+21:33:08.410 Removed piece 1 in 3 levels after checking 4 moves
+21:33:08.410 Removed piece 1 in 3 levels after checking 4 moves
+21:33:08.520 Removed piece 1 in 3 levels after checking 4 moves
+21:33:16.320 Removed piece 1 in 3 levels after checking 4 moves
+21:33:18.840 Removed piece 1 in 3 levels after checking 4 moves
+21:33:38.450 Removed piece 1 in 3 levels after checking 4 moves
+21:33:40.810 Removed piece 1 in 3 levels after checking 4 moves
+21:34:49.80 Removed piece 1 in 3 levels after checking 7 moves
+21:34:51.670 Removed piece 1 in 3 levels after checking 4 moves
+21:35:50.490 Removed piece 1 in 3 levels after checking 4 moves
+21:35:56.970 Removed piece 1 in 3 levels after checking 6 moves
+21:36:19.710 Removed piece 1 in 3 levels after checking 4 moves
+21:36:23.280 Removed piece 1 in 3 levels after checking 6 moves
+21:38:13.790 Removed piece 1 in 3 levels after checking 4 moves
+21:38:15.930 Removed piece 1 in 3 levels after checking 6 moves
+21:52:12.390 Removed piece 1 in 3 levels after checking 7 moves
+21:52:12.500 Removed piece 1 in 3 levels after checking 7 moves
+21:52:12.830 Removed piece 1 in 3 levels after checking 7 moves
+21:52:12.940 Removed piece 1 in 3 levels after checking 7 moves
+21:52:13.110 Removed piece 1 in 3 levels after checking 7 moves
+21:52:13.220 Removed piece 1 in 3 levels after checking 7 moves
+21:52:13.710 Removed piece 1 in 3 levels after checking 8 moves
+21:52:13.710 Removed piece 2 in 2 levels after checking 50 moves
+21:52:14.40 Removed piece 1 in 3 levels after checking 8 moves
+21:52:14.100 Removed piece 2 in 2 levels after checking 50 moves
+21:52:15.200 Removed piece 1 in 3 levels after checking 8 moves
+21:52:15.200 Removed piece 2 in 2 levels after checking 50 moves
+21:52:15.470 Removed piece 1 in 3 levels after checking 8 moves
+21:52:15.520 Removed piece 2 in 2 levels after checking 50 moves
+21:52:15.800 Removed piece 1 in 3 levels after checking 8 moves
+21:52:15.800 Removed piece 2 in 2 levels after checking 50 moves
+21:52:16.180 Removed piece 1 in 3 levels after checking 8 moves
+21:52:16.180 Removed piece 2 in 2 levels after checking 51 moves
+21:52:19.530 Removed piece 1 in 3 levels after checking 7 moves
+21:52:20.140 Removed piece 1 in 3 levels after checking 8 moves
+21:52:20.190 Removed piece 2 in 2 levels after checking 51 moves
+21:52:28.870 Removed piece 1 in 3 levels after checking 6 moves
+21:52:28.930 Removed piece 2 in 2 levels after checking 50 moves
+21:52:30.680 Removed piece 1 in 3 levels after checking 6 moves
+21:52:30.680 Removed piece 2 in 2 levels after checking 50 moves
+21:52:37.930 Removed piece 1 in 3 levels after checking 7 moves
+21:52:38.260 Removed piece 1 in 3 levels after checking 8 moves
+21:52:38.260 Removed piece 2 in 2 levels after checking 50 moves
+21:52:38.810 Removed piece 1 in 3 levels after checking 7 moves
+21:52:39.530 Removed piece 1 in 3 levels after checking 8 moves
+21:52:39.530 Removed piece 2 in 2 levels after checking 50 moves
+21:52:48.750 Removed piece 1 in 3 levels after checking 11 moves
+21:52:49.580 Removed piece 1 in 3 levels after checking 12 moves
+21:52:49.580 Removed piece 2 in 2 levels after checking 50 moves
+21:52:52.490 Removed piece 1 in 3 levels after checking 12 moves
+21:52:52.490 Removed piece 2 in 2 levels after checking 68 moves
+21:53:21.820 Removed piece 1 in 3 levels after checking 6 moves
+21:53:21.820 Removed piece 2 in 2 levels after checking 68 moves
+21:53:22.750 Removed piece 1 in 3 levels after checking 6 moves
+21:53:22.750 Removed piece 2 in 2 levels after checking 68 moves
+21:53:23.800 Removed piece 1 in 3 levels after checking 6 moves
+21:53:23.850 Removed piece 2 in 2 levels after checking 68 moves
+21:53:25.60 Removed piece 1 in 3 levels after checking 6 moves
+21:53:25.60 Removed piece 2 in 2 levels after checking 68 moves
+21:53:26.210 Removed piece 1 in 3 levels after checking 6 moves
+21:53:26.270 Removed piece 2 in 2 levels after checking 68 moves
+21:53:27.420 Removed piece 1 in 3 levels after checking 6 moves
+21:53:27.480 Removed piece 2 in 2 levels after checking 79 moves
+21:53:31.710 Removed piece 1 in 3 levels after checking 6 moves
+21:53:31.710 Removed piece 2 in 2 levels after checking 50 moves
+21:53:32.970 Removed piece 1 in 3 levels after checking 6 moves
+21:53:32.970 Removed piece 2 in 2 levels after checking 50 moves
+21:53:33.520 Removed piece 1 in 3 levels after checking 6 moves
+21:53:33.520 Removed piece 2 in 2 levels after checking 79 moves
+21:53:41.980 Removed piece 1 in 3 levels after checking 6 moves
+21:53:41.980 Removed piece 2 in 2 levels after checking 68 moves
+21:53:43.350 Removed piece 1 in 3 levels after checking 6 moves
+21:53:43.350 Removed piece 2 in 2 levels after checking 68 moves
+21:54:06.800 Removed piece 1 in 3 levels after checking 11 moves
+21:54:07.520 Removed piece 1 in 3 levels after checking 12 moves
+21:54:07.520 Removed piece 2 in 2 levels after checking 50 moves
+21:54:10.320 Removed piece 1 in 3 levels after checking 12 moves
+21:54:10.320 Removed piece 2 in 2 levels after checking 68 moves
+21:54:13.10 Removed piece 1 in 3 levels after checking 11 moves
+21:54:14.00 Removed piece 1 in 3 levels after checking 12 moves
+21:54:14.00 Removed piece 2 in 2 levels after checking 50 moves
+21:54:17.180 Removed piece 1 in 3 levels after checking 12 moves
+21:54:17.180 Removed piece 2 in 2 levels after checking 68 moves
+21:55:10.630 Removed piece 1 in 3 levels after checking 7 moves
+21:55:11.230 Removed piece 1 in 3 levels after checking 8 moves
+21:55:11.230 Removed piece 2 in 2 levels after checking 52 moves
+21:55:14.310 Removed piece 1 in 3 levels after checking 6 moves
+21:55:14.360 Removed piece 2 in 2 levels after checking 50 moves
+21:55:31.990 ***************Solutions found
+21:55:31.990 Fitting: 372293
+21:55:31.990 Not locked: 0
+21:55:31.990 After checking 27621190 pieces
+21:55:31.990 Backtracking 732936 times
+21:55:31.990 And placing 1913551 pieces
+21:55:31.990 ******************************Solving aborted************************

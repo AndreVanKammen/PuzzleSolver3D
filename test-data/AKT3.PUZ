@@ -1,0 +1,34 @@
+Stuk 4,4,4
+AAAA,   A,   A,   A
+A   ,    ,    ,   A
+A   ,    ,    ,   A
+A   ,A   ,A   ,AAAA
+Stuk 2,2,2
+BB,BB
+BB,BB
+Stuk 2,2,2
+CC,CC
+CC,CC
+Stuk 2,2,2
+DD,  
+DD, D
+Stuk 2,2,2
+EE,  
+EE, E
+Stuk 2,2,2
+FF,  
+FF, F
+Stuk 2,2,2
+GG,  
+GG, G
+Stuk 2,2,2
+  ,HH
+ H,HH
+Stuk 2,2,2
+  ,II
+H ,II
+Oplossing 4,4,4
+AAAA,AAAA,AAAA,AAAA
+AAAA,AAAA,AAAA,AAAA
+AAAA,AAAA,AAAA,AAAA
+AAAA,AAAA,AAAA,AAAA

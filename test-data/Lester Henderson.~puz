@@ -1,0 +1,80 @@
+PIECE 8,2,2,
+AA  AAAA,AAAAAAAA
+AA AAAAA,AAAAAAAA
+PIECE 8,2,2,
+BB    BB,BBBBBBBB
+BB    BB,BBB  BBB
+PIECE 8,2,2,
+CCC   CC,CCCCCCCC
+CCCC  CC,CCCCCCCC
+PIECE 8,2,2,
+DDDD  DD,DDDDDDDD
+DD    DD,DDD  DDD
+PIECE 8,2,2,
+EE EEEEE,EEEEEEEE
+EE   EEE,EEE  EEE
+PIECE 8,2,2,
+FF    FF,FFFFFFFF
+FF    FF,FFFF FFF
+RESULT 8,8,8,
+        ,        ,        ,  AAAA  ,  AAAA  ,        ,        ,        
+        ,        ,        ,  AAAA  ,  AAAA  ,        ,        ,        
+   AA   ,   AA   ,   AA   ,  AAAA  ,  AAAA  ,   AA   ,   AA   ,   AA   
+   AA   ,   AA   ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,   AA   ,   AA   
+   AA   ,   AA   ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,   AA   ,   AA   
+   AA   ,   AA   ,   AA   ,  AAAA  ,  AAAA  ,   AA   ,   AA   ,   AA   
+        ,        ,        ,  AAAA  ,  AAAA  ,        ,        ,        
+        ,        ,        ,  AAAA  ,  AAAA  ,        ,        ,        
+FINISHED
+SOLUTION 8,8,8,8
+        ,        ,        ,  FFCC  ,  FFCC  ,        ,        ,        
+        ,        ,        ,  FFCC  ,  FFCC  ,        ,        ,        
+   EE   ,   EE   ,   EE   ,  FECC  ,  FECC  ,   EE   ,   EE   ,   EE   
+   EE   ,   EE   ,DDDEEDDD,DDFE CDD,BBFECCBB,BBBBBBBB,   EE   ,   EE   
+   AA   ,   AA   ,DDDDDDDD,DDDDACDD,BBFAACBB,BBBAABBB,   AA   ,   AA   
+   AA   ,   AA   ,   AA   ,  FAAC  ,  FAAC  ,   AA   ,   AA   ,   AA   
+        ,        ,        ,  FFCC  ,  FFCC  ,        ,        ,        
+        ,        ,        ,  FFCC  ,  FFCC  ,        ,        ,        
+5036,363,1924,0
+0,0,-1,3,6,4,1
+0,0,-1,2,4,1
+-41,0,0,1,6
+0,-41,0,1,5
+0,-41,0,1,4
+0,0,-41,1,3
+0,0,41,1,2
+SOLUTION 8,8,8,8
+        ,        ,        ,  CCAA  ,  CCAA  ,        ,        ,        
+        ,        ,        ,  CCAA  ,  CCAA  ,        ,        ,        
+   DD   ,   DD   ,   DD   ,  CCDA  ,  CCDA  ,   DD   ,   DD   ,   DD   
+   DD   ,   DD   ,FFFFDFFF,FFCCDAFF,BBC AABB,BBBBBBBB,   DD   ,   DD   
+   EE   ,   EE   ,FFFFFFFF,FFCEAAFF,BBCEAABB,BBBEEBBB,   EE   ,   EE   
+   EE   ,   EE   ,   EE   ,  CEAA  ,  CEAA  ,   EE   ,   EE   ,   EE   
+        ,        ,        ,  CCAA  ,  CCAA  ,        ,        ,        
+        ,        ,        ,  CCAA  ,  CCAA  ,        ,        ,        
+5036,363,1924,0
+0,-1,0,3,6,4,1
+0,0,41,1,2
+0,0,-1,3,6,4,3
+41,0,0,1,1
+0,0,41,1,5
+0,41,0,1,6
+0,41,0,1,4
+SOLUTION 8,8,8,9
+        ,        ,        ,  FFAA  ,  FFAA  ,        ,        ,        
+        ,        ,        ,  FFAA  ,  FFAA  ,        ,        ,        
+   EE   ,   EE   ,   EE   ,  FEAA  ,  FEAA  ,   EE   ,   EE   ,   EE   
+   EE   ,   EE   ,DDDEEDDD,DDFEAADD,BBFEAABB,BBBBBBBB,   EE   ,   EE   
+   CC   ,   CC   ,DDDDDDDD,DDDDAADD,BBFC ABB,BBBCCBBB,   CC   ,   CC   
+   CC   ,   CC   ,   CC   ,  FCCA  ,  FCCA  ,   CC   ,   CC   ,   CC   
+        ,        ,        ,  FFAA  ,  FFAA  ,        ,        ,        
+        ,        ,        ,  FFAA  ,  FFAA  ,        ,        ,        
+5036,363,1924,0
+0,0,-1,3,6,4,3
+-1,0,0,3,6,4,5
+0,0,1,3,6,2,5
+-41,0,0,1,6
+0,-41,0,1,5
+0,-41,0,1,4
+0,0,41,1,2
+-41,0,0,1,3

@@ -1,0 +1,41 @@
+PIECE 2,2,12
+AA, A,AA,AA, A,AA,AA, A,AA,AA, A,AA
+AA, A,  ,  , A,AA,AA, A,  ,  , A,AA
+PIECE 2,2,6
+BB, B, B,BB,BB,BB
+BB, B,  ,  ,BB,BB
+PIECE 2,2,6
+CC, C,CC,CC, C,CC
+CC, C,  ,  , C,CC
+PIECE 2,2,6
+DD, D, D,DD, D,DD
+DD, D,  ,  , D,DD
+PIECE 2,2,6
+EE,EE, E, E, E,EE
+EE,EE,  ,  , E,EE
+PIECE 2,2,6
+FF, F,FF, F, F,FF
+FF, F,  ,  , F,FF
+PIECE 2,2,6
+GG, G, G,GG,GG,GG
+GG, G,  ,  ,GG,GG
+PIECE 2,2,6
+HH, H,HH,HH, H,HH
+HH, H,  ,  , H,HH
+PIECE 2,2,6
+II, I, I,II, I,II
+II, I,  ,  , I,II
+PIECE 2,2,6
+JJ,JJ, J, J, J,JJ
+JJ,JJ,  ,  , J,JJ
+PIECE 2,2,6
+KK, K,KK, K, K,KK
+KK, K,  ,  , K,KK
+RESULT 6,6,12
+      ,  AA  ,  AA  ,  AA  ,  AA  ,      ,      ,  AA  ,  AA  ,  AA  ,  AA  ,      
+      ,  AA  ,AAAAAA,AAAAAA,  AA  ,      ,      ,  AA  ,AAAAAA,AAAAAA,  AA  ,      
+ AAAA , AAAA ,AAAAAA,AAAAAA, AAAA , AAAA , AAAA , AAAA ,AAAAAA,AAAAAA, AAAA , AAAA 
+ AAAA , AAAA ,AAAAAA,AAAAAA, AAAA , AAAA , AAAA , AAAA ,AAAAAA,AAAAAA, AAAA , AAAA 
+      ,  AA  ,AAAAAA,AAAAAA,  AA  ,      ,      ,  AA  ,AAAAAA,AAAAAA,  AA  ,      
+      ,  AA  ,  AA  ,  AA  ,  AA  ,      ,      ,  AA  ,  AA  ,  AA  ,  AA  ,      
+OPTIONS 1,1,1,0

@@ -1,0 +1,1326 @@
+use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
+use puzzlesolver_core::{
+    analyze_puzzle, AnalysisResult, Int3D, Puzzle, VoxelGrid, MAX_PIECES,
+};
+use puzzlesolver_io::{parse_puz_bytes, serialize_puz_bytes};
+use three_d::vec3;
+
+use crate::editor_2d::EditorState;
+use crate::file_dialog::{FileDialogBridge, FileEvent};
+use crate::icons::{
+    icon_label_button, media_button, toolbar_button, toolbar_dropdown_button, AppIcons, MediaIcon,
+};
+use crate::palette::{contrast_text, piece_color};
+use crate::renderer_3d::{
+    show_3d_viewport, OrbitCamera, RenderSceneData, SharedRenderer, VoxelRenderOptions,
+};
+use crate::samples::{SAMPLE_PUZZLES, WOOD_TEXTURES};
+use crate::solver_runner::SolverRunner;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AppMode {
+    Pieces,
+    Result,
+    Solve,
+    Play,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SolveSubTab {
+    Analyze,
+    Solving,
+    Solutions,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResultEditTarget {
+    Result,
+    Edge,
+}
+
+pub struct PuzzleSolverApp {
+    puzzle: Puzzle,
+    puzzle_name: String,
+    mode: AppMode,
+    solve_tab: SolveSubTab,
+    result_target: ResultEditTarget,
+    selected_piece: usize,
+    selected_solution: usize,
+
+    // Playback state (shared between Solutions tab and Play mode)
+    play_progress: f32,
+    is_playing: bool,
+    play_ping_pong: bool,
+    play_dir: f32,
+    play_speed: f32,
+
+    // Analysis & solver state
+    analysis: Option<AnalysisResult>,
+    solver_runner: Option<SolverRunner>,
+    status_message: String,
+
+    // Dialogs
+    show_info_window: bool,
+    show_log_window: bool,
+    show_about_window: bool,
+    info_draft: String,
+
+    // UI helpers
+    icons: AppIcons,
+    editor: EditorState,
+    renderer: Option<SharedRenderer>,
+    camera: OrbitCamera,
+    render_options: VoxelRenderOptions,
+    files: FileDialogBridge,
+    last_mode_for_cam: AppMode,
+    last_cam_grid_max: Int3D,
+}
+
+impl PuzzleSolverApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        // Prevent buttons and swatches from expanding/shifting on hover.
+        cc.egui_ctx.all_styles_mut(|style| {
+            style.visuals.widgets.noninteractive.expansion = 0.0;
+            style.visuals.widgets.inactive.expansion = 0.0;
+            style.visuals.widgets.hovered.expansion = 0.0;
+            style.visuals.widgets.active.expansion = 0.0;
+            style.visuals.widgets.open.expansion = 0.0;
+        });
+
+        let icons = AppIcons::load(&cc.egui_ctx);
+        let renderer = cc.gl.as_ref().map(SharedRenderer::new);
+
+        let mut app = Self {
+            puzzle: Puzzle::new(),
+            puzzle_name: "untitled.puz".to_string(),
+            mode: AppMode::Pieces,
+            solve_tab: SolveSubTab::Solving,
+            result_target: ResultEditTarget::Result,
+            selected_piece: 0,
+            selected_solution: 0,
+            play_progress: 0.0,
+            is_playing: false,
+            play_ping_pong: false,
+            play_dir: 1.0,
+            play_speed: 1.4,
+            analysis: None,
+            solver_runner: None,
+            status_message: "Ready".to_string(),
+            show_info_window: false,
+            show_log_window: false,
+            show_about_window: false,
+            info_draft: String::new(),
+            icons,
+            editor: EditorState::default(),
+            renderer,
+            camera: OrbitCamera::default(),
+            render_options: VoxelRenderOptions::default(),
+            files: FileDialogBridge::default(),
+            last_mode_for_cam: AppMode::Pieces,
+            last_cam_grid_max: Int3D::ZERO,
+        };
+
+        // Load Simple.puz on startup so the 3D viewport immediately showcases a live puzzle.
+        if let Some(sample) = SAMPLE_PUZZLES.get(1) {
+            app.load_puz_bytes(sample.filename.to_string(), sample.bytes);
+        }
+        app
+    }
+
+    fn load_puz_bytes(&mut self, name: String, bytes: &[u8]) {
+        if let Some(mut runner) = self.solver_runner.take() {
+            runner.stop();
+        }
+        match parse_puz_bytes(bytes) {
+            Ok(puz) => {
+                let has_solutions = !puz.solutions.is_empty();
+                self.puzzle = puz;
+                self.puzzle_name = name.clone();
+                self.selected_piece = 0;
+                self.selected_solution = 0;
+                self.play_progress = 0.0;
+                self.is_playing = false;
+                self.render_options.piece_visible = [true; MAX_PIECES];
+                self.render_options.exploded = 0.0;
+                self.info_draft = self.puzzle.info.join("\n");
+                self.analysis = if self.puzzle.solve_analyzed {
+                    analyze_puzzle(&self.puzzle).ok()
+                } else {
+                    None
+                };
+                self.editor.z_layer = 0;
+                self.editor.undo_snapshot = None;
+                self.mode = if has_solutions {
+                    AppMode::Play
+                } else if self.puzzle.solve_analyzed {
+                    AppMode::Solve
+                } else {
+                    AppMode::Pieces
+                };
+                self.solve_tab = if has_solutions {
+                    SolveSubTab::Solutions
+                } else {
+                    SolveSubTab::Solving
+                };
+                if let Some(sol) = self.puzzle.solutions.first() {
+                    self.camera.reset_for_grid(&sol.grid);
+                } else if self.puzzle.result.max.x > 0 {
+                    self.camera.reset_for_grid(&self.puzzle.result);
+                }
+                self.status_message = format!(
+                    "Loaded {name} ({} pieces, {} solutions)",
+                    self.puzzle.pieces.len(),
+                    self.puzzle.solutions.len()
+                );
+            }
+            Err(err) => {
+                self.status_message = format!("Error loading {name}: {err}");
+            }
+        }
+    }
+
+    fn new_empty_puzzle(&mut self) {
+        if let Some(mut runner) = self.solver_runner.take() {
+            runner.stop();
+        }
+        let mut p = Puzzle::new();
+        p.pieces.push(VoxelGrid::new(Int3D::new(6, 6, 6)));
+        p.result = VoxelGrid::new(Int3D::new(6, 6, 6));
+        self.puzzle = p;
+        self.puzzle_name = "untitled.puz".to_string();
+        self.selected_piece = 0;
+        self.selected_solution = 0;
+        self.play_progress = 0.0;
+        self.is_playing = false;
+        self.analysis = None;
+        self.info_draft.clear();
+        self.editor.undo_snapshot = None;
+        self.editor.z_layer = 0;
+        self.mode = AppMode::Pieces;
+        self.render_options.piece_visible = [true; MAX_PIECES];
+        self.camera.reset_for_grid(&self.puzzle.result);
+        self.status_message = "Created new puzzle".to_string();
+    }
+
+    fn clear_solutions(&mut self) {
+        if let Some(mut runner) = self.solver_runner.take() {
+            runner.stop();
+        }
+        self.puzzle.solutions.clear();
+        self.puzzle.solve_analyzed = false;
+        self.puzzle.solve_started = false;
+        self.puzzle.solve_finished = false;
+        self.puzzle.stats = Default::default();
+        self.puzzle.solve_log.clear();
+        self.puzzle.piece_placements = std::array::from_fn(|_| None);
+        self.analysis = None;
+        self.selected_solution = 0;
+        self.play_progress = 0.0;
+        self.is_playing = false;
+        self.status_message = "Cleared solver results".to_string();
+    }
+
+    fn start_solver(&mut self) {
+        self.puzzle.solutions.clear();
+        self.puzzle.stats = Default::default();
+        self.puzzle.solve_started = true;
+        self.puzzle.solve_finished = false;
+        self.selected_solution = 0;
+        self.play_progress = 0.0;
+        self.is_playing = false;
+
+        // Trim pieces and result before solving (matching TrimAllObjects in PuzzSolveFrame.pas).
+        for (i, piece) in self.puzzle.pieces.iter_mut().enumerate() {
+            if !piece.trim() {
+                self.status_message = format!("Piece {} is empty!", i + 1);
+                return;
+            }
+            piece.force_color((i + 1) as u8);
+        }
+        if !self.puzzle.result.trim() {
+            self.status_message = "Result volume is empty!".to_string();
+            return;
+        }
+        self.puzzle.result.force_color(1);
+
+        let runner = SolverRunner::start(self.puzzle.clone());
+        self.solver_runner = Some(runner);
+        self.status_message = "Solving...".to_string();
+    }
+
+    fn poll_background_events(&mut self, ctx: &egui::Context) {
+        // File dialogs
+        for ev in self.files.poll() {
+            match ev {
+                FileEvent::Opened { name, bytes } => self.load_puz_bytes(name, &bytes),
+                FileEvent::Saved { name } => self.status_message = format!("Saved {name}"),
+                FileEvent::Error(msg) => self.status_message = msg,
+            }
+        }
+
+        // Drag-and-drop .puz files
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        for file in dropped {
+            let name = file
+                .path()
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| file.path().display().to_string());
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                if let Ok(bytes) = file.bytes() {
+                    self.load_puz_bytes(name, &bytes);
+                } else if let Ok(bytes) = std::fs::read(file.path()) {
+                    self.load_puz_bytes(name, &bytes);
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let files_bridge = self.files.clone();
+                let ctx_clone = ctx.clone();
+                let file_clone = file.clone();
+                wasm_bindgen_futures::spawn_local(async move {
+                    match file_clone.bytes_async().await {
+                        Ok(bytes) => {
+                            files_bridge.push_opened(name, bytes);
+                        }
+                        Err(err) => {
+                            files_bridge.push_error(format!("Drop read failed: {err}"));
+                        }
+                    }
+                    ctx_clone.request_repaint();
+                });
+            }
+        }
+
+        // Background solver updates
+        let mut solver_done = false;
+        if let Some(ref mut runner) = self.solver_runner {
+            for upd in runner.poll() {
+                if let Some(a) = upd.analysis {
+                    self.puzzle.solve_analyzed = true;
+                    self.analysis = Some(a);
+                }
+                self.puzzle.stats = upd.stats;
+                if !upd.new_solutions.is_empty() {
+                    self.puzzle.solutions.extend(upd.new_solutions);
+                }
+                if let Some(err) = upd.error {
+                    self.status_message = format!("Solver error: {err}");
+                    solver_done = true;
+                } else if upd.finished {
+                    self.puzzle.solutions.sort_by_key(|s| s.shifts.len());
+                    if upd.cancelled {
+                        self.status_message = format!(
+                            "Stopped ({} assembled, {} solutions)",
+                            self.puzzle.stats.solutions_assembled,
+                            self.puzzle.solutions.len()
+                        );
+                    } else {
+                        self.puzzle.solve_finished = true;
+                        self.status_message = format!(
+                            "Finished in {} ms: {} assembled, {} solutions",
+                            self.puzzle.stats.msecs_elapsed,
+                            self.puzzle.stats.solutions_assembled,
+                            self.puzzle.solutions.len()
+                        );
+                    }
+                    solver_done = true;
+                }
+            }
+            if runner.is_running() {
+                ctx.request_repaint();
+            }
+        }
+        if solver_done {
+            self.solver_runner = None;
+        }
+    }
+
+    fn update_playback(&mut self, ctx: &egui::Context) {
+        if !self.is_playing {
+            return;
+        }
+        let Some(sol) = self.puzzle.solutions.get(self.selected_solution) else {
+            self.is_playing = false;
+            return;
+        };
+        if sol.positions.len() <= 1 {
+            self.is_playing = false;
+            return;
+        }
+        let max_step = (sol.positions.len() - 1) as f32;
+        let dt = ctx.input(|i| i.unstable_dt).min(0.05);
+        self.play_progress += dt * self.play_speed * self.play_dir;
+
+        if self.play_ping_pong {
+            if self.play_progress >= max_step {
+                self.play_progress = max_step;
+                self.play_dir = -1.0;
+            } else if self.play_progress <= 0.0 {
+                self.play_progress = 0.0;
+                self.play_dir = 1.0;
+            }
+        } else if self.play_progress >= max_step {
+            self.play_progress = max_step;
+            self.is_playing = false;
+        } else if self.play_progress <= 0.0 {
+            self.play_progress = 0.0;
+            self.is_playing = false;
+        }
+        ctx.request_repaint();
+    }
+
+    fn build_scene(&self) -> RenderSceneData {
+        let mut opts = self.render_options.clone();
+        opts.highlight_piece = None;
+        let mut offsets = [vec3(0.0, 0.0, 0.0); MAX_PIECES];
+
+        let mut result_overlay: Option<VoxelGrid> = None;
+        let grid = match self.mode {
+            AppMode::Pieces => {
+                opts.piece_visible = [true; MAX_PIECES];
+                opts.exploded = 0.0;
+                opts.show_result_overlay = false;
+                self.puzzle
+                    .pieces
+                    .get(self.selected_piece)
+                    .cloned()
+                    .unwrap_or_default()
+            }
+            AppMode::Result => {
+                opts.piece_visible = [true; MAX_PIECES];
+                opts.exploded = 0.0;
+                opts.show_result_overlay = false;
+                match self.result_target {
+                    ResultEditTarget::Result => self.puzzle.result.clone(),
+                    ResultEditTarget::Edge => {
+                        if self.puzzle.edge_edited {
+                            self.puzzle.edge.clone()
+                        } else {
+                            self.puzzle.result.default_edge_grid(false)
+                        }
+                    }
+                }
+            }
+            AppMode::Solve | AppMode::Play => {
+                if let Some(sol) = self.puzzle.solutions.get(self.selected_solution) {
+                    if sol.positions.len() >= 2 {
+                        let max_idx = sol.positions.len() - 1;
+                        let clamped = self.play_progress.clamp(0.0, max_idx as f32);
+                        let i0 = clamped.floor() as usize;
+                        let i1 = (i0 + 1).min(max_idx);
+                        let frac = clamped - i0 as f32;
+                        for p in 0..MAX_PIECES {
+                            let a = sol.positions[i0][p];
+                            let b = sol.positions[i1][p];
+                            offsets[p] = vec3(
+                                a.x as f32 + (b.x - a.x) as f32 * frac,
+                                a.y as f32 + (b.y - a.y) as f32 * frac,
+                                a.z as f32 + (b.z - a.z) as f32 * frac,
+                            );
+                        }
+                    }
+                    if opts.show_result_overlay {
+                        result_overlay = Some(self.puzzle.result.clone());
+                    }
+                    sol.grid.clone()
+                } else {
+                    opts.show_result_overlay = false;
+                    self.puzzle.result.clone()
+                }
+            }
+        };
+
+        RenderSceneData {
+            grid,
+            result_overlay,
+            piece_offsets: offsets,
+            options: opts,
+        }
+    }
+
+    fn can_undo_active(&self) -> bool {
+        if self.puzzle.solve_analyzed {
+            return false;
+        }
+        let key = match self.mode {
+            AppMode::Pieces => {
+                if self.selected_piece >= self.puzzle.pieces.len() {
+                    return false;
+                }
+                format!("piece:{}", self.selected_piece)
+            }
+            AppMode::Result => match self.result_target {
+                ResultEditTarget::Result => "result".to_string(),
+                ResultEditTarget::Edge => "edge".to_string(),
+            },
+            _ => return false,
+        };
+        self.editor.can_undo(&key)
+    }
+
+    fn apply_undo_active(&mut self) {
+        if self.puzzle.solve_analyzed {
+            return;
+        }
+        match self.mode {
+            AppMode::Pieces => {
+                let idx = self.selected_piece;
+                if let Some(grid) = self.puzzle.pieces.get_mut(idx) {
+                    self.editor.apply_undo(&format!("piece:{idx}"), grid);
+                }
+            }
+            AppMode::Result => match self.result_target {
+                ResultEditTarget::Result => {
+                    self.editor.apply_undo("result", &mut self.puzzle.result);
+                }
+                ResultEditTarget::Edge => {
+                    self.editor.apply_undo("edge", &mut self.puzzle.edge);
+                }
+            },
+            _ => {}
+        }
+    }
+
+    fn show_top_bars(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        egui::Panel::top("menu_bar").show(ui, |ui| {
+            egui::MenuBar::new().ui(ui, |ui| {
+                ui.menu_button("File", |ui| {
+                    if ui.button("New").clicked() {
+                        self.new_empty_puzzle();
+                        ui.close();
+                    }
+                    if ui.button("Open .puz…").clicked() {
+                        self.files.open_puz(&ctx);
+                        ui.close();
+                    }
+                    if ui.button("Save .puz…").clicked() {
+                        let bytes = serialize_puz_bytes(&self.puzzle);
+                        self.files
+                            .save_puz(&ctx, self.puzzle_name.clone(), bytes);
+                        ui.close();
+                    }
+                    ui.separator();
+                    ui.menu_button("Samples", |ui| {
+                        for sample in SAMPLE_PUZZLES {
+                            if ui.button(sample.name).clicked() {
+                                self.load_puz_bytes(sample.filename.to_string(), sample.bytes);
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+
+                ui.menu_button("Edit", |ui| {
+                    let can_undo = self.can_undo_active();
+                    if ui
+                        .add_enabled(can_undo, egui::Button::new("Undo"))
+                        .clicked()
+                    {
+                        self.apply_undo_active();
+                        ui.close();
+                    }
+                    if ui.button("Puzzle Info…").clicked() {
+                        self.info_draft = self.puzzle.info.join("\n");
+                        self.show_info_window = true;
+                        ui.close();
+                    }
+                });
+
+                ui.menu_button("View", |ui| {
+                    ui.selectable_value(&mut self.mode, AppMode::Pieces, "Pieces");
+                    ui.selectable_value(&mut self.mode, AppMode::Result, "Result");
+                    ui.selectable_value(&mut self.mode, AppMode::Solve, "Solve");
+                    ui.selectable_value(&mut self.mode, AppMode::Play, "Play");
+                    ui.separator();
+                    if ui.button("Reset Camera").clicked() {
+                        let scene = self.build_scene();
+                        self.camera.reset_for_grid(&scene.grid);
+                        ui.close();
+                    }
+                    if ui.button("Solve Engine Log…").clicked() {
+                        self.show_log_window = true;
+                        ui.close();
+                    }
+                });
+
+                ui.menu_button("Help", |ui| {
+                    if ui.button("About PuzzleSolver 3D…").clicked() {
+                        self.show_about_window = true;
+                        ui.close();
+                    }
+                });
+            });
+        });
+
+        egui::Panel::top("toolbar").show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if toolbar_button(ui, self.icons.tb_open.as_ref(), "Open", false, true).clicked() {
+                    self.files.open_puz(&ctx);
+                }
+                if toolbar_button(ui, self.icons.tb_save.as_ref(), "Save", false, true).clicked() {
+                    let bytes = serialize_puz_bytes(&self.puzzle);
+                    self.files
+                        .save_puz(&ctx, self.puzzle_name.clone(), bytes);
+                }
+
+                let samples_resp = toolbar_dropdown_button(ui, "Samples");
+                egui::Popup::menu(&samples_resp).show(|ui| {
+                    for sample in SAMPLE_PUZZLES {
+                        if ui.button(sample.name).clicked() {
+                            self.load_puz_bytes(sample.filename.to_string(), sample.bytes);
+                            ui.close();
+                        }
+                    }
+                });
+
+                ui.separator();
+
+                if toolbar_button(
+                    ui,
+                    self.icons.tb_pieces.as_ref(),
+                    "Pieces",
+                    self.mode == AppMode::Pieces,
+                    true,
+                )
+                .clicked()
+                {
+                    self.mode = AppMode::Pieces;
+                }
+                if toolbar_button(
+                    ui,
+                    self.icons.tb_result.as_ref(),
+                    "Result",
+                    self.mode == AppMode::Result,
+                    true,
+                )
+                .clicked()
+                {
+                    self.mode = AppMode::Result;
+                }
+                if toolbar_button(
+                    ui,
+                    self.icons.tb_solve.as_ref(),
+                    "Solve",
+                    self.mode == AppMode::Solve,
+                    true,
+                )
+                .clicked()
+                {
+                    self.mode = AppMode::Solve;
+                }
+                if toolbar_button(
+                    ui,
+                    self.icons.tb_play.as_ref(),
+                    "Play",
+                    self.mode == AppMode::Play,
+                    true,
+                )
+                .clicked()
+                {
+                    self.mode = AppMode::Play;
+                }
+
+                ui.separator();
+
+                let can_undo = self.can_undo_active();
+                if toolbar_button(ui, self.icons.tb_undo.as_ref(), "Undo", false, can_undo)
+                    .clicked()
+                {
+                    self.apply_undo_active();
+                }
+                if toolbar_button(ui, self.icons.tb_info.as_ref(), "Info", false, true).clicked() {
+                    self.info_draft = self.puzzle.info.join("\n");
+                    self.show_info_window = true;
+                }
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.weak(&self.puzzle_name);
+                });
+            });
+        });
+
+        egui::Panel::bottom("status_bar").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(&self.status_message);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.weak("Drag .puz file to open  •  LMB: orbit  RMB/Shift: pan  Wheel: zoom  Dbl-click: reset");
+                });
+            });
+        });
+    }
+
+    fn show_pieces_panel(&mut self, ui: &mut egui::Ui) {
+        let editable = !self.puzzle.solve_analyzed;
+        let gap = 5.0;
+        let avail_w = ui.available_width().max(180.0);
+        let action_w = ((avail_w - gap * 2.0) / 3.0).floor().max(56.0);
+        let action_sz = Vec2::new(action_w, 26.0);
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            if icon_label_button(
+                ui,
+                self.icons.piece_new.as_ref(),
+                "New",
+                action_sz,
+                editable && self.puzzle.pieces.len() < MAX_PIECES,
+            )
+            .on_hover_text("Create a new piece")
+            .clicked()
+            {
+                let color = (self.puzzle.pieces.len() + 1) as u8;
+                let mut g = VoxelGrid::new(Int3D::new(6, 6, 6));
+                g.set(0, 0, 0, color);
+                self.puzzle.pieces.push(g);
+                self.selected_piece = self.puzzle.pieces.len() - 1;
+            }
+            if icon_label_button(
+                ui,
+                self.icons.piece_copy.as_ref(),
+                "Copy",
+                action_sz,
+                editable
+                    && !self.puzzle.pieces.is_empty()
+                    && self.puzzle.pieces.len() < MAX_PIECES,
+            )
+            .on_hover_text("Duplicate selected piece")
+            .clicked()
+            {
+                let mut clone = self.puzzle.pieces[self.selected_piece].clone();
+                let new_color = (self.puzzle.pieces.len() + 1) as u8;
+                clone.force_color(new_color);
+                self.puzzle.pieces.push(clone);
+                self.selected_piece = self.puzzle.pieces.len() - 1;
+            }
+            if icon_label_button(
+                ui,
+                self.icons.piece_delete.as_ref(),
+                "Delete",
+                action_sz,
+                editable && !self.puzzle.pieces.is_empty(),
+            )
+            .on_hover_text("Delete selected piece")
+            .clicked()
+            {
+                self.puzzle.pieces.remove(self.selected_piece);
+                for (i, p) in self.puzzle.pieces.iter_mut().enumerate() {
+                    p.force_color((i + 1) as u8);
+                }
+                if self.selected_piece >= self.puzzle.pieces.len() && self.selected_piece > 0 {
+                    self.selected_piece -= 1;
+                }
+            }
+        });
+
+        ui.add_space(4.0);
+
+        // Fixed-size, aligned piece selector grid (never shifts or resizes on hover).
+        let cols = 3usize;
+        let cell_h = 26.0;
+        let piece_count = self.puzzle.pieces.len();
+        egui::ScrollArea::vertical()
+            .id_salt("piece_list")
+            .max_height(148.0)
+            .show(ui, |ui| {
+                let grid_w = ui.available_width().max(180.0);
+                let cell_w = ((grid_w - gap * (cols - 1) as f32) / cols as f32)
+                    .floor()
+                    .max(52.0);
+                let mut clicked_piece = None;
+
+                for row_start in (0..piece_count).step_by(cols) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        let row_end = (row_start + cols).min(piece_count);
+                        for i in row_start..row_end {
+                            let piece = &self.puzzle.pieces[i];
+                            let color = piece_color((i + 1) as u8);
+                            let selected = i == self.selected_piece;
+                            let (rect, resp) =
+                                ui.allocate_exact_size(Vec2::new(cell_w, cell_h), Sense::click());
+
+                            let p = ui.painter();
+                            p.rect_filled(rect, 3.0, color);
+                            if resp.hovered() && !selected {
+                                p.rect_filled(
+                                    rect,
+                                    3.0,
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 28),
+                                );
+                            }
+                            let stroke = if selected {
+                                Stroke::new(2.0, Color32::YELLOW)
+                            } else if resp.hovered() {
+                                Stroke::new(1.5, Color32::from_rgb(225, 230, 240))
+                            } else {
+                                Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 0, 0, 140))
+                            };
+                            p.rect_stroke(rect, 3.0, stroke, StrokeKind::Inside);
+
+                            let fg = contrast_text(color);
+                            let font = egui::TextStyle::Button.resolve(ui.style());
+                            p.text(
+                                egui::Pos2::new(rect.left() + 7.0, rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                format!("#{}", i + 1),
+                                font.clone(),
+                                fg,
+                            );
+                            let count_font = egui::FontId::proportional((font.size - 1.5).max(10.0));
+                            p.text(
+                                egui::Pos2::new(rect.right() - 6.0, rect.center().y),
+                                egui::Align2::RIGHT_CENTER,
+                                format!("({})", piece.count_nonzero()),
+                                count_font,
+                                fg.linear_multiply(0.88),
+                            );
+
+                            if resp.clicked() {
+                                clicked_piece = Some(i);
+                            }
+                        }
+                    });
+                    ui.add_space(4.0);
+                }
+
+                if let Some(idx) = clicked_piece {
+                    self.selected_piece = idx;
+                }
+            });
+
+        ui.separator();
+
+        if let Some(piece) = self.puzzle.pieces.get_mut(self.selected_piece) {
+            let color = (self.selected_piece + 1) as u8;
+            let key = format!("piece:{}", self.selected_piece);
+            self.editor
+                .show(ui, &self.icons, piece, color, &key, editable, true);
+        } else {
+            ui.weak("Click 'New' to add a piece.");
+        }
+    }
+
+    fn show_result_panel(&mut self, ui: &mut egui::Ui) {
+        let editable = !self.puzzle.solve_analyzed;
+
+        ui.horizontal(|ui| {
+            ui.selectable_value(
+                &mut self.result_target,
+                ResultEditTarget::Result,
+                "What may be filled",
+            );
+            if ui
+                .selectable_value(
+                    &mut self.result_target,
+                    ResultEditTarget::Edge,
+                    "What must be filled",
+                )
+                .clicked()
+                && !self.puzzle.edge_edited
+            {
+                self.puzzle.edge = self.puzzle.result.default_edge_grid(false);
+            }
+        });
+
+        ui.separator();
+
+        match self.result_target {
+            ResultEditTarget::Result => {
+                self.editor.show(
+                    ui,
+                    &self.icons,
+                    &mut self.puzzle.result,
+                    1,
+                    "result",
+                    editable,
+                    true,
+                );
+            }
+            ResultEditTarget::Edge => {
+                if self.editor.show(
+                    ui,
+                    &self.icons,
+                    &mut self.puzzle.edge,
+                    2,
+                    "edge",
+                    editable,
+                    false,
+                ) {
+                    self.puzzle.edge_edited = true;
+                }
+            }
+        }
+    }
+
+    fn show_solve_panel(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.solve_tab, SolveSubTab::Analyze, "Analyze");
+            ui.selectable_value(&mut self.solve_tab, SolveSubTab::Solving, "Solving");
+            ui.selectable_value(&mut self.solve_tab, SolveSubTab::Solutions, "Solutions");
+        });
+        ui.separator();
+
+        match self.solve_tab {
+            SolveSubTab::Analyze => {
+                let running = self.solver_runner.as_ref().is_some_and(|r| r.is_running());
+                if ui
+                    .add_enabled(!running, egui::Button::new("Analyze pieces"))
+                    .clicked()
+                {
+                    match analyze_puzzle(&self.puzzle) {
+                        Ok(res) => {
+                            self.puzzle.solve_analyzed = true;
+                            self.status_message = format!(
+                                "Analysis complete ({} empty room voxels)",
+                                res.empty_room
+                            );
+                            self.analysis = Some(res);
+                        }
+                        Err(e) => {
+                            self.status_message = format!("Analysis error: {e}");
+                        }
+                    }
+                }
+                ui.separator();
+                if let Some(ref res) = self.analysis {
+                    ui.label(format!(
+                        "Result voxels: {}  |  Empty room: {}",
+                        res.result_offsets.len(),
+                        res.empty_room
+                    ));
+                    egui::Grid::new("analyze_grid")
+                        .striped(true)
+                        .show(ui, |ui| {
+                            ui.strong("Piece");
+                            ui.strong("Blocks");
+                            ui.strong("Positions");
+                            ui.strong("Group");
+                            ui.end_row();
+                            for p in &res.pieces {
+                                let c = piece_color(p.color);
+                                ui.colored_label(c, format!("#{}", p.color));
+                                ui.label(p.block_count.to_string());
+                                ui.label(p.placements.len().to_string());
+                                ui.label(format!(
+                                    "G{} (×{})",
+                                    p.canonical_index, p.group_count
+                                ));
+                                ui.end_row();
+                            }
+                        });
+                } else {
+                    ui.weak("Run Analyze or Start solving to inspect piece placements.");
+                }
+            }
+            SolveSubTab::Solving => {
+                let running = self.solver_runner.as_ref().is_some_and(|r| r.is_running());
+                ui.horizontal(|ui| {
+                    if running {
+                        if media_button(ui, MediaIcon::Stop, Some("Stop solving"), 118.0, 26.0, true)
+                            .clicked()
+                        {
+                            if let Some(ref mut r) = self.solver_runner {
+                                r.stop();
+                            }
+                        }
+                    } else if media_button(
+                        ui,
+                        MediaIcon::Play,
+                        Some("Start solving"),
+                        118.0,
+                        26.0,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        self.start_solver();
+                    }
+
+                    if ui
+                        .add_enabled(
+                            !running && (self.puzzle.solve_analyzed || !self.puzzle.solutions.is_empty()),
+                            egui::Button::new("Clear solutions"),
+                        )
+                        .clicked()
+                    {
+                        self.clear_solutions();
+                    }
+                });
+
+                ui.separator();
+                ui.label(RichText::new("Solve options").strong());
+                ui.add_enabled_ui(!running && !self.puzzle.solve_started, |ui| {
+                    ui.checkbox(&mut self.puzzle.options.save_solutions, "Save solutions");
+                    ui.checkbox(&mut self.puzzle.options.disassemble, "Solve disassembly");
+                    ui.checkbox(
+                        &mut self.puzzle.options.outer_limits,
+                        "Outer limits of result must be filled",
+                    );
+                    ui.checkbox(
+                        &mut self.puzzle.options.allow_doubles,
+                        "Allow symmetric / mirrored solutions",
+                    );
+                });
+
+                ui.separator();
+                ui.label(RichText::new("Progress & Statistics").strong());
+                let prog = (self.puzzle.stats.progress as f32 / 100_000.0).clamp(0.0, 1.0);
+                ui.add(
+                    egui::ProgressBar::new(prog)
+                        .show_percentage()
+                        .animate(running),
+                );
+                egui::Grid::new("stats_grid").striped(true).show(ui, |ui| {
+                    ui.label("Assemblies (Fitting):");
+                    ui.strong(self.puzzle.stats.solutions_assembled.to_string());
+                    ui.end_row();
+                    ui.label("Solutions (Not locked):");
+                    ui.strong(self.puzzle.stats.solutions_disassembled.to_string());
+                    ui.end_row();
+                    ui.label("Saved solutions:");
+                    ui.label(self.puzzle.solutions.len().to_string());
+                    ui.end_row();
+                    ui.label("Pieces checked:");
+                    ui.label(self.puzzle.stats.total_piece_checked.to_string());
+                    ui.end_row();
+                    ui.label("Pieces placed:");
+                    ui.label(self.puzzle.stats.total_piece_fit.to_string());
+                    ui.end_row();
+                    ui.label("Backtracks:");
+                    ui.label(self.puzzle.stats.total_piece_backtrack.to_string());
+                    ui.end_row();
+                    ui.label("Elapsed:");
+                    ui.label(format!("{} ms", self.puzzle.stats.msecs_elapsed));
+                    ui.end_row();
+                });
+            }
+            SolveSubTab::Solutions => {
+                self.show_solution_controls(ui, false);
+            }
+        }
+    }
+
+    fn show_play_panel(&mut self, ui: &mut egui::Ui) {
+        self.show_solution_controls(ui, true);
+    }
+
+    fn show_solution_controls(&mut self, ui: &mut egui::Ui, show_move_list: bool) {
+        if self.puzzle.solutions.is_empty() {
+            ui.weak("No solutions available yet. Switch to Solve → Start solving or open a solved .puz file.");
+            return;
+        }
+
+        let sol_count = self.puzzle.solutions.len();
+        if self.selected_solution >= sol_count {
+            self.selected_solution = sol_count - 1;
+        }
+
+        ui.horizontal(|ui| {
+            ui.label(format!("Solution {} / {}", self.selected_solution + 1, sol_count));
+            if sol_count > 1 {
+                let mut idx_1based = self.selected_solution + 1;
+                if ui
+                    .add(egui::Slider::new(&mut idx_1based, 1..=sol_count).show_value(false))
+                    .changed()
+                {
+                    self.selected_solution = idx_1based - 1;
+                    self.play_progress = 0.0;
+                    self.is_playing = false;
+                }
+            }
+        });
+
+        let (num_steps, level_str) = {
+            let sol = &self.puzzle.solutions[self.selected_solution];
+            (sol.positions.len(), sol.shift_level_string())
+        };
+        if !level_str.is_empty() {
+            ui.weak(format!("Shift levels: {level_str}"));
+        }
+
+        ui.separator();
+
+        // Step scrubber & playback buttons
+        let max_step = num_steps.saturating_sub(1);
+        ui.label(format!(
+            "Disassembly step: {:.1} / {}",
+            self.play_progress, max_step
+        ));
+        if max_step > 0 {
+            if ui
+                .add(
+                    egui::Slider::new(&mut self.play_progress, 0.0..=(max_step as f32))
+                        .show_value(false),
+                )
+                .changed()
+            {
+                self.is_playing = false;
+            }
+        }
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if media_button(ui, MediaIcon::First, None, 28.0, 24.0, max_step > 0)
+                .on_hover_text("Reset to assembled")
+                .clicked()
+            {
+                self.play_progress = 0.0;
+                self.is_playing = false;
+            }
+            if media_button(ui, MediaIcon::Prev, None, 28.0, 24.0, max_step > 0)
+                .on_hover_text("Previous step")
+                .clicked()
+            {
+                self.play_progress = (self.play_progress.floor() - 1.0).max(0.0);
+                self.is_playing = false;
+            }
+            let (play_icon, play_label) = if self.is_playing {
+                (MediaIcon::Pause, "Pause")
+            } else {
+                (MediaIcon::Play, "Play")
+            };
+            if media_button(ui, play_icon, Some(play_label), 72.0, 24.0, max_step > 0).clicked() {
+                self.is_playing = !self.is_playing;
+                if self.is_playing && self.play_progress >= max_step as f32 {
+                    self.play_progress = 0.0;
+                    self.play_dir = 1.0;
+                }
+            }
+            if media_button(ui, MediaIcon::Next, None, 28.0, 24.0, max_step > 0)
+                .on_hover_text("Next step")
+                .clicked()
+            {
+                self.play_progress = (self.play_progress.floor() + 1.0).min(max_step as f32);
+                self.is_playing = false;
+            }
+            if media_button(ui, MediaIcon::Last, None, 28.0, 24.0, max_step > 0)
+                .on_hover_text("Jump to end")
+                .clicked()
+            {
+                self.play_progress = max_step as f32;
+                self.is_playing = false;
+            }
+        });
+
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.play_ping_pong, "Loop");
+            ui.label("Speed");
+            ui.add(egui::Slider::new(&mut self.play_speed, 0.3..=6.0).show_value(false));
+        });
+
+        ui.separator();
+
+        // Piece visibility checkboxes
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Pieces").strong());
+            if ui.small_button("All").clicked() {
+                self.render_options.piece_visible = [true; MAX_PIECES];
+            }
+            if ui.small_button("None").clicked() {
+                self.render_options.piece_visible = [false; MAX_PIECES];
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            for p in 0..self.puzzle.pieces.len() {
+                let c = piece_color((p + 1) as u8);
+                let label = RichText::new(format!("#{}", p + 1)).color(c).strong();
+                ui.checkbox(&mut self.render_options.piece_visible[p], label);
+            }
+        });
+
+        // Move sequence list in Play mode
+        if show_move_list {
+            ui.separator();
+            ui.label(RichText::new("Move sequence").strong());
+            let current_step = self.play_progress.round() as usize;
+            let mut jump_to = None;
+            egui::ScrollArea::vertical()
+                .id_salt("move_list")
+                .show(ui, |ui| {
+                    let sol = &self.puzzle.solutions[self.selected_solution];
+                    for (i, sh) in sol.shifts.iter().enumerate() {
+                        let text = if i == 0 {
+                            "0: Assembled".to_string()
+                        } else {
+                            let pcs = sh
+                                .pieces
+                                .iter()
+                                .map(|p| format!("#{p}"))
+                                .collect::<Vec<_>>()
+                                .join(",");
+                            format!(
+                                "{i}: [{pcs}] Δ({},{},{})",
+                                sh.delta.x, sh.delta.y, sh.delta.z
+                            )
+                        };
+                        if ui.selectable_label(i == current_step, text).clicked() {
+                            jump_to = Some(i as f32);
+                        }
+                    }
+                });
+            if let Some(target) = jump_to {
+                self.play_progress = target;
+                self.is_playing = false;
+            }
+        }
+    }
+
+    fn show_viewport_controls(&mut self, ui: &mut egui::Ui, grid: &VoxelGrid) {
+        ui.horizontal_wrapped(|ui| {
+            let current_tex_name = self
+                .render_options
+                .wood_texture_idx
+                .and_then(|i| WOOD_TEXTURES.get(i))
+                .map_or("Solid Colors", |t| t.name);
+
+            egui::ComboBox::from_id_salt("wood_tex_combo")
+                .selected_text(format!("Material: {current_tex_name}"))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut self.render_options.wood_texture_idx,
+                        None,
+                        "Solid Colors",
+                    );
+                    for (i, tex) in WOOD_TEXTURES.iter().enumerate() {
+                        ui.selectable_value(
+                            &mut self.render_options.wood_texture_idx,
+                            Some(i),
+                            tex.name,
+                        );
+                    }
+                });
+
+            if self.render_options.wood_texture_idx.is_some() {
+                ui.checkbox(&mut self.render_options.tint_wood_with_piece_color, "Tint");
+            }
+
+            ui.checkbox(&mut self.render_options.show_edges, "Edges");
+            ui.checkbox(&mut self.render_options.open_gap, "Open");
+            ui.checkbox(&mut self.render_options.checkered, "Checkered");
+            if matches!(self.mode, AppMode::Solve | AppMode::Play)
+                && !self.puzzle.solutions.is_empty()
+            {
+                ui.checkbox(&mut self.render_options.show_result_overlay, "Show Target");
+            }
+
+            ui.separator();
+            ui.label("Explode:");
+            ui.add(egui::Slider::new(&mut self.render_options.exploded, 0.0..=3.0).show_value(true));
+
+            if ui.button("Reset View").clicked() {
+                self.camera.reset_for_grid(grid);
+            }
+        });
+    }
+
+    fn show_dialogs(&mut self, ctx: &egui::Context) {
+        if self.show_info_window {
+            let mut open = self.show_info_window;
+            egui::Window::new("Puzzle Info")
+                .open(&mut open)
+                .default_size([380.0, 220.0])
+                .show(ctx, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.info_draft)
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(8),
+                    );
+                    if ui.button("Store").clicked() {
+                        self.puzzle.info = self
+                            .info_draft
+                            .lines()
+                            .map(ToString::to_string)
+                            .collect();
+                        self.status_message = "Stored puzzle info".to_string();
+                    }
+                });
+            self.show_info_window = open;
+        }
+
+        if self.show_log_window {
+            let mut open = self.show_log_window;
+            egui::Window::new("Solve Engine Log")
+                .open(&mut open)
+                .default_size([520.0, 320.0])
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        for line in &self.puzzle.solve_log {
+                            ui.monospace(line);
+                        }
+                    });
+                });
+            self.show_log_window = open;
+        }
+
+        if self.show_about_window {
+            let mut open = self.show_about_window;
+            egui::Window::new("About PuzzleSolver 3D")
+                .open(&mut open)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.heading("PuzzleSolver 3D (Rust Edition)");
+                    ui.label("Cross-platform rewrite of the original Delphi 5 v0.97 solver.");
+                    ui.label("Built with eframe/egui, three-d (OpenGL / WebGL2), and rfd.");
+                    ui.separator();
+                    ui.weak("Original © 2000 KMN software / A. van Kammen");
+                });
+            self.show_about_window = open;
+        }
+    }
+}
+
+impl eframe::App for PuzzleSolverApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.poll_background_events(&ctx);
+        self.update_playback(&ctx);
+
+        self.show_top_bars(ui);
+
+        egui::Panel::left("left_panel")
+            .default_size(320.0)
+            .min_size(250.0)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| match self.mode {
+                    AppMode::Pieces => self.show_pieces_panel(ui),
+                    AppMode::Result => self.show_result_panel(ui),
+                    AppMode::Solve => self.show_solve_panel(ui),
+                    AppMode::Play => self.show_play_panel(ui),
+                });
+            });
+
+        let scene = self.build_scene();
+        if self.mode != self.last_mode_for_cam || scene.grid.max != self.last_cam_grid_max {
+            self.camera.reset_for_grid(&scene.grid);
+            self.last_mode_for_cam = self.mode;
+            self.last_cam_grid_max = scene.grid.max;
+        }
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(Color32::from_rgb(20, 22, 28)))
+            .show(ui, |ui| {
+                egui::Frame::NONE
+                    .fill(Color32::from_rgb(31, 34, 42))
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(52, 56, 66)))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        self.show_viewport_controls(ui, &scene.grid);
+                    });
+
+                let avail = ui.available_size().max(Vec2::new(64.0, 64.0));
+                if let Some(ref renderer) = self.renderer {
+                    show_3d_viewport(ui, renderer, scene, &mut self.camera, avail);
+                } else {
+                    ui.centered_and_justified(|ui| {
+                        ui.label("3D OpenGL/WebGL2 context unavailable.");
+                    });
+                }
+            });
+
+        self.show_dialogs(&ctx);
+    }
+}

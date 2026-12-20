@@ -1,0 +1,63 @@
+PIECE 8,2,2,
+A      A,AAAAAAAA
+A      A,A      A
+PIECE 8,2,2,
+B      B,BBBBBBBB
+B      B,B      B
+PIECE 8,2,2,
+C      C,CCCCCCCC
+C      C,C      C
+PIECE 8,2,2,
+D      D,DDDDDDDD
+D      D,D      D
+PIECE 8,2,2,
+E      E,EEEEEEEE
+E      E,E      E
+PIECE 8,2,2,
+F      F,FFFFFFFF
+F      F,F      F
+PIECE 8,2,2,
+G      G,GGGGGGGG
+G      G,G      G
+PIECE 8,2,2,
+H      H,HHHHHHHH
+H      H,H      H
+PIECE 8,2,2,
+I      I,IIIIIIII
+I      I,I      I
+PIECE 8,2,2,
+J      J,JJJJJJJJ
+J      J,J      J
+PIECE 8,2,2,
+K      K,KKKKKKKK
+K      K,K      K
+PIECE 8,2,2,
+L      L,LLLLLLLL
+L      L,L      L
+PIECE 8,2,2,
+M      M,MMMMMMMM
+M      M,M      M
+PIECE 8,2,2,
+N      N,NNNNNNNN
+N      N,N      N
+PIECE 8,2,2,
+O      O,OOOOOOOO
+O      O,O      O
+PIECE 8,2,2,
+P      P,PPPPPPPP
+P      P,P      P
+PIECE 8,2,2,
+Q      Q,QQQQQQQQ
+Q      Q,Q      Q
+PIECE 8,2,2,
+R      R,RRRRRRRR
+R      R,R      R
+RESULT 8,8,8,
+        ,  AAAA  ,  AAAA  ,  AAAA  ,  AAAA  ,  AAAA  ,  AAAA  ,        
+        ,  AAAA  ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,  AAAA  ,        
+ AAAAAA , AAAAAA ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA, AAAAAA , AAAAAA 
+ AAAAAA , AAAAAA ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA, AAAAAA , AAAAAA 
+ AAAAAA , AAAAAA ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA, AAAAAA , AAAAAA 
+ AAAAAA , AAAAAA ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA, AAAAAA , AAAAAA 
+        ,  AAAA  ,AAAAAAAA,AAAAAAAA,AAAAAAAA,AAAAAAAA,  AAAA  ,        
+        ,  AAAA  ,  AAAA  ,  AAAA  ,  AAAA  ,  AAAA  ,  AAAA  ,        

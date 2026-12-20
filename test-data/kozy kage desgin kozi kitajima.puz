@@ -1,0 +1,744 @@
+PIECE 2,6,4
+AA,  ,  ,AA
+AA,AA,AA,AA
+  ,AA,AA,  
+  ,AA,AA,  
+AA,AA,AA,AA
+AA,  ,  ,AA
+PIECE 4,6,4
+    ,B  B,B  B,    
+    ,BBBB,BBBB,    
+    , BB , BB ,    
+    , BB , BB ,    
+ BB , BB , BB , BB 
+ BB ,    ,    , BB 
+PIECE 4,7,2
+C  C,C  C
+CCCC,CCCC
+ CC , CC 
+ CC , CC 
+CC  ,CC  
+CC  ,CC  
+ CC , CC 
+PIECE 4,7,3
+    ,D  D,D  D
+    ,DDDD,DDDD
+    , DD , DD 
+    , DD , DD 
+ DD , DD ,    
+ DD , DD ,    
+    , DD , DD 
+PIECE 3,8,3
+EE ,EE ,   
+ EE, EE,   
+ EE, EE,   
+EE ,EE ,   
+EE ,EE ,   
+   ,EE ,EE 
+   ,EE ,EE 
+EE ,EE ,   
+PIECE 3,8,3
+ FF, FF,   
+FF ,FF ,   
+FF ,FF ,   
+ FF, FF,   
+ FF, FF,   
+   , FF, FF
+   , FF, FF
+ FF, FF,   
+PIECE 3,8,2
+ GG, GG
+GG ,GG 
+GG ,GG 
+ GG, GG
+ GG, GG
+GG ,GG 
+GG ,GG 
+ GG, GG
+PIECE 4,8,2
+ HH , HH 
+HH  ,HH  
+HH  ,HH  
+ HH , HH 
+ HH , HH 
+  HH,  HH
+  HH,  HH
+ HH , HH 
+RESULT 8,8,8
+        , AA  AA , AA  AA ,        ,        , AA  AA , AA  AA ,        
+ AA  AA ,AAAAAAAA,AAAAAAAA, AA  AA , AA  AA ,AAAAAAAA,AAAAAAAA, AA  AA 
+ AA  AA ,AAAAAAAA,AAAAAAAA, AA  AA , AA  AA ,AAAAAAAA,AAAAAAAA, AA  AA 
+        , AA  AA , AA  AA ,        ,        , AA  AA , AA  AA ,        
+        , AA  AA , AA  AA ,        ,        , AA  AA , AA  AA ,        
+ AA  AA ,AAAAAAAA,AAAAAAAA, AA  AA , AA  AA ,AAAAAAAA,AAAAAAAA, AA  AA 
+ AA  AA ,AAAAAAAA,AAAAAAAA, AA  AA , AA  AA ,AAAAAAAA,AAAAAAAA, AA  AA 
+        , AA  AA , AA  AA ,        ,        , AA  AA , AA  AA ,        
+OPTIONS 1,1,1,0
+PIECEPLACEMENTS 1,24
+9,0
+13,0
+265,0
+269,0
+9,1
+41,1
+265,1
+297,1
+65,4
+69,4
+97,4
+101,4
+65,5
+97,5
+321,5
+353,5
+72,16
+76,16
+328,16
+332,16
+72,17
+76,17
+104,17
+108,17
+PIECEPLACEMENTS 2,24
+8,0
+12,0
+264,0
+268,0
+1,1
+33,1
+257,1
+289,1
+8,2
+12,2
+264,2
+268,2
+1,3
+33,3
+257,3
+289,3
+64,4
+68,4
+96,4
+100,4
+64,6
+68,6
+96,6
+100,6
+PIECEPLACEMENTS 3,96
+72,0
+76,0
+328,0
+332,0
+64,1
+96,1
+320,1
+352,1
+64,2
+68,2
+320,2
+324,2
+65,3
+97,3
+321,3
+353,3
+72,4
+76,4
+104,4
+108,4
+8,5
+40,5
+264,5
+296,5
+8,6
+12,6
+40,6
+44,6
+9,7
+41,7
+265,7
+297,7
+64,8
+68,8
+320,8
+324,8
+64,9
+96,9
+320,9
+352,9
+72,10
+76,10
+328,10
+332,10
+65,11
+97,11
+321,11
+353,11
+8,12
+12,12
+40,12
+44,12
+8,13
+40,13
+264,13
+296,13
+72,14
+76,14
+104,14
+108,14
+9,15
+41,15
+265,15
+297,15
+9,16
+13,16
+265,16
+269,16
+65,17
+69,17
+97,17
+101,17
+1,18
+5,18
+257,18
+261,18
+1,19
+5,19
+33,19
+37,19
+1,20
+5,20
+257,20
+261,20
+65,21
+69,21
+97,21
+101,21
+9,22
+13,22
+265,22
+269,22
+1,23
+5,23
+33,23
+37,23
+PIECEPLACEMENTS 4,96
+8,0
+12,0
+264,0
+268,0
+0,1
+32,1
+256,1
+288,1
+0,2
+4,2
+256,2
+260,2
+1,3
+33,3
+257,3
+289,3
+72,4
+76,4
+104,4
+108,4
+8,5
+40,5
+264,5
+296,5
+8,6
+12,6
+40,6
+44,6
+9,7
+41,7
+265,7
+297,7
+64,8
+68,8
+320,8
+324,8
+64,9
+96,9
+320,9
+352,9
+72,10
+76,10
+328,10
+332,10
+65,11
+97,11
+321,11
+353,11
+0,12
+4,12
+32,12
+36,12
+0,13
+32,13
+256,13
+288,13
+64,14
+68,14
+96,14
+100,14
+1,15
+33,15
+257,15
+289,15
+8,16
+12,16
+264,16
+268,16
+64,17
+68,17
+96,17
+100,17
+0,18
+4,18
+256,18
+260,18
+0,19
+4,19
+32,19
+36,19
+1,20
+5,20
+257,20
+261,20
+65,21
+69,21
+97,21
+101,21
+9,22
+13,22
+265,22
+269,22
+1,23
+5,23
+33,23
+37,23
+PIECEPLACEMENTS 5,48
+65,0
+69,0
+321,0
+325,0
+72,1
+104,1
+328,1
+360,1
+64,2
+68,2
+320,2
+324,2
+64,3
+96,3
+320,3
+352,3
+1,4
+5,4
+33,4
+37,4
+0,6
+4,6
+32,6
+36,6
+0,7
+32,7
+256,7
+288,7
+1,8
+5,8
+257,8
+261,8
+0,10
+4,10
+256,10
+260,10
+8,11
+40,11
+264,11
+296,11
+9,12
+13,12
+41,12
+45,12
+8,14
+12,14
+40,14
+44,14
+PIECEPLACEMENTS 6,48
+64,0
+68,0
+320,0
+324,0
+64,1
+96,1
+320,1
+352,1
+65,2
+69,2
+321,2
+325,2
+72,3
+104,3
+328,3
+360,3
+0,4
+4,4
+32,4
+36,4
+0,5
+32,5
+256,5
+288,5
+1,6
+5,6
+33,6
+37,6
+0,8
+4,8
+256,8
+260,8
+8,9
+40,9
+264,9
+296,9
+1,10
+5,10
+257,10
+261,10
+8,12
+12,12
+40,12
+44,12
+9,14
+13,14
+41,14
+45,14
+PIECEPLACEMENTS 7,48
+64,0
+68,0
+320,0
+324,0
+64,1
+96,1
+320,1
+352,1
+65,2
+69,2
+321,2
+325,2
+72,3
+104,3
+328,3
+360,3
+8,4
+12,4
+40,4
+44,4
+8,5
+40,5
+264,5
+296,5
+9,6
+13,6
+41,6
+45,6
+72,7
+104,7
+328,7
+360,7
+65,16
+69,16
+321,16
+325,16
+1,17
+5,17
+33,17
+37,17
+1,18
+5,18
+257,18
+261,18
+9,19
+13,19
+41,19
+45,19
+PIECEPLACEMENTS 8,48
+64,0
+68,0
+320,0
+324,0
+64,1
+96,1
+320,1
+352,1
+8,4
+12,4
+40,4
+44,4
+8,5
+40,5
+264,5
+296,5
+64,8
+68,8
+320,8
+324,8
+64,9
+96,9
+320,9
+352,9
+8,12
+12,12
+40,12
+44,12
+8,13
+40,13
+264,13
+296,13
+1,16
+5,16
+257,16
+261,16
+1,17
+5,17
+33,17
+37,17
+1,20
+5,20
+257,20
+261,20
+1,21
+5,21
+33,21
+37,21
+ENGINEVERSION 2
+FINISHED
+STATS 12,24,41152,455,655,0,0,0
+SOLUTION 8,8,8,8,5,353,4,68,0,72,2,4,12,45,3,328,17,1,12,40
+        , GG  DD , GG  DD ,        ,        , GG  BB , GG  BB ,        
+ GG  DD ,CGGCBDDB,CGGCBBBB, GG  BB , GG  BB ,FGGFFBBF,FGGFFFFF, GG  FF 
+ GG  DD ,CCCCBDDB,CCCCBBBB, GG  BB , GG  BB ,FFFFFBBF,FFFFFFFF, GG  FF 
+        , CC  DD , CC  DD ,        ,        , FF  BB , FF  BB ,        
+        , CC  DD , CC  DD ,        ,        , AA  AA , AA  AA ,        
+ HH  EE ,CCHHDDDD,CCHHDDDD, HH  EE , HH  EE ,HHAAAAEE,HHAAAAEE, HH  EE 
+ HH  EE ,CCHHDEED,CCHHDEED, HH  EE , HH  EE ,HHAAAAEE,HHAAAAEE, HH  EE 
+        , CC  EE , CC  EE ,        ,        , AA  AA , AA  AA ,        
+0,0,0,0
+0,-41,0,1,7
+-41,0,0,1,3
+0,0,41,1,6
+0,0,41,1,2
+0,-41,0,1,4
+41,0,0,1,5
+41,0,0,1,1
+SOLUTION 8,8,8,8,5,353,4,68,0,72,11,321,6,0,8,4,6,45,12,40
+        , EE  FF , EE  FF ,        ,        , DD  BB , DD  BB ,        
+ EE  FF ,CEECBFFB,CEECBBBB, EE  BB , EE  BB ,EEDDDBBD,EEDDDDDD, EE  DD 
+ EE  FF ,CCCCBFFB,CCCCBBBB, EE  BB , EE  BB ,EEDDDBBD,EEDDDDDD, EE  DD 
+        , CC  FF , CC  FF ,        ,        , DD  BB , DD  BB ,        
+        , CC  FF , CC  FF ,        ,        , AA  AA , AA  AA ,        
+ HH  GG ,CCHHFFGG,CCHHFFGG, HH  GG , HH  GG ,HHAAAAGG,HHAAAAGG, HH  GG 
+ HH  GG ,CCHHFFGG,CCHHFFGG, HH  GG , HH  GG ,HHAAAAGG,HHAAAAGG, HH  GG 
+        , CC  FF , CC  FF ,        ,        , AA  AA , AA  AA ,        
+0,0,0,0
+41,0,0,1,7
+41,0,0,1,1
+0,0,-41,1,6
+0,0,-41,1,2
+41,0,0,1,4
+0,-41,0,1,5
+-41,0,0,1,3
+SOLUTION 8,8,8,8,1,41,0,268,0,72,12,0,1,360,4,4,2,69,16,257
+        , DD  GG , DD  GG ,        ,        , HH  FF , HH  FF ,        
+ DD  FF ,CDDCFFGG,CDDCFFGG, DD  FF , DD  FF ,DDDDBFFB,DHHDBFFB, HH  FF 
+ DD  FF ,CCCCFFGG,CCCCFFGG, DD  FF , DD  FF ,DDDDBBBB,DHHDBBBB, HH  FF 
+        , CC  GG , CC  GG ,        ,        , HH  BB , HH  BB ,        
+        , CC  GG , CC  GG ,        ,        , HH  BB , HH  BB ,        
+ AA  AA ,CCAAAAGG,CCAAAAGG, AA  AA , HH  BB ,EHHEEBBE,EEEEEBBE, EE  BB 
+ AA  AA ,CCAAAAGG,CCAAAAGG, AA  AA , HH  BB ,EHHEEEEE,EEEEEEEE, EE  BB 
+        , CC  GG , CC  GG ,        ,        , HH  EE , HH  EE ,        
+0,0,0,0
+41,0,0,1,7
+41,0,0,1,1
+0,41,0,1,3
+0,0,-41,1,4
+0,-41,0,1,6
+0,-41,0,1,2
+0,0,41,1,5
+SOLUTION 8,8,8,8,5,321,4,96,0,76,23,37,10,0,6,5,7,360,12,8
+        , EE  FF , EE  FF ,        ,        , AA  AA , AA  AA ,        
+ HH  FF ,EEHHCFFC,EEHHCFFC, HH  FF , HH  FF ,HHAAAAFF,HHAAAAFF, HH  FF 
+ HH  FF ,EEHHCCCC,EEHHCCCC, HH  FF , HH  FF ,HHAAAAFF,HHAAAAFF, HH  FF 
+        , EE  CC , EE  CC ,        ,        , AA  AA , AA  AA ,        
+        , EE  CC , EE  CC ,        ,        , BB  DD , BB  DD ,        
+ EE  DD ,BEEBCCDD,BBBBCCDD, BB  DD , BB  DD ,GBBGGDDG,GGGGGGGG, GG  GG 
+ EE  DD ,BEEBCCDD,BBBBCCDD, BB  DD , BB  DD ,GBBGGDDG,GGGGGGGG, GG  GG 
+        , EE  CC , EE  CC ,        ,        , BB  DD , BB  DD ,        
+0,0,0,0
+0,0,41,1,7
+0,0,41,1,2
+41,0,0,1,4
+0,41,0,1,3
+-41,0,0,1,5
+41,0,0,1,6
+41,0,0,1,1
+SOLUTION 8,8,8,8,5,321,4,96,0,76,9,352,10,0,6,5,6,45,12,8
+        , EE  FF , EE  FF ,        ,        , AA  AA , AA  AA ,        
+ HH  FF ,EEHHCFFC,EEHHCFFC, HH  FF , HH  FF ,HHAAAAFF,HHAAAAFF, HH  FF 
+ HH  FF ,EEHHCCCC,EEHHCCCC, HH  FF , HH  FF ,HHAAAAFF,HHAAAAFF, HH  FF 
+        , EE  CC , EE  CC ,        ,        , AA  AA , AA  AA ,        
+        , EE  CC , EE  CC ,        ,        , BB  DD , BB  DD ,        
+ EE  GG ,BEEBCCGG,BBBBCCGG, BB  GG , BB  GG ,DBBDDDGG,DDDDDDGG, DD  GG 
+ EE  GG ,BEEBCCGG,BBBBCCGG, BB  GG , BB  GG ,DBBDDDGG,DDDDDDGG, DD  GG 
+        , EE  CC , EE  CC ,        ,        , BB  DD , BB  DD ,        
+0,0,0,0
+41,0,0,1,7
+0,41,0,1,3
+0,0,41,1,4
+0,0,41,1,2
+-41,0,0,1,5
+41,0,0,1,6
+41,0,0,1,1
+SOLUTION 8,8,8,8,5,321,4,100,0,72,23,33,6,0,10,5,7,360,4,12
+        , EE  FF , EE  FF ,        ,        , AA  AA , AA  AA ,        
+ EE  HH ,CEECHHFF,CEECHHFF, EE  HH , EE  HH ,EEAAAAHH,EEAAAAHH, EE  HH 
+ EE  HH ,CCCCHHFF,CCCCHHFF, EE  HH , EE  HH ,EEAAAAHH,EEAAAAHH, EE  HH 
+        , CC  FF , CC  FF ,        ,        , AA  AA , AA  AA ,        
+        , CC  FF , CC  FF ,        ,        , DD  BB , DD  BB ,        
+ DD  FF ,CCDDBFFB,CCDDBBBB, DD  BB , DD  BB ,GDDGGBBG,GGGGGGGG, GG  GG 
+ DD  FF ,CCDDBFFB,CCDDBBBB, DD  BB , DD  BB ,GDDGGBBG,GGGGGGGG, GG  GG 
+        , CC  FF , CC  FF ,        ,        , DD  BB , DD  BB ,        
+0,0,0,0
+0,0,41,1,7
+0,0,41,1,2
+41,0,0,1,6
+41,0,0,1,4
+0,41,0,1,3
+-41,0,0,1,5
+-41,0,0,1,1
+SOLUTION 8,8,8,8,1,41,0,268,0,72,18,256,4,5,6,1,3,360,0,68
+        , FF  HH , FF  HH ,        ,        , DD  EE , DD  EE ,        
+ FF  EE ,CFFCHHEE,CFFCHHEE, FF  EE , FF  EE ,DDFFBEEB,DDFFBEEB, FF  EE 
+ FF  EE ,CCCCHHEE,CCCCHHEE, FF  EE , FF  EE ,DDFFBBBB,DDFFBBBB, FF  EE 
+        , CC  HH , CC  HH ,        ,        , DD  BB , DD  BB ,        
+        , CC  HH , CC  HH ,        ,        , DD  BB , DD  BB ,        
+ AA  AA ,CCAAAAHH,CCAAAAHH, AA  AA , DD  BB ,GDDGGBBG,GDDGGBBG, DD  BB 
+ AA  AA ,CCAAAAHH,CCAAAAHH, AA  AA , DD  BB ,GGGGGGGG,GGGGGGGG, DD  BB 
+        , CC  HH , CC  HH ,        ,        , GG  GG , GG  GG ,        
+0,0,0,0
+0,41,0,1,7
+0,41,0,1,2
+-41,0,0,1,4
+41,0,0,1,5
+0,-41,0,1,6
+-41,0,0,1,3
+-41,0,0,1,1
+SOLUTION 8,8,8,8,1,41,0,268,0,72,7,297,4,5,6,1,0,320,0,68
+        , FF  HH , FF  HH ,        ,        , GG  EE , GG  EE ,        
+ FF  EE ,CFFCHHEE,CFFCHHEE, FF  EE , FF  EE ,GGFFBEEB,GGFFBEEB, FF  EE 
+ FF  EE ,CCCCHHEE,CCCCHHEE, FF  EE , FF  EE ,GGFFBBBB,GGFFBBBB, FF  EE 
+        , CC  HH , CC  HH ,        ,        , GG  BB , GG  BB ,        
+        , CC  HH , CC  HH ,        ,        , GG  BB , GG  BB ,        
+ AA  AA ,CCAAAAHH,CCAAAAHH, AA  AA , DD  BB ,GGDDDBBD,GGDDDBBD, DD  BB 
+ AA  AA ,CCAAAAHH,CCAAAAHH, AA  AA , DD  BB ,GGDDDDDD,GGDDDDDD, DD  BB 
+        , CC  HH , CC  HH ,        ,        , GG  DD , GG  DD ,        
+0,0,0,0
+-41,0,0,1,7
+0,41,0,1,4
+0,41,0,1,2
+41,0,0,1,5
+0,-41,0,1,6
+-41,0,0,1,3
+-41,0,0,1,1
+SOLUTION 8,8,8,8,1,41,0,264,0,72,0,268,4,5,3,360,17,1,0,68
+        , GG  HH , GG  HH ,        ,        , GG  EE , GG  EE ,        
+ GG  EE ,CGGCHHEE,CGGCHHEE, GG  EE , GG  EE ,BGGBDEED,BGGBDEED, GG  EE 
+ GG  EE ,CCCCHHEE,CCCCHHEE, GG  EE , GG  EE ,BBBBDDDD,BBBBDDDD, GG  EE 
+        , CC  HH , CC  HH ,        ,        , BB  DD , BB  DD ,        
+        , CC  HH , CC  HH ,        ,        , BB  DD , BB  DD ,        
+ AA  AA ,CCAAAAHH,CCAAAAHH, AA  AA , BB  DD ,FBBFFDDF,FBBFFFFF, BB  FF 
+ AA  AA ,CCAAAAHH,CCAAAAHH, AA  AA , BB  DD ,FFFFFDDF,FFFFFFFF, BB  FF 
+        , CC  HH , CC  HH ,        ,        , FF  DD , FF  DD ,        
+0,0,0,0
+0,-41,0,1,7
+0,-41,0,1,2
+-41,0,0,1,3
+-41,0,0,1,1
+0,0,41,1,6
+0,41,0,1,4
+41,0,0,1,5
+SOLUTION 8,8,8,8,1,41,0,268,0,72,7,297,6,0,4,4,2,69,8,320
+        , EE  GG , EE  GG ,        ,        , HH  FF , HH  FF ,        
+ EE  FF ,CEECFFGG,CEECFFGG, EE  FF , EE  FF ,EEHHBFFB,EEHHBFFB, EE  FF 
+ EE  FF ,CCCCFFGG,CCCCFFGG, EE  FF , EE  FF ,EEHHBBBB,EEHHBBBB, EE  FF 
+        , CC  GG , CC  GG ,        ,        , HH  BB , HH  BB ,        
+        , CC  GG , CC  GG ,        ,        , HH  BB , HH  BB ,        
+ AA  AA ,CCAAAAGG,CCAAAAGG, AA  AA , DD  BB ,HHDDDBBD,HHDDDBBD, DD  BB 
+ AA  AA ,CCAAAAGG,CCAAAAGG, AA  AA , DD  BB ,HHDDDDDD,HHDDDDDD, DD  BB 
+        , CC  GG , CC  GG ,        ,        , HH  DD , HH  DD ,        
+0,0,0,0
+41,0,0,1,7
+41,0,0,1,1
+0,41,0,1,3
+-41,0,0,1,5
+0,-41,0,1,6
+0,-41,0,1,2
+41,0,0,1,4
+SOLUTION 8,8,8,8,1,41,0,268,0,72,10,328,4,5,9,296,17,1,0,68
+        , GG  HH , GG  HH ,        ,        , GG  EE , GG  EE ,        
+ GG  EE ,CGGCHHEE,CGGCHHEE, GG  EE , GG  EE ,DGGDBEEB,DGGDBEEB, GG  EE 
+ GG  EE ,CCCCHHEE,CCCCHHEE, GG  EE , GG  EE ,DDDDBBBB,DDDDBBBB, GG  EE 
+        , CC  HH , CC  HH ,        ,        , DD  BB , DD  BB ,        
+        , CC  HH , CC  HH ,        ,        , DD  BB , DD  BB ,        
+ AA  AA ,CCAAAAHH,CCAAAAHH, AA  AA , FF  BB ,FFFFFBBF,FDDFFBBF, DD  BB 
+ AA  AA ,CCAAAAHH,CCAAAAHH, AA  AA , FF  BB ,FFFFFFFF,FDDFFFFF, DD  BB 
+        , CC  HH , CC  HH ,        ,        , DD  FF , DD  FF ,        
+0,0,0,0
+0,-41,0,1,7
+-41,0,0,1,3
+-41,0,0,1,1
+0,0,41,1,4
+0,41,0,1,6
+0,41,0,1,2
+41,0,0,1,5
+SOLUTION 8,8,8,8,1,41,0,268,0,72,12,0,4,5,9,296,16,321,0,68
+        , DD  HH , DD  HH ,        ,        , GG  EE , GG  EE ,        
+ DD  EE ,CDDCHHEE,CDDCHHEE, DD  EE , DD  EE ,DDDDBEEB,DGGDBEEB, GG  EE 
+ DD  EE ,CCCCHHEE,CCCCHHEE, DD  EE , DD  EE ,DDDDBBBB,DGGDBBBB, GG  EE 
+        , CC  HH , CC  HH ,        ,        , GG  BB , GG  BB ,        
+        , CC  HH , CC  HH ,        ,        , GG  BB , GG  BB ,        
+ AA  AA ,CCAAAAHH,CCAAAAHH, AA  AA , FF  BB ,FFFFFBBF,FGGFFBBF, GG  BB 
+ AA  AA ,CCAAAAHH,CCAAAAHH, AA  AA , FF  BB ,FFFFFFFF,FGGFFFFF, GG  BB 
+        , CC  HH , CC  HH ,        ,        , GG  FF , GG  FF ,        
+0,0,0,0
+0,0,41,1,7
+0,-41,0,1,4
+-41,0,0,1,3
+-41,0,0,1,1
+0,41,0,1,6
+0,41,0,1,2
+41,0,0,1,5
+SOLVELOG 20
+22:44:17.650 ******************************Analyzing************************
+22:44:17.650 Calculating the positions of every piece
+22:44:17.710 Completly filled puzzle
+22:44:17.710 Piece: 1  blocks:32  positions:24 
+22:44:17.710 Piece: 2  blocks:32  positions:24 
+22:44:17.710 Piece: 3  blocks:32  positions:96 
+22:44:17.760 Piece: 4  blocks:32  positions:96 
+22:44:17.760 Piece: 5  blocks:32  positions:48 
+22:44:17.760 Piece: 6  blocks:32  positions:48 
+22:44:17.820 Piece: 7  blocks:32  positions:48 
+22:44:17.820 Piece: 8  blocks:32  positions:48 
+22:44:17.820 ******************************Start solving************************
+22:44:17.930 Memory used for bit compare 13.604
+22:44:18.200 ***************Solutions found
+22:44:18.200 Fitting: 24
+22:44:18.200 Not locked: 12
+22:44:18.200 After checking 41152 pieces
+22:44:18.200 Backtracking 455 times
+22:44:18.200 And placing 655 pieces
+22:44:18.200 ******************************Finished solving************************

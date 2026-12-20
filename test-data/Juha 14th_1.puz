@@ -1,0 +1,74 @@
+PIECE 4,4,4
+AAAA,A AA,A  A,A  A
+ A A,    ,    ,A  A
+    ,    ,    ,A  A
+AAAA,A  A,A  A,A  A
+PIECE 6,6,6
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,   B  , BBB  ,      ,      
+      ,      ,      ,  B   ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+PIECE 6,6,6
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      , CCC  ,      ,      ,      
+      ,      ,  C   ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+PIECE 6,6,6
+      ,      ,      ,      ,      ,      
+      , DD   ,  DD  ,      ,      ,      
+      ,      ,  D   ,      ,      ,      
+      ,      ,  DD  ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+PIECE 6,6,6
+      ,      ,      ,      ,      ,      
+ E    ,      ,      ,      ,      ,      
+ E    , EE   ,      ,      ,      ,      
+      ,  E   ,      ,      ,      ,      
+      , EE   ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+PIECE 6,6,6
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      , F    , FFF  ,      ,      ,      
+      ,      , F    ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+PIECE 6,6,6
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      , GG   ,      ,      ,      ,      
+      , G    ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+PIECE 6,6,6
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      , HHH  ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+PIECE 6,6,6
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      , II   ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+PIECE 6,6,6
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,  J   ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+RESULT 4,4,4
+AAAA,AAAA,AAAA,AAAA
+AAAA,AAAA,AAAA,AAAA
+AAAA,AAAA,AAAA,AAAA
+AAAA,AAAA,AAAA,AAAA
+OPTIONS 1,1,1,0

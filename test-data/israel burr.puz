@@ -1,0 +1,141 @@
+PIECE 6,2,2
+AAAAAA,AA  AA
+AA  AA,A    A
+PIECE 6,2,2
+BBB BB,B    B
+BBBBBB,B    B
+PIECE 6,2,2
+CCCCCC,C    C
+CCCCCC,C CC C
+PIECE 6,2,2
+DDDDDD,D   DD
+DDDDDD,D   DD
+PIECE 6,2,2
+EEEEEE,E    E
+EEEEEE,E    E
+PIECE 6,2,2
+FFFFFF,F  F F
+FF  FF,F    F
+RESULT 6,6,6
+      ,  AA  ,  AA  ,  AA  ,  AA  ,      
+      ,  AA  ,AAAAAA,AAAAAA,  AA  ,      
+ AAAA , AAAA ,AAAAAA,AAAAAA, AAAA , AAAA 
+ AAAA , AAAA ,AAAAAA,AAAAAA, AAAA , AAAA 
+      ,  AA  ,AAAAAA,AAAAAA,  AA  ,      
+      ,  AA  ,  AA  ,  AA  ,  AA  ,      
+OPTIONS 1,1,1,0
+PIECEPLACEMENTS 1,12
+78,0
+38,1
+90,2
+38,3
+15,5
+90,6
+13,7
+110,9
+78,10
+110,11
+15,13
+13,15
+PIECEPLACEMENTS 2,12
+38,1
+38,3
+90,4
+90,6
+110,9
+110,11
+78,12
+78,14
+13,16
+13,18
+15,20
+15,22
+PIECEPLACEMENTS 3,12
+38,1
+38,3
+90,4
+90,6
+110,9
+110,11
+78,12
+78,14
+13,16
+13,18
+15,20
+15,22
+PIECEPLACEMENTS 4,12
+38,1
+38,3
+90,4
+90,6
+110,9
+110,11
+78,12
+78,14
+13,16
+13,18
+15,20
+15,22
+PIECEPLACEMENTS 5,6
+38,1
+90,4
+110,9
+78,12
+13,16
+15,20
+PIECEPLACEMENTS 6,12
+38,1
+38,3
+90,4
+90,6
+110,9
+110,11
+78,12
+78,14
+13,16
+13,18
+15,20
+15,22
+ENGINEVERSION 2
+FINISHED
+STATS 1,2,1248,64,95,0,0,0
+SOLUTION 6,6,6,14,5,15,1,38,6,90,12,78,16,13,11,110
+      ,  BB  ,  BB  ,  FF  ,  FF  ,      
+      ,  BB  ,DDDDDD,DDDDDD,  FF  ,      
+ EEAA , EBBA ,DE  DD,DE  DD, EF A , EEAA 
+ EEAA , EBAA ,CECCAC,CEF AC, EFAA , EEAA 
+      ,  BB  ,CCCCCC,CCCCCC,  FF  ,      
+      ,  BB  ,  BB  ,  FF  ,  FF  ,      
+0,0,0,0
+-2,0,0,1,4
+0,0,-1,1,1
+1,0,0,1,2
+0,0,1,2,5,6
+0,1,0,1,6
+41,0,0,1,6
+0,0,-1,1,5
+-1,0,0,1,2
+0,0,-1,2,2,5
+0,41,0,1,3
+41,0,0,1,1
+0,41,0,1,2
+0,-41,0,1,4
+SOLVELOG 18
+22:40:06.480 ******************************Analyzing************************
+22:40:06.480 Calculating the positions of every piece
+22:40:06.480 Empty blocks in puzzle: 6
+22:40:06.480 Piece: 1  blocks:16  positions:12 
+22:40:06.480 Piece: 2  blocks:15  positions:12 
+22:40:06.480 Piece: 3  blocks:18  positions:12 
+22:40:06.480 Piece: 4  blocks:18  positions:12 
+22:40:06.480 Piece: 5  blocks:16  positions:6  
+22:40:06.540 Piece: 6  blocks:15  positions:12 
+22:40:06.540 ******************************Start solving************************
+22:40:06.540 Memory used for bit compare 1.324
+22:40:06.540 ***************Solutions found
+22:40:06.540 Fitting: 2
+22:40:06.540 Not locked: 1
+22:40:06.540 After checking 1248 pieces
+22:40:06.540 Backtracking 64 times
+22:40:06.540 And placing 95 pieces
+22:40:06.540 ******************************Finished solving************************

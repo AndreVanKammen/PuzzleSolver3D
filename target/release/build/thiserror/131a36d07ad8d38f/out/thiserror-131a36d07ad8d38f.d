@@ -1,0 +1,14 @@
+/home/andre/dev/Personal/PuzzleSolver3D/target/release/build/thiserror/131a36d07ad8d38f/out/thiserror-131a36d07ad8d38f.d: /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /home/andre/dev/Personal/PuzzleSolver3D/target/release/build/thiserror/73d5f4474b15de7b/out/private.rs
+
+/home/andre/dev/Personal/PuzzleSolver3D/target/release/build/thiserror/131a36d07ad8d38f/out/libthiserror-131a36d07ad8d38f.rlib: /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /home/andre/dev/Personal/PuzzleSolver3D/target/release/build/thiserror/73d5f4474b15de7b/out/private.rs
+
+/home/andre/dev/Personal/PuzzleSolver3D/target/release/build/thiserror/131a36d07ad8d38f/out/libthiserror-131a36d07ad8d38f.rmeta: /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /home/andre/dev/Personal/PuzzleSolver3D/target/release/build/thiserror/73d5f4474b15de7b/out/private.rs
+
+/home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs:
+/home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs:
+/home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs:
+/home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs:
+/home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs:
+/home/andre/dev/Personal/PuzzleSolver3D/target/release/build/thiserror/73d5f4474b15de7b/out/private.rs:
+
+# env-dep:OUT_DIR=/home/andre/dev/Personal/PuzzleSolver3D/target/release/build/thiserror/73d5f4474b15de7b/out

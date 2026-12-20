@@ -1,0 +1,128 @@
+PIECE 5,3,3
+A   A,A   A,A   A
+A  AA,AA AA,A  AA
+AAAAA,A   A,A   A
+PIECE 5,3,3
+BBB B,BB  B,B   B
+BBBBB,B   B,B   B
+B   B,B   B,B   B
+PIECE 5,3,3
+C   C,C   C,C   C
+C   C,CCC C,C   C
+CCCCC,CC  C,C   C
+RESULT 5,5,5
+     , AAA , AAA , AAA ,     
+ AAA ,AAAAA,AAAAA,AAAAA, AAA 
+ AAA ,AAAAA,AAAAA,AAAAA, AAA 
+ AAA ,AAAAA,AAAAA,AAAAA, AAA 
+     , AAA , AAA , AAA ,     
+OPTIONS 1,1,1,0
+PIECEPLACEMENTS 1,24
+30,0
+26,1
+30,2
+26,3
+30,4
+6,5
+30,6
+6,7
+30,8
+26,9
+30,10
+26,11
+30,12
+6,13
+30,14
+6,15
+6,16
+26,17
+6,18
+26,19
+6,20
+26,21
+6,22
+26,23
+PIECEPLACEMENTS 2,24
+30,0
+26,1
+30,2
+26,3
+30,4
+6,5
+30,6
+6,7
+30,8
+26,9
+30,10
+26,11
+30,12
+6,13
+30,14
+6,15
+6,16
+26,17
+6,18
+26,19
+6,20
+26,21
+6,22
+26,23
+PIECEPLACEMENTS 3,24
+30,0
+26,1
+30,2
+26,3
+30,4
+6,5
+30,6
+6,7
+30,8
+26,9
+30,10
+26,11
+30,12
+6,13
+30,14
+6,15
+6,16
+26,17
+6,18
+26,19
+6,20
+26,21
+6,22
+26,23
+ENGINEVERSION 2
+FINISHED
+STATS 1,1,112,1,4,0,0,0
+SOLUTION 5,5,5,7,17,26,0,30,20,6
+     , AAA , AAA , AAA ,     
+ CCC ,BBBCB,BBACB,BACCB, CCC 
+ CCC ,BBBBB,B C B,BAC B, CCC 
+ CCC ,B   B,BAAAB,BA  B, CCC 
+     , AAA , AAA , AAA ,     
+0,0,0,0
+0,-1,0,2,1,3
+-1,0,0,2,1,2
+0,0,1,1,1
+0,-1,0,2,1,3
+41,0,0,1,3
+0,0,40,1,1
+SOLVELOG 17
+21:58:21.930 ******************************Analyzing************************
+21:58:21.930 Calculating the positions of every piece
+21:58:21.930 Empty blocks in puzzle: 8
+21:58:21.930 Piece: 1  blocks:25  positions:24 
+21:58:21.930 Piece: 2  blocks:24  positions:24 
+21:58:21.930 Piece: 3  blocks:24  positions:24 
+21:58:21.930 ******************************Start solving************************
+21:58:21.990 Memory used for bit compare 984
+21:58:21.990 Removed piece 1 in 5 levels after checking 18 moves
+21:58:21.990 Removed piece 2 in 1 levels after checking 2 moves
+21:58:21.990 ***************Solutions found
+21:58:21.990 Fitting: 1
+21:58:21.990 Not locked: 1
+21:58:21.990 After checking 112 pieces
+21:58:21.990 Backtracking 1 times
+21:58:21.990 And placing 4 pieces
+21:58:21.990 ******************************Finished solving************************

@@ -1,0 +1,12 @@
+pub mod analysis;
+pub mod solver;
+pub mod types;
+
+pub use analysis::{analyze_puzzle, AnalysisError, AnalysisResult, AnalyzedPiece, RotationOffsets};
+pub use solver::{disassemble_solution, solve_puzzle, IncrementalSolver, SolveReport, StepStatus};
+pub use types::{
+    count_unique_rotations, do_rot, is_duplicate_solution, offset_for_max,
+    same_object_up_to_relabeling, xyz_from_offset, Int3D, PiecePlacement, Puzzle, PuzzleSolution,
+    PuzzleStats, ShiftEntry, SolveOptions, VoxelGrid, MAX_DATA_SIZE, MAX_DIM, MAX_MOVES_PER_PIECE,
+    MAX_PIECES, MAX_PLACEMENTS, MAX_SOLUTION_STEPS_TOTAL, OUT_OF_PUZ_POS, SOLVE_ENGINE_VERSION,
+};

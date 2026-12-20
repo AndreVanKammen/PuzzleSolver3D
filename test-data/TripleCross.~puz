@@ -1,0 +1,58 @@
+PIECE 12,2,2,
+AAAAAAAAAAAA,AAAAAAAAAAAA
+AAAAAAAAAAAA,AAAAAAAAAAAA
+PIECE 12,2,2,
+BBBBB  BBBBB,BBBBB  BBBBB
+BBBBBBBBBBBB,BBBBBBBBBBBB
+PIECE 12,2,2,
+CCCC    CCCC,CCCCC  CCCCC
+CCCC CC CCCC,CCCCCCCCCCCC
+PIECE 12,2,2,
+DDDD    DDDD,DDDDD  DDDDD
+DDDD DD DDDD,DDDDDDDDDDDD
+PIECE 12,2,2,
+EEE      EEE,EEE      EEE
+EEEE  E EEEE,EEEEEEEEEEEE
+PIECE 12,2,2,
+FFF      FFF,FFF      FFF
+FFFF F  FFFF,FFFFFFFFFFFF
+PIECE 12,2,2,
+GGG      GGG,GGG      GGG
+GGGG    GGGG,GGGGGGGGGGGG
+PIECE 12,2,2,
+HHH      HHH,HHH      HHH
+HHHH    HHHH,HHHHHHHHHHHH
+PIECE 12,2,2,
+III      III,III      III
+IIII II IIII,IIIIIIIIIIII
+PIECE 12,2,2,
+JJJ      JJJ,JJJ      JJJ
+JJJJ JJ JJJJ,JJJJJJJJJJJJ
+PIECE 12,2,2,
+KKK      KKK,KKK      KKK
+KKKK KK KKKK,KKKKKKKKKKKK
+PIECE 12,2,2,
+LLL      LLL,LLL      LLL
+LLLLLLLLLLLL,LLLLLLLLLLLL
+PIECE 12,2,2,
+MMM      MMM,MMM      MMM
+MMMMMMMMMMMM,MMMMMMMMMMMM
+PIECE 12,2,2,
+NNN      NNN,NNN      NNN
+NNNNNN  NNNN,NNNNNNNNNNNN
+PIECE 12,2,2,
+OOO      OOO,OOO      OOO
+OOOO  OOOOOO,OOOOOOOOOOOO
+RESULT 12,12,12,
+            ,            ,            ,     AA     ,     AA     ,   AAAAAA   ,   AAAAAA   ,     AA     ,     AA     ,            ,            ,            
+            ,            ,            ,     AA     ,     AA     ,   AAAAAA   ,   AAAAAA   ,     AA     ,     AA     ,            ,            ,            
+            ,            ,            ,     AA     ,     AA     ,   AAAAAA   ,   AAAAAA   ,     AA     ,     AA     ,            ,            ,            
+            ,            ,            ,     AA     ,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,     AA     ,            ,            ,            
+    AAAA    ,    AAAA    ,    AAAA    ,    AAAA    ,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,    AAAA    ,    AAAA    ,    AAAA    ,    AAAA    
+    AAAA    ,    AAAA    ,    AAAA    ,    AAAA    ,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,    AAAA    ,    AAAA    ,    AAAA    ,    AAAA    
+    AAAA    ,    AAAA    ,    AAAA    ,    AAAA    ,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,    AAAA    ,    AAAA    ,    AAAA    ,    AAAA    
+    AAAA    ,    AAAA    ,    AAAA    ,    AAAA    ,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,    AAAA    ,    AAAA    ,    AAAA    ,    AAAA    
+            ,            ,            ,     AA     ,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,AAAAAAAAAAAA,     AA     ,            ,            ,            
+            ,            ,            ,     AA     ,     AA     ,   AAAAAA   ,   AAAAAA   ,     AA     ,     AA     ,            ,            ,            
+            ,            ,            ,     AA     ,     AA     ,   AAAAAA   ,   AAAAAA   ,     AA     ,     AA     ,            ,            ,            
+            ,            ,            ,     AA     ,     AA     ,   AAAAAA   ,   AAAAAA   ,     AA     ,     AA     ,            ,            ,            

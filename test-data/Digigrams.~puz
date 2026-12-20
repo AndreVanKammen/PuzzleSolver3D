@@ -1,0 +1,95 @@
+PIECE 6,7,6
+      ,      ,      ,      ,      ,      
+      ,      ,   A  ,      ,      ,      
+      ,      ,   A  ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,   A  ,      ,      ,      
+      ,      ,   A  ,      ,      ,      
+      ,      ,      ,      ,      ,      
+PIECE 6,7,6
+      ,      , BB   ,      ,      ,      
+      ,      ,   B  ,      ,      ,      
+      ,      ,   B  ,      ,      ,      
+      ,      , BB   ,      ,      ,      
+      ,      ,B     ,      ,      ,      
+      ,      ,B     ,      ,      ,      
+      ,      , BB   ,      ,      ,      
+PIECE 6,7,6
+      ,      , CC   ,      ,      ,      
+      ,      ,   C  ,      ,      ,      
+      ,      ,   C  ,      ,      ,      
+      ,      , CC   ,      ,      ,      
+      ,      ,   C  ,      ,      ,      
+      ,      ,   C  ,      ,      ,      
+      ,      , CC   ,      ,      ,      
+PIECE 6,7,6
+      ,      ,      ,      ,      ,      
+      ,      ,D  D  ,      ,      ,      
+      ,      ,D  D  ,      ,      ,      
+      ,      , DD   ,      ,      ,      
+      ,      ,   D  ,      ,      ,      
+      ,      ,   D  ,      ,      ,      
+      ,      ,      ,      ,      ,      
+PIECE 6,7,6
+      ,      , EE   ,      ,      ,      
+      ,      ,E     ,      ,      ,      
+      ,      ,E     ,      ,      ,      
+      ,      , EE   ,      ,      ,      
+      ,      ,   E  ,      ,      ,      
+      ,      ,   E  ,      ,      ,      
+      ,      , EE   ,      ,      ,      
+PIECE 6,7,6
+      ,      , FF   ,      ,      ,      
+      ,      ,F     ,      ,      ,      
+      ,      ,F     ,      ,      ,      
+      ,      , FF   ,      ,      ,      
+      ,      ,F  F  ,      ,      ,      
+      ,      ,F  F  ,      ,      ,      
+      ,      , FF   ,      ,      ,      
+PIECE 6,7,6
+      ,      , GG   ,      ,      ,      
+      ,      ,   G  ,      ,      ,      
+      ,      ,   G  ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,   G  ,      ,      ,      
+      ,      ,   G  ,      ,      ,      
+      ,      ,      ,      ,      ,      
+PIECE 6,7,6
+      ,      , HH   ,      ,      ,      
+      ,      ,H  H  ,      ,      ,      
+      ,      ,H  H  ,      ,      ,      
+      ,      , HH   ,      ,      ,      
+      ,      ,H  H  ,      ,      ,      
+      ,      ,H  H  ,      ,      ,      
+      ,      , HH   ,      ,      ,      
+PIECE 6,7,6
+      ,      , II   ,      ,      ,      
+      ,      ,I  I  ,      ,      ,      
+      ,      ,I  I  ,      ,      ,      
+      ,      , II   ,      ,      ,      
+      ,      ,   I  ,      ,      ,      
+      ,      ,   I  ,      ,      ,      
+      ,      , II   ,      ,      ,      
+PIECE 6,7,6
+      ,      , JJ   ,      ,      ,      
+      ,      ,J  J  ,      ,      ,      
+      ,      ,J  J  ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,J  J  ,      ,      ,      
+      ,      ,J  J  ,      ,      ,      
+      ,      , JJ   ,      ,      ,      
+RESULT 16,13,1
+ AA AA AA AA AA 
+A  A  A  A  A  A
+A  A  A  A  A  A
+ AA AA AA AA AA 
+A  A  A  A  A  A
+A  A  A  A  A  A
+ AA AA AA AA AA 
+A  A  A  A  A  A
+A  A  A  A  A  A
+ AA AA AA AA AA 
+A  A  A  A  A  A
+A  A  A  A  A  A
+ AA AA AA AA AA 
+OPTIONS 1,1,1,0

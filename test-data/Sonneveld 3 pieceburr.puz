@@ -1,0 +1,181 @@
+PIECE 3,3,3
+   ,  A,   
+A  ,AAA, AA
+A  ,   , AA
+PIECE 3,3,3
+   ,  B,   
+B  ,BBB, BB
+B  ,   , BB
+PIECE 3,3,3
+   ,  C,   
+C  ,CCC, CC
+C  ,   , CC
+RESULT 4,4,4
+    , AA , AA ,    
+ AA ,AAAA,AAAA, AA 
+ AA ,AAAA,AAAA, AA 
+    , AA , AA ,    
+OPTIONS 1,0,1,0
+PIECEPLACEMENTS 1,24
+16,0
+17,1
+21,2
+20,3
+0,4
+1,5
+17,6
+16,7
+4,8
+5,9
+1,10
+0,11
+20,12
+21,13
+5,14
+4,15
+17,16
+1,17
+5,18
+21,19
+20,20
+4,21
+0,22
+16,23
+ENGINEVERSION 2
+FINISHED
+STATS 1,8,402,52,76,0,0,0
+SOLUTION 4,4,4,0,17,1,15,4,0,16
+    , AA , AC ,    
+ BB ,C AA,CCCA, CC 
+ BA ,CBAA,BB A, CC 
+    , BB , BB ,    
+SOLVELOG 129
+12:50:58.520 ******************************Analyzing************************
+12:50:58.520 Calculating the positions of every piece
+12:50:58.520 Piece 2 is the same as piece 1 information copied
+12:50:58.520 Piece 3 is the same as piece 1 information copied
+12:50:58.520 Empty blocks in puzzle: 2
+12:50:58.520 Piece: 1  blocks:10  positions:24 
+12:50:58.520 ******************************Start solving************************
+12:50:58.570 Memory used for bit compare 292
+12:50:58.570 ***************Solutions found
+12:50:58.570 Fitting: 8
+12:50:58.570 Not locked: 1
+12:50:58.570 After checking 402 pieces
+12:50:58.570 Backtracking 52 times
+12:50:58.570 And placing 76 pieces
+12:50:58.570 ******************************Finished solving************************
+12:51:28.670 Voor move
+12:51:28.670 Na move
+12:51:28.670 Voor move
+12:51:28.670 Na move
+12:51:28.730 Voor move
+12:51:28.730 Na move
+12:51:28.730 Voor move
+12:51:28.730 Na move
+12:51:28.780 Voor move
+12:51:28.780 Na move
+12:51:28.840 Voor move
+12:51:28.840 Na move
+12:51:28.840 Voor move
+12:51:28.840 Na move
+12:51:28.890 Voor move
+12:51:28.890 Na move
+12:51:28.890 Voor move
+12:51:28.890 Na move
+12:51:28.950 Voor move
+12:51:28.950 Na move
+12:51:28.950 Voor move
+12:51:28.950 Na move
+12:51:29.00 Voor move
+12:51:29.00 Na move
+12:51:29.00 Voor move
+12:51:29.00 Na move
+12:51:29.60 Voor move
+12:51:29.60 Na move
+12:51:29.110 Voor move
+12:51:29.110 Na move
+12:51:29.110 Voor move
+12:51:29.110 Na move
+12:51:29.330 Voor move
+12:51:29.330 Na move
+12:51:29.330 Voor move
+12:51:29.330 Na move
+12:51:29.390 Voor move
+12:51:29.390 Na move
+12:51:29.440 Voor move
+12:51:29.440 Na move
+12:51:29.440 Voor move
+12:51:29.440 Na move
+12:51:29.500 Voor move
+12:51:29.500 Na move
+12:51:29.500 Voor move
+12:51:29.500 Na move
+12:51:29.550 Voor move
+12:51:29.550 Na move
+12:51:29.550 Voor move
+12:51:29.550 Na move
+12:51:29.610 Voor move
+12:51:29.610 Na move
+12:51:29.610 Voor move
+12:51:29.610 Na move
+12:51:29.660 Voor move
+12:51:29.660 Na move
+12:51:29.660 Voor move
+12:51:29.660 Na move
+12:51:29.720 Voor move
+12:51:29.720 Na move
+12:51:29.720 Voor move
+12:51:29.720 Na move
+12:51:29.770 Voor move
+12:51:29.770 Na move
+12:51:29.770 Voor move
+12:51:29.770 Na move
+12:51:29.770 Voor move
+12:51:29.770 Na move
+12:51:29.830 Voor move
+12:51:29.830 Na move
+12:51:29.830 Voor move
+12:51:29.830 Na move
+12:51:29.880 Voor move
+12:51:29.880 Na move
+12:51:30.100 Voor move
+12:51:30.100 Na move
+12:51:30.100 Voor move
+12:51:30.100 Na move
+12:51:30.160 Voor move
+12:51:30.160 Na move
+12:51:30.160 Voor move
+12:51:30.160 Na move
+12:51:30.210 Voor move
+12:51:30.210 Na move
+12:51:30.210 Voor move
+12:51:30.210 Na move
+12:51:30.210 Voor move
+12:51:30.210 Na move
+12:51:30.270 Voor move
+12:51:30.270 Na move
+12:51:30.320 Voor move
+12:51:30.320 Na move
+12:51:30.320 Voor move
+12:51:30.320 Na move
+12:51:30.320 Voor move
+12:51:30.320 Na move
+12:51:30.380 Voor move
+12:51:30.380 Na move
+12:51:30.380 Voor move
+12:51:30.380 Na move
+12:51:30.430 Voor move
+12:51:30.430 Na move
+12:51:30.430 Voor move
+12:51:30.430 Na move
+12:51:30.490 Voor move
+12:51:30.490 Na move
+12:51:30.490 Voor move
+12:51:30.490 Na move
+12:51:30.540 Voor move
+12:51:30.540 Na move
+12:51:30.540 Voor move
+12:51:30.540 Na move
+12:51:30.600 Voor move
+12:51:30.600 Na move

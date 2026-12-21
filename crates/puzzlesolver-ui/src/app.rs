@@ -13,7 +13,8 @@ use crate::icons::{
 };
 use crate::palette::{contrast_text, piece_color};
 use crate::renderer_3d::{
-    show_3d_viewport, OrbitCamera, RenderSceneData, SharedRenderer, VoxelRenderOptions,
+    show_3d_viewport, MaterialMode, OrbitCamera, RenderSceneData, SharedRenderer,
+    VoxelRenderOptions,
 };
 use crate::samples::{SAMPLE_PUZZLES, WOOD_TEXTURES};
 use crate::solver_runner::SolverRunner;
@@ -1193,43 +1194,80 @@ impl PuzzleSolverApp {
 
     fn show_viewport_controls(&mut self, ui: &mut egui::Ui, grid: &VoxelGrid) {
         ui.horizontal_wrapped(|ui| {
-            let current_tex_name = self
-                .render_options
-                .wood_texture_idx
-                .and_then(|i| WOOD_TEXTURES.get(i))
-                .map_or("Solid Colors", |t| t.name);
+            let current_tex_name = match self.render_options.material {
+                MaterialMode::SolidColors => "Solid Colors",
+                MaterialMode::WoodPerPiece => "Mixed Woods",
+                MaterialMode::Wood(i) => WOOD_TEXTURES.get(i).map_or("Solid Colors", |t| t.name),
+            };
 
             egui::ComboBox::from_id_salt("wood_tex_combo")
                 .selected_text(format!("Material: {current_tex_name}"))
                 .show_ui(ui, |ui| {
                     ui.selectable_value(
-                        &mut self.render_options.wood_texture_idx,
-                        None,
+                        &mut self.render_options.material,
+                        MaterialMode::SolidColors,
                         "Solid Colors",
                     );
+                    ui.selectable_value(
+                        &mut self.render_options.material,
+                        MaterialMode::WoodPerPiece,
+                        "Mixed Woods (per piece)",
+                    );
+                    ui.separator();
                     for (i, tex) in WOOD_TEXTURES.iter().enumerate() {
                         ui.selectable_value(
-                            &mut self.render_options.wood_texture_idx,
-                            Some(i),
+                            &mut self.render_options.material,
+                            MaterialMode::Wood(i),
                             tex.name,
                         );
                     }
                 });
 
-            if self.render_options.wood_texture_idx.is_some() {
-                ui.checkbox(&mut self.render_options.tint_wood_with_piece_color, "Tint");
+            if !matches!(self.render_options.material, MaterialMode::SolidColors) {
+                ui.label("Tint:");
+                ui.add_sized(
+                    [68.0, 20.0],
+                    egui::Slider::new(&mut self.render_options.wood_tint_amount, 0.0..=1.0)
+                        .show_value(false),
+                )
+                .on_hover_text(format!(
+                    "Wood tint: {}%",
+                    (self.render_options.wood_tint_amount * 100.0).round() as i32
+                ));
             }
 
             ui.checkbox(&mut self.render_options.show_edges, "Edges");
-            ui.checkbox(&mut self.render_options.piece_edges_only, "Piece Edges")
-                .on_hover_text("Show edges and chamfers only on outer boundaries of each piece");
-            ui.checkbox(&mut self.render_options.open_gap, "Open");
+            ui.checkbox(&mut self.render_options.solid_pieces, "Solid Pieces")
+                .on_hover_text(
+                    "Merge adjacent blocks of each piece with chamfers and edges only on outer boundaries",
+                );
+            ui.label("Open:");
+            ui.add_sized(
+                [64.0, 20.0],
+                egui::Slider::new(&mut self.render_options.open_amount, 0.0..=1.0)
+                    .show_value(false),
+            )
+            .on_hover_text(format!(
+                "Open / gap: {}%",
+                (self.render_options.open_amount * 100.0).round() as i32
+            ));
+            ui.label("Chamfer:");
+            ui.add_sized(
+                [64.0, 20.0],
+                egui::Slider::new(&mut self.render_options.chamfer_amount, 0.0..=0.16)
+                    .show_value(false),
+            )
+            .on_hover_text(format!(
+                "Edge chamfer: {:.3}",
+                self.render_options.chamfer_amount
+            ));
             ui.checkbox(&mut self.render_options.checkered, "Checkered");
             ui.checkbox(&mut self.render_options.shadows, "Shadows");
             if matches!(self.mode, AppMode::Solve | AppMode::Play)
                 && !self.puzzle.solutions.is_empty()
             {
-                ui.checkbox(&mut self.render_options.show_result_overlay, "Show Target");
+                ui.checkbox(&mut self.render_options.show_result_overlay, "Show Target")
+                    .on_hover_text("Show outside raster of the target volume");
             }
 
             ui.separator();
@@ -1249,25 +1287,31 @@ impl PuzzleSolverApp {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
 
-            let current_tex_name = self
-                .render_options
-                .wood_texture_idx
-                .and_then(|i| WOOD_TEXTURES.get(i))
-                .map_or("Solid", |t| t.name);
+            let current_tex_name = match self.render_options.material {
+                MaterialMode::SolidColors => "Solid",
+                MaterialMode::WoodPerPiece => "Mixed",
+                MaterialMode::Wood(i) => WOOD_TEXTURES.get(i).map_or("Solid", |t| t.name),
+            };
 
             egui::ComboBox::from_id_salt("mobile_wood_tex_combo")
                 .width(92.0)
                 .selected_text(current_tex_name)
                 .show_ui(ui, |ui| {
                     ui.selectable_value(
-                        &mut self.render_options.wood_texture_idx,
-                        None,
+                        &mut self.render_options.material,
+                        MaterialMode::SolidColors,
                         "Solid Colors",
                     );
+                    ui.selectable_value(
+                        &mut self.render_options.material,
+                        MaterialMode::WoodPerPiece,
+                        "Mixed Woods (per piece)",
+                    );
+                    ui.separator();
                     for (i, tex) in WOOD_TEXTURES.iter().enumerate() {
                         ui.selectable_value(
-                            &mut self.render_options.wood_texture_idx,
-                            Some(i),
+                            &mut self.render_options.material,
+                            MaterialMode::Wood(i),
                             tex.name,
                         );
                     }
@@ -1288,23 +1332,49 @@ impl PuzzleSolverApp {
                 egui::Popup::menu(&view_resp)
                     .align(egui::RectAlign::BOTTOM_END)
                     .show(|ui| {
-                        ui.set_min_width(148.0);
-                        if self.render_options.wood_texture_idx.is_some() {
-                            ui.checkbox(
-                                &mut self.render_options.tint_wood_with_piece_color,
-                                "Tint wood",
-                            );
+                        ui.set_min_width(164.0);
+                        if !matches!(self.render_options.material, MaterialMode::SolidColors) {
+                            ui.horizontal(|ui| {
+                                ui.label("Tint:");
+                                ui.add_sized(
+                                    [96.0, 20.0],
+                                    egui::Slider::new(
+                                        &mut self.render_options.wood_tint_amount,
+                                        0.0..=1.0,
+                                    )
+                                    .show_value(false),
+                                );
+                            });
                         }
                         ui.checkbox(&mut self.render_options.show_edges, "Edges");
-                        ui.checkbox(&mut self.render_options.piece_edges_only, "Piece Edges")
+                        ui.checkbox(&mut self.render_options.solid_pieces, "Solid Pieces")
                             .on_hover_text(
-                                "Show edges and chamfers only on outer boundaries of each piece",
+                                "Merge adjacent blocks of each piece with chamfers and edges only on outer boundaries",
                             );
-                        ui.checkbox(&mut self.render_options.open_gap, "Open");
+                        ui.horizontal(|ui| {
+                            ui.label("Open:");
+                            ui.add_sized(
+                                [92.0, 20.0],
+                                egui::Slider::new(&mut self.render_options.open_amount, 0.0..=1.0)
+                                    .show_value(false),
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Chamfer:");
+                            ui.add_sized(
+                                [82.0, 20.0],
+                                egui::Slider::new(
+                                    &mut self.render_options.chamfer_amount,
+                                    0.0..=0.16,
+                                )
+                                .show_value(false),
+                            );
+                        });
                         ui.checkbox(&mut self.render_options.checkered, "Checkered");
                         ui.checkbox(&mut self.render_options.shadows, "Shadows");
                         if is_solution_mode && has_solutions {
-                            ui.checkbox(&mut self.render_options.show_result_overlay, "Show Target");
+                            ui.checkbox(&mut self.render_options.show_result_overlay, "Show Target")
+                                .on_hover_text("Show outside raster of the target volume");
                         }
                     });
 

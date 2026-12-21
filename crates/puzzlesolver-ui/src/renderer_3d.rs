@@ -8,26 +8,38 @@ use eframe::glow::{self, HasContext};
 use puzzlesolver_core::{VoxelGrid, MAX_PIECES};
 use three_d::{
     degrees, vec2, vec3, AmbientLight, Blend, Camera, ClearState, ColorMaterial, Context,
-    CpuMaterial, CpuMesh, CpuTexture, Cull, DepthTest, DirectionalLight, InnerSpace, InstancedMesh,
-    Instances, Mat4, Mesh, PhysicalMaterial, RenderStates, RenderTarget, ScissorBox, Srgba,
-    Texture2DRef, TextureData, Vec2 as TdVec2, Vec3, Viewport, WriteMask,
+    CpuMaterial, CpuMesh, CpuTexture, Cull, DepthTest, DirectionalLight, InnerSpace, Mat4, Mesh,
+    PhysicalMaterial, RenderStates, RenderTarget, ScissorBox, Srgba, Texture2DRef, TextureData,
+    Vec2 as TdVec2, Vec3, Viewport, WriteMask,
 };
 
 use crate::palette::piece_color;
 use crate::samples::WOOD_TEXTURES;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaterialMode {
+    SolidColors,
+    /// Single wood texture applied to all pieces (index into `WOOD_TEXTURES`).
+    Wood(usize),
+    /// Different wood texture assigned per piece (cycling through `WOOD_TEXTURES`).
+    WoodPerPiece,
+}
+
 #[derive(Clone, Debug)]
 pub struct VoxelRenderOptions {
-    /// `None` = solid piece colors, `Some(i)` = index into `WOOD_TEXTURES`.
-    pub wood_texture_idx: Option<usize>,
-    pub tint_wood_with_piece_color: bool,
+    pub material: MaterialMode,
+    /// Wood tint strength from `0.0` (no tint / pure wood) to `1.0` (full piece-color tint).
+    pub wood_tint_amount: f32,
     pub show_edges: bool,
-    /// When `true`, edges and chamfers appear only on outer boundaries of each piece.
-    pub piece_edges_only: bool,
-    /// Cast real-time directional shadows from the fixed world-space key light.
+    /// When `true`, adjacent blocks of each piece are merged into solid pieces with chamfers and edges only on outer boundaries.
+    pub solid_pieces: bool,
+    /// Cast real-time directional shadows from the viewer-fixed key light.
     pub shadows: bool,
     pub show_result_overlay: bool,
-    pub open_gap: bool,
+    /// How open/separated pieces are: `0.0` (closed) to `1.0` (2× more open than the previous Open checkbox).
+    pub open_amount: f32,
+    /// Edge chamfer/bevel width: `0.0` (sharp 90° edges) to `0.16` (heavy bevel).
+    pub chamfer_amount: f32,
     pub exploded: f32,
     pub checkered: bool,
     pub piece_visible: [bool; MAX_PIECES],
@@ -37,13 +49,14 @@ pub struct VoxelRenderOptions {
 impl Default for VoxelRenderOptions {
     fn default() -> Self {
         Self {
-            wood_texture_idx: Some(1), // Mahogany
-            tint_wood_with_piece_color: false,
+            material: MaterialMode::Wood(1), // Mahogany
+            wood_tint_amount: 0.0,
             show_edges: false,
-            piece_edges_only: true,
+            solid_pieces: true,
             shadows: true,
             show_result_overlay: false,
-            open_gap: false,
+            open_amount: 0.0,
+            chamfer_amount: 0.06,
             exploded: 0.0,
             checkered: true,
             piece_visible: [true; MAX_PIECES],
@@ -121,15 +134,29 @@ struct PieceCacheKey {
     grid_max: puzzlesolver_core::Int3D,
     center_max: puzzlesolver_core::Int3D,
     grid_data: Vec<u8>,
-    piece_edges_only: bool,
+    solid_pieces: bool,
     show_edges: bool,
-    open_gap: bool,
+    open_pct: u8,
+    chamfer_mm: u16,
     checkered: bool,
     highlight_piece: Option<u8>,
-    use_piece_colors: bool,
+    is_wood: bool,
+    wood_tint_pct: u8,
     /// When assembled, include neighboring visible pieces in baked vertex AO for tight contact shadows.
     contact_ao: bool,
     contact_ao_visible: [bool; MAX_PIECES],
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct ResultRasterKey {
+    res_max: puzzlesolver_core::Int3D,
+    center_max: puzzlesolver_core::Int3D,
+    res_data: Vec<u8>,
+}
+
+struct CachedResultRaster {
+    key: ResultRasterKey,
+    mesh: Mesh,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -146,12 +173,12 @@ struct CachedPieceMeshes {
     piece_idx: usize,
     solid_mesh: Mesh,
     edge_mesh: Option<Mesh>,
+    /// Outside-only wireframe raster shown when the piece is toggled off.
+    ghost_raster_mesh: Option<Mesh>,
     /// Precomputed centroid (in centered world coords) for Exploded View.
     centroid: Vec3,
     /// Representative piece color (for ghost wireframe when hidden).
     color: Srgba,
-    /// Voxel-wise ghost wire positions (local world coords, scaled).
-    ghost_transforms: Vec<Mat4>,
 }
 
 struct PieceMeshCache {
@@ -162,9 +189,9 @@ struct PieceMeshCache {
 pub struct ThreeDRenderer {
     context: Context,
     wood_textures: Vec<Texture2DRef>,
-    wire_mesh: CpuMesh,
     cache: Option<PieceMeshCache>,
-    // Fixed world-space lighting rig (remains stationary when orbiting the puzzle).
+    result_raster: Option<CachedResultRaster>,
+    // Viewer-fixed three-point lighting rig (directions updated from camera view each frame).
     ambient_light: AmbientLight,
     key_light: DirectionalLight,
     fill_light: DirectionalLight,
@@ -182,9 +209,7 @@ impl ThreeDRenderer {
             .filter_map(|asset| decode_png_to_texture(&context, asset.png_bytes))
             .collect();
 
-        let wire_mesh = build_wire_cube_mesh(0.502);
-
-        // Fixed world-space three-point lighting rig:
+        // Viewer-fixed three-point lighting rig:
         // - Warm key light from upper-left-front casting real-time shadow maps.
         // - Cool fill light from lower-right softening dark faces.
         // - Subtle rim light behind-above separating silhouettes from the background.
@@ -211,8 +236,8 @@ impl ThreeDRenderer {
         Self {
             context,
             wood_textures,
-            wire_mesh,
             cache: None,
+            result_raster: None,
             ambient_light,
             key_light,
             fill_light,
@@ -315,22 +340,21 @@ impl ThreeDRenderer {
         } else {
             scene.grid.max
         };
-        let half_x = (center_max.x as f32 - 1.0) * 0.5;
-        let half_y = (center_max.y as f32 - 1.0) * 0.5;
-        let half_z = (center_max.z as f32 - 1.0) * 0.5;
 
-        let use_tex = scene
-            .options
-            .wood_texture_idx
-            .and_then(|i| self.wood_textures.get(i));
-        let use_piece_colors = use_tex.is_none() || scene.options.tint_wood_with_piece_color;
+        let is_wood = !matches!(scene.options.material, MaterialMode::SolidColors);
+        let wood_tint_pct = (scene.options.wood_tint_amount.clamp(0.0, 1.0) * 100.0).round() as u8;
 
-        // Enable cross-piece contact AO when puzzle is assembled (no exploded/animated offset).
+        let open_pct = (scene.options.open_amount.clamp(0.0, 1.0) * 100.0).round() as u8;
+        let chamfer_mm = (scene.options.chamfer_amount.clamp(0.0, 0.25) * 1000.0).round() as u16;
+
+        // Enable cross-piece contact AO when puzzle is assembled (no exploded/animated/open offset).
         let is_displaced = scene
             .piece_offsets
             .iter()
             .any(|o| o.x.abs() > 0.01 || o.y.abs() > 0.01 || o.z.abs() > 0.01);
-        let contact_ao = scene.options.exploded < 0.05 && !is_displaced && !scene.options.open_gap;
+        let contact_ao = scene.options.exploded < 0.05
+            && !is_displaced
+            && scene.options.open_amount < 0.02;
         let contact_ao_visible = if contact_ao {
             scene.options.piece_visible
         } else {
@@ -341,12 +365,14 @@ impl ThreeDRenderer {
             grid_max: scene.grid.max,
             center_max,
             grid_data: scene.grid.data.clone(),
-            piece_edges_only: scene.options.piece_edges_only,
+            solid_pieces: scene.options.solid_pieces,
             show_edges: scene.options.show_edges,
-            open_gap: scene.options.open_gap,
+            open_pct,
+            chamfer_mm,
             checkered: scene.options.checkered,
             highlight_piece: scene.options.highlight_piece,
-            use_piece_colors,
+            is_wood,
+            wood_tint_pct,
             contact_ao,
             contact_ao_visible,
         };
@@ -358,7 +384,7 @@ impl ThreeDRenderer {
                 &scene.grid,
                 center_max,
                 &scene.options,
-                use_piece_colors,
+                is_wood,
                 contact_ao,
             );
             self.cache = Some(PieceMeshCache {
@@ -371,7 +397,7 @@ impl ThreeDRenderer {
         let cached_pieces = &mut self.cache.as_mut().unwrap().pieces;
         let max_dim = center_max.x.max(center_max.y).max(center_max.z) as f32;
 
-        // Per-piece world translation (disassembly animation + explode view + optional open gap spread).
+        // Per-piece world translation (disassembly animation + explode view).
         let mut piece_translations = [vec3(0.0, 0.0, 0.0); MAX_PIECES];
         let mut translations_mm = [[0i32; 3]; MAX_PIECES];
         for cp in cached_pieces.iter_mut() {
@@ -384,12 +410,7 @@ impl ThreeDRenderer {
             } else {
                 vec3(0.0, 0.0, 0.0)
             };
-            let gap_spread = if scene.options.open_gap && scene.options.piece_edges_only && !exited {
-                cp.centroid * 0.08
-            } else {
-                vec3(0.0, 0.0, 0.0)
-            };
-            let t = anim + exp + gap_spread;
+            let t = anim + exp;
             piece_translations[i] = t;
             translations_mm[i] = [
                 (t.x * 1000.0).round() as i32,
@@ -452,42 +473,6 @@ impl ThreeDRenderer {
             self.shadow_key = None;
         }
 
-        let mut ghost_edge_transforms = Vec::new();
-        let mut ghost_edge_colors = Vec::new();
-
-        for cp in cached_pieces.iter() {
-            if !scene.options.piece_visible[cp.piece_idx] {
-                let t = Mat4::from_translation(piece_translations[cp.piece_idx]);
-                for &gt in &cp.ghost_transforms {
-                    ghost_edge_transforms.push(t * gt);
-                    ghost_edge_colors.push(Srgba::new(cp.color.r, cp.color.g, cp.color.b, 95));
-                }
-            }
-        }
-
-        // Optional subtle target Result wireframe overlay (shares exact centering offset).
-        if scene.options.show_result_overlay {
-            if let Some(ref res) = scene.result_overlay {
-                for z in 0..res.max.z {
-                    for y in 0..res.max.y {
-                        for x in 0..res.max.x {
-                            if res.get(x, y, z) == 0 {
-                                continue;
-                            }
-                            let wp = vec3(
-                                x as f32 - half_x,
-                                -(y as f32 - half_y),
-                                -(z as f32 - half_z),
-                            );
-                            ghost_edge_transforms
-                                .push(Mat4::from_translation(wp) * Mat4::from_scale(1.0));
-                            ghost_edge_colors.push(Srgba::new(120, 200, 140, 70));
-                        }
-                    }
-                }
-            }
-        }
-
         let opaque_states = RenderStates {
             write_mask: WriteMask::COLOR_AND_DEPTH,
             depth_test: DepthTest::Less,
@@ -503,15 +488,23 @@ impl ThreeDRenderer {
             ..Default::default()
         };
         let mut phys = PhysicalMaterial::new_opaque(&self.context, &mat);
-        if let Some(tex) = use_tex {
-            phys.albedo_texture = Some(tex.clone());
-        }
         phys.render_states = opaque_states;
 
         for cp in cached_pieces.iter() {
             if !scene.options.piece_visible[cp.piece_idx] {
                 continue;
             }
+            phys.albedo_texture = match scene.options.material {
+                MaterialMode::SolidColors => None,
+                MaterialMode::Wood(idx) => self.wood_textures.get(idx).cloned(),
+                MaterialMode::WoodPerPiece => {
+                    if self.wood_textures.is_empty() {
+                        None
+                    } else {
+                        Some(self.wood_textures[cp.piece_idx % self.wood_textures.len()].clone())
+                    }
+                }
+            };
             target.render_partially_with_material(
                 scissor,
                 &phys,
@@ -554,28 +547,69 @@ impl ThreeDRenderer {
             }
         }
 
-        // Pass 3: Translucent ghost wireframes (explicitly hidden pieces / optional target overlay).
-        if !ghost_edge_transforms.is_empty() {
-            let instances = Instances {
-                transformations: ghost_edge_transforms,
-                colors: Some(ghost_edge_colors),
-                ..Default::default()
-            };
-            let mut cmat = ColorMaterial::new_transparent(
-                &self.context,
-                &CpuMaterial {
-                    albedo: Srgba::WHITE,
-                    ..Default::default()
-                },
-            );
-            cmat.render_states = RenderStates {
-                write_mask: WriteMask::COLOR,
-                depth_test: DepthTest::LessOrEqual,
-                cull: Cull::Back,
-                blend: Blend::TRANSPARENCY,
-            };
-            let mesh = InstancedMesh::new(&self.context, &instances, &self.wire_mesh);
-            target.render_partially_with_material(scissor, &cmat, camera, [&mesh], &[]);
+        // Pass 3: Translucent outside-only ghost rasters (hidden pieces + optional target volume).
+        let ghost_render_states = RenderStates {
+            write_mask: WriteMask::COLOR,
+            depth_test: DepthTest::LessOrEqual,
+            cull: Cull::Back,
+            blend: Blend::TRANSPARENCY,
+        };
+
+        for cp in cached_pieces.iter_mut() {
+            if scene.options.piece_visible[cp.piece_idx] {
+                continue;
+            }
+            if let Some(ref mut ghost_gpu) = cp.ghost_raster_mesh {
+                ghost_gpu.set_transformation(Mat4::from_translation(
+                    piece_translations[cp.piece_idx],
+                ));
+                let mut cmat = ColorMaterial::new_transparent(
+                    &self.context,
+                    &CpuMaterial {
+                        albedo: Srgba::new(cp.color.r, cp.color.g, cp.color.b, 105),
+                        ..Default::default()
+                    },
+                );
+                cmat.render_states = ghost_render_states;
+                target.render_partially_with_material(scissor, &cmat, camera, [ghost_gpu], &[]);
+            }
+        }
+
+        if scene.options.show_result_overlay {
+            if let Some(ref res) = scene.result_overlay {
+                if res.max.x > 0 && res.max.y > 0 && res.max.z > 0 {
+                    let rkey = ResultRasterKey {
+                        res_max: res.max,
+                        center_max,
+                        res_data: res.data.clone(),
+                    };
+                    let needs_raster = self
+                        .result_raster
+                        .as_ref()
+                        .is_none_or(|c| c.key != rkey);
+                    if needs_raster {
+                        let mesh = build_outside_raster_mesh(&self.context, res, center_max, None);
+                        self.result_raster = Some(CachedResultRaster { key: rkey, mesh });
+                    }
+                    if let Some(ref cached) = self.result_raster {
+                        let mut cmat = ColorMaterial::new_transparent(
+                            &self.context,
+                            &CpuMaterial {
+                                albedo: Srgba::new(125, 220, 150, 130),
+                                ..Default::default()
+                            },
+                        );
+                        cmat.render_states = ghost_render_states;
+                        target.render_partially_with_material(
+                            scissor,
+                            &cmat,
+                            camera,
+                            [&cached.mesh],
+                            &[],
+                        );
+                    }
+                }
+            }
         }
     }
 }
@@ -881,15 +915,65 @@ fn scale_rgb_ao(rgb: [u8; 3], ao: f32) -> Srgba {
     Srgba::new(r, g, b, 255)
 }
 
+/// Compute the world-relative local coordinate along axis `a` (sign `sa`) for a voxel corner
+/// `(sx, sy, sz)` when thinning a piece in `Piece Edges + Open` mode.
+/// Keeps internal seams flush, pulls outer boundaries inward by `inset`, and aligns inner L-corners
+/// so neighboring voxels meet at identical vertices with zero gaps or bumps.
+fn thinned_corner_axis(
+    occ_world: &impl Fn(i16, i16, i16) -> bool,
+    a: usize,
+    sa: i16,
+    signs: [i16; 3],
+    inset: f32,
+) -> f32 {
+    let s_f = sa as f32;
+    if inset <= 0.0 {
+        return s_f * 0.5;
+    }
+    let mut da = [0i16; 3];
+    da[a] = sa;
+    if !occ_world(da[0], da[1], da[2]) {
+        return s_f * (0.5 - inset);
+    }
+
+    let mut pull_in = false;
+    let mut push_out = false;
+    for b in 0..3 {
+        if b == a {
+            continue;
+        }
+        let sb = signs[b];
+        let mut db = [0i16; 3];
+        db[b] = sb;
+        let occ_b = occ_world(db[0], db[1], db[2]);
+        let occ_ab = occ_world(da[0] + db[0], da[1] + db[1], da[2] + db[2]);
+        if occ_b && !occ_ab {
+            pull_in = true;
+        } else if !occ_b && occ_ab {
+            push_out = true;
+        }
+    }
+
+    if pull_in && !push_out {
+        s_f * (0.5 - inset)
+    } else if push_out && !pull_in {
+        s_f * (0.5 + inset)
+    } else {
+        s_f * 0.5
+    }
+}
+
 /// Build per-piece solid and edge meshes with wood-grain UVs aligned along each piece's longest axis.
 /// When `options.piece_edges_only` is true, internal faces, bevels, and edge bars between touching
 /// voxels of the same piece are omitted so only true outer boundaries are chamfered and outlined.
+/// When `options.open_gap && options.piece_edges_only`, exposed piece faces are inset inward by `0.09`
+/// so every piece becomes uniformly thinner while staying watertight.
 fn build_all_piece_meshes(
     context: &Context,
     grid: &puzzlesolver_core::VoxelGrid,
     center_max: puzzlesolver_core::Int3D,
     options: &VoxelRenderOptions,
-    use_piece_colors: bool,
+    is_wood: bool,
     contact_ao: bool,
 ) -> Vec<CachedPieceMeshes> {
     let half_x = (center_max.x as f32 - 1.0) * 0.5;
@@ -931,28 +1015,44 @@ fn build_all_piece_meshes(
     ];
 
     let mut result = Vec::new();
-    let per_voxel_scale = if options.open_gap && !options.piece_edges_only {
-        0.80
+    let open = options.open_amount.clamp(0.0, 1.0);
+    // Open slider goes from closed (0.0) to 2× more open than the old Open checkbox (1.0):
+    // - Individual block mode: scale 0.995 -> 0.60 (0.5 => 0.80, matching previous checkbox).
+    // - Solid Pieces mode: inset 0.0 -> 0.18 (0.5 => 0.09, matching previous checkbox).
+    let per_voxel_scale = if !options.solid_pieces {
+        if open < 0.001 {
+            0.995
+        } else {
+            (1.0 - open * 0.40).clamp(0.55, 0.995)
+        }
     } else {
         0.995
     };
-    // Use exact `h = 0.5` in `piece_edges_only` mode so adjacent voxels of the same piece share
-    // bit-identical IEEE 754 `f32` coordinates with zero hairline gaps or dashed seams.
-    let h = if options.piece_edges_only {
-        0.5
+    let thin_inset = if options.solid_pieces {
+        open * 0.18
+    } else {
+        0.0
+    };
+    // Use exact `h = 0.5` in `solid_pieces` mode when closed so adjacent voxels share
+    // bit-identical IEEE 754 `f32` coordinates with zero hairline gaps.
+    let h = if options.solid_pieces {
+        0.5 - thin_inset
     } else {
         0.5 * per_voxel_scale
     };
-    let ch = if options.piece_edges_only {
-        0.06
+    let raw_chamfer = options.chamfer_amount.clamp(0.0, 0.16);
+    let ch = if options.solid_pieces {
+        raw_chamfer.min((h - 0.02).max(0.0))
     } else {
-        0.06 * per_voxel_scale
+        (raw_chamfer * per_voxel_scale).min((h - 0.02).max(0.0))
     };
-    let edge_t = if options.piece_edges_only {
+    let has_chamfer = ch >= 0.001;
+    let edge_t = if options.solid_pieces {
         0.012
     } else {
         0.014 * per_voxel_scale
     };
+    let tint_amount = options.wood_tint_amount.clamp(0.0, 1.0);
 
     for idx in 0..MAX_PIECES {
         let voxels = &piece_voxels[idx];
@@ -1000,15 +1100,21 @@ fn build_all_piece_meshes(
         let mut edge_positions = Vec::new();
         let mut edge_normals = Vec::new();
 
-        let mut ghost_transforms = Vec::with_capacity(voxels.len());
         let mut sum_wp = vec3(0.0, 0.0, 0.0);
 
         for &(x, y, z) in voxels {
             let wp = vec3(x as f32 - half_x, -(y as f32 - half_y), -(z as f32 - half_z));
             sum_wp += wp;
-            ghost_transforms.push(Mat4::from_translation(wp) * Mat4::from_scale(per_voxel_scale));
 
             let mut rgb = base_rgb;
+            if is_wood {
+                // Blend wood tint smoothly from pure white (0.0 = no tint) to piece color (1.0 = full tint).
+                rgb = [
+                    (255.0 + (rgb[0] as f32 - 255.0) * tint_amount).round() as u8,
+                    (255.0 + (rgb[1] as f32 - 255.0) * tint_amount).round() as u8,
+                    (255.0 + (rgb[2] as f32 - 255.0) * tint_amount).round() as u8,
+                ];
+            }
             if options.checkered && ((x + y + z) & 1) == 1 {
                 rgb = [
                     rgb[0].saturating_sub(18),
@@ -1016,12 +1122,11 @@ fn build_all_piece_meshes(
                     rgb[2].saturating_sub(18),
                 ];
             }
-            // When wood tinting is disabled, encode baked AO as neutral grayscale vertex colors.
-            let ao_base_rgb = if use_piece_colors { rgb } else { [255, 255, 255] };
+            let ao_base_rgb = rgb;
 
             // World-space same-piece occupancy query (used for merging piece-boundary faces/chamfers).
             let occ_world = |wx: i16, wy: i16, wz: i16| -> bool {
-                if !options.piece_edges_only {
+                if !options.solid_pieces {
                     return false;
                 }
                 let gx = x + wx;
@@ -1103,10 +1208,42 @@ fn build_all_piece_meshes(
                     let bev_v_neg = !occ_vn && !d_vn;
                     let bev_v_pos = !occ_vp && !d_vp;
 
-                    let u0 = if bev_u_neg { -h + ch } else { -h };
-                    let u1 = if bev_u_pos { h - ch } else { h };
-                    let v0 = if bev_v_neg { -h + ch } else { -h };
-                    let v1 = if bev_v_pos { h - ch } else { h };
+                    // Compute exact 4 corner tangent coordinates (accounts for uniform piece thinning
+                    // when `open_gap && piece_edges_only` so inner L-corners and seams meet cleanly).
+                    let corner_uv = |su: i16, sv: i16| -> (f32, f32) {
+                        if thin_inset <= 0.0 {
+                            return (su as f32 * h, sv as f32 * h);
+                        }
+                        let mut signs = [0i16; 3];
+                        signs[face_axis] = s_i;
+                        let mut u_axis = 0usize;
+                        let mut v_axis = 0usize;
+                        for ax in 0..3 {
+                            if u_i[ax] != 0 {
+                                u_axis = ax;
+                                signs[ax] = su * u_i[ax];
+                            }
+                            if v_i[ax] != 0 {
+                                v_axis = ax;
+                                signs[ax] = sv * v_i[ax];
+                            }
+                        }
+                        let cu = thinned_corner_axis(&occ_world, u_axis, signs[u_axis], signs, thin_inset)
+                            * u_i[u_axis] as f32;
+                        let cv = thinned_corner_axis(&occ_world, v_axis, signs[v_axis], signs, thin_inset)
+                            * v_i[v_axis] as f32;
+                        (cu, cv)
+                    };
+
+                    let (c0u, c0v) = corner_uv(-1, -1);
+                    let (c1u, c1v) = corner_uv(1, -1);
+                    let (c2u, c2v) = corner_uv(1, 1);
+                    let (c3u, c3v) = corner_uv(-1, 1);
+
+                    let in_u_neg = if bev_u_neg && has_chamfer { ch } else { 0.0 };
+                    let in_u_pos = if bev_u_pos && has_chamfer { ch } else { 0.0 };
+                    let in_v_neg = if bev_v_neg && has_chamfer { ch } else { 0.0 };
+                    let in_v_pos = if bev_v_pos && has_chamfer { ch } else { 0.0 };
 
                     // Per-vertex voxel ambient occlusion from neighbors in front of this face
                     // (works in both normal and Piece Edges modes, with cross-piece contact AO when assembled).
@@ -1141,45 +1278,45 @@ fn build_all_piece_meshes(
                     let ao3 = vertex_ao(ad_un, ad_vp, c_un_vp);
 
                     // Main exposed flat face quad (CCW outward)
-                    let p0 = wp + n_vec * h + u_vec * u0 + v_vec * v0;
-                    let p1 = wp + n_vec * h + u_vec * u1 + v_vec * v0;
-                    let p2 = wp + n_vec * h + u_vec * u1 + v_vec * v1;
-                    let p3 = wp + n_vec * h + u_vec * u0 + v_vec * v1;
+                    let p0 = wp + n_vec * h + u_vec * (c0u + in_u_neg) + v_vec * (c0v + in_v_neg);
+                    let p1 = wp + n_vec * h + u_vec * (c1u - in_u_pos) + v_vec * (c1v + in_v_neg);
+                    let p2 = wp + n_vec * h + u_vec * (c2u - in_u_pos) + v_vec * (c2v - in_v_pos);
+                    let p3 = wp + n_vec * h + u_vec * (c3u + in_u_neg) + v_vec * (c3v - in_v_pos);
                     push_quad_ao(p0, p1, p2, p3, [ao0, ao1, ao2, ao3], n_vec, face_axis);
 
                     // Bevel strips along convex outer edges only
-                    if bev_v_pos {
-                        let b0 = wp + n_vec * h + u_vec * u0 + v_vec * (h - ch);
-                        let b1 = wp + n_vec * h + u_vec * u1 + v_vec * (h - ch);
-                        let b2 = wp + n_vec * (h - ch) + u_vec * u1 + v_vec * h;
-                        let b3 = wp + n_vec * (h - ch) + u_vec * u0 + v_vec * h;
+                    if has_chamfer && bev_v_pos {
+                        let b0 = wp + n_vec * h + u_vec * (c3u + in_u_neg) + v_vec * (c3v - ch);
+                        let b1 = wp + n_vec * h + u_vec * (c2u - in_u_pos) + v_vec * (c2v - ch);
+                        let b2 = wp + n_vec * (h - ch) + u_vec * (c2u - in_u_pos) + v_vec * c2v;
+                        let b3 = wp + n_vec * (h - ch) + u_vec * (c3u + in_u_neg) + v_vec * c3v;
                         push_quad_ao(b0, b1, b2, b3, [ao3, ao2, ao2, ao3], n_vec + v_vec, face_axis);
                     }
-                    if bev_v_neg {
-                        let b0 = wp + n_vec * (h - ch) + u_vec * u0 + v_vec * (-h);
-                        let b1 = wp + n_vec * (h - ch) + u_vec * u1 + v_vec * (-h);
-                        let b2 = wp + n_vec * h + u_vec * u1 + v_vec * (-h + ch);
-                        let b3 = wp + n_vec * h + u_vec * u0 + v_vec * (-h + ch);
+                    if has_chamfer && bev_v_neg {
+                        let b0 = wp + n_vec * (h - ch) + u_vec * (c0u + in_u_neg) + v_vec * c0v;
+                        let b1 = wp + n_vec * (h - ch) + u_vec * (c1u - in_u_pos) + v_vec * c1v;
+                        let b2 = wp + n_vec * h + u_vec * (c1u - in_u_pos) + v_vec * (c1v + ch);
+                        let b3 = wp + n_vec * h + u_vec * (c0u + in_u_neg) + v_vec * (c0v + ch);
                         push_quad_ao(b0, b1, b2, b3, [ao0, ao1, ao1, ao0], n_vec - v_vec, face_axis);
                     }
-                    if bev_u_pos {
-                        let b0 = wp + n_vec * h + u_vec * (h - ch) + v_vec * v0;
-                        let b1 = wp + n_vec * (h - ch) + u_vec * h + v_vec * v0;
-                        let b2 = wp + n_vec * (h - ch) + u_vec * h + v_vec * v1;
-                        let b3 = wp + n_vec * h + u_vec * (h - ch) + v_vec * v1;
+                    if has_chamfer && bev_u_pos {
+                        let b0 = wp + n_vec * h + u_vec * (c1u - ch) + v_vec * (c1v + in_v_neg);
+                        let b1 = wp + n_vec * (h - ch) + u_vec * c1u + v_vec * (c1v + in_v_neg);
+                        let b2 = wp + n_vec * (h - ch) + u_vec * c2u + v_vec * (c2v - in_v_pos);
+                        let b3 = wp + n_vec * h + u_vec * (c2u - ch) + v_vec * (c2v - in_v_pos);
                         push_quad_ao(b0, b1, b2, b3, [ao1, ao1, ao2, ao2], n_vec + u_vec, face_axis);
                     }
-                    if bev_u_neg {
-                        let b0 = wp + n_vec * (h - ch) + u_vec * (-h) + v_vec * v0;
-                        let b1 = wp + n_vec * h + u_vec * (-h + ch) + v_vec * v0;
-                        let b2 = wp + n_vec * h + u_vec * (-h + ch) + v_vec * v1;
-                        let b3 = wp + n_vec * (h - ch) + u_vec * (-h) + v_vec * v1;
+                    if has_chamfer && bev_u_neg {
+                        let b0 = wp + n_vec * (h - ch) + u_vec * c0u + v_vec * (c0v + in_v_neg);
+                        let b1 = wp + n_vec * h + u_vec * (c0u + ch) + v_vec * (c0v + in_v_neg);
+                        let b2 = wp + n_vec * h + u_vec * (c3u + ch) + v_vec * (c3v - in_v_pos);
+                        let b3 = wp + n_vec * (h - ch) + u_vec * c3u + v_vec * (c3v - in_v_pos);
                         push_quad_ao(b0, b1, b2, b3, [ao0, ao0, ao3, ao3], n_vec - u_vec, face_axis);
                     }
 
                     // Watertight inner-corner miter caps where two adjacent neighbor voxels form an L-corner
                     // around an empty diagonal, closing the tiny `ch × ch` step against adjacent bevels.
-                    if options.piece_edges_only {
+                    if has_chamfer && options.solid_pieces {
                         for &(su, sv) in &[(-1.0f32, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
                             let su_i = su as i16;
                             let sv_i = sv as i16;
@@ -1196,11 +1333,11 @@ fn build_all_piece_meshes(
                             if diag_in {
                                 continue;
                             }
-                            let p_corner = wp + n_vec * h + u_vec * (su * h) + v_vec * (sv * h);
-                            let p_low =
-                                wp + n_vec * (h - ch) + u_vec * (su * h) + v_vec * (sv * h);
-                            let p_u = wp + n_vec * h + u_vec * (su * (h - ch)) + v_vec * (sv * h);
-                            let p_v = wp + n_vec * h + u_vec * (su * h) + v_vec * (sv * (h - ch));
+                            let (cu, cv) = corner_uv(su_i, sv_i);
+                            let p_corner = wp + n_vec * h + u_vec * cu + v_vec * cv;
+                            let p_low = wp + n_vec * (h - ch) + u_vec * cu + v_vec * cv;
+                            let p_u = wp + n_vec * h + u_vec * (cu - su * ch) + v_vec * cv;
+                            let p_v = wp + n_vec * h + u_vec * cu + v_vec * (cv - sv * ch);
                             let cap_ao = [0.76, 0.76, 0.76];
 
                             let front_u = if su_i > 0 { d_up } else { d_un };
@@ -1228,7 +1365,7 @@ fn build_all_piece_meshes(
             }
 
             // Outer 3-way corner bevel triangles (emitted at most once per corner per voxel).
-            {
+            if has_chamfer {
                 let mut push_tri = |p0: Vec3, p1: Vec3, p2: Vec3, n: Vec3, face_axis: usize| {
                     let n = n.normalize();
                     for p in [p0, p1, p2] {
@@ -1285,23 +1422,47 @@ fn build_all_piece_meshes(
                             let od = occ_world(d1[0] + d2[0], d1[1] + d2[1], d1[2] + d2[2]);
 
                             let convex_outer = !o1 && !o2 && !od;
-                            let concave_inner = options.piece_edges_only
+                            let concave_inner = options.solid_pieces
                                 && ((!o1 && o2 && od) || (o1 && !o2 && od) || (!o1 && !o2 && od));
 
                             if convex_outer {
                                 let off_d = h - ch * 0.5;
+                                let mut s_lo = [0i16; 3];
+                                let mut s_hi = [0i16; 3];
+                                s_lo[a1] = s1;
+                                s_lo[a2] = s2;
+                                s_lo[e_axis] = -1;
+                                s_hi[a1] = s1;
+                                s_hi[a2] = s2;
+                                s_hi[e_axis] = 1;
+                                let e0 = thinned_corner_axis(&occ_world, e_axis, -1, s_lo, thin_inset);
+                                let e1 = thinned_corner_axis(&occ_world, e_axis, 1, s_hi, thin_inset);
                                 let mut c = wp;
                                 let mut ext = vec3(edge_t, edge_t, edge_t);
                                 c += basis_vec(a1) * (s1 as f32 * off_d);
                                 c += basis_vec(a2) * (s2 as f32 * off_d);
-                                ext[e_axis] = h + edge_t;
+                                c += basis_vec(e_axis) * ((e0 + e1) * 0.5);
+                                ext[e_axis] = (e1 - e0) * 0.5 + edge_t;
                                 add_edge_bar(&mut edge_positions, &mut edge_normals, c, ext);
                             } else if concave_inner {
+                                let mut s_lo = [0i16; 3];
+                                let mut s_hi = [0i16; 3];
+                                s_lo[a1] = s1;
+                                s_lo[a2] = s2;
+                                s_lo[e_axis] = -1;
+                                s_hi[a1] = s1;
+                                s_hi[a2] = s2;
+                                s_hi[e_axis] = 1;
+                                let c1 = thinned_corner_axis(&occ_world, a1, s1, s_lo, thin_inset);
+                                let c2 = thinned_corner_axis(&occ_world, a2, s2, s_lo, thin_inset);
+                                let e0 = thinned_corner_axis(&occ_world, e_axis, -1, s_lo, thin_inset);
+                                let e1 = thinned_corner_axis(&occ_world, e_axis, 1, s_hi, thin_inset);
                                 let mut c = wp;
                                 let mut ext = vec3(edge_t, edge_t, edge_t);
-                                c += basis_vec(a1) * (s1 as f32 * h);
-                                c += basis_vec(a2) * (s2 as f32 * h);
-                                ext[e_axis] = h + edge_t;
+                                c += basis_vec(a1) * c1;
+                                c += basis_vec(a2) * c2;
+                                c += basis_vec(e_axis) * ((e0 + e1) * 0.5);
+                                ext[e_axis] = (e1 - e0) * 0.5 + edge_t;
                                 add_edge_bar(&mut edge_positions, &mut edge_normals, c, ext);
                             }
                         }
@@ -1330,47 +1491,130 @@ fn build_all_piece_meshes(
             None
         };
 
+        let ghost_raster_mesh = Some(build_outside_raster_mesh(
+            context,
+            grid,
+            center_max,
+            Some(v_id),
+        ));
+
         let centroid = sum_wp / (voxels.len() as f32);
         result.push(CachedPieceMeshes {
             piece_idx: idx,
             solid_mesh,
             edge_mesh,
+            ghost_raster_mesh,
             centroid,
             color: Srgba::new(base_rgb[0], base_rgb[1], base_rgb[2], 255),
-            ghost_transforms,
         });
     }
 
     result
 }
 
-/// Build a thin triangulated cube wireframe mesh for cross-platform OpenGL/WebGL2 compatibility
-/// (works cleanly even where `glLineWidth` is locked to 1px).
-fn build_wire_cube_mesh(half: f32) -> CpuMesh {
-    let t = 0.014f32;
-    let h = half;
+/// Build a wireframe mesh showing ONLY the outside surface raster (grid lines) of either the full
+/// target volume (`filter_val == None`) or a single piece (`filter_val == Some(piece_id)`).
+/// Skips all interior edges buried inside the solid (`count == 4`) and empty air (`count == 0`).
+fn build_outside_raster_mesh(
+    context: &Context,
+    res: &puzzlesolver_core::VoxelGrid,
+    center_max: puzzlesolver_core::Int3D,
+    filter_val: Option<u8>,
+) -> Mesh {
+    let half_x = (center_max.x as f32 - 1.0) * 0.5;
+    let half_y = (center_max.y as f32 - 1.0) * 0.5;
+    let half_z = (center_max.z as f32 - 1.0) * 0.5;
+    let t = 0.013f32;
     let mut positions = Vec::new();
     let mut normals = Vec::new();
 
-    for sy in [-h, h] {
-        for sz in [-h, h] {
-            add_edge_bar(&mut positions, &mut normals, vec3(0.0, sy, sz), vec3(h + t, t, t));
+    let occ = |x: i16, y: i16, z: i16| -> bool {
+        if !res.in_bounds(x, y, z) {
+            return false;
         }
-    }
-    for sx in [-h, h] {
-        for sz in [-h, h] {
-            add_edge_bar(&mut positions, &mut normals, vec3(sx, 0.0, sz), vec3(t, h + t, t));
+        let v = res.get(x, y, z);
+        match filter_val {
+            Some(target) => v == target,
+            None => v != 0,
         }
-    }
-    for sx in [-h, h] {
-        for sy in [-h, h] {
-            add_edge_bar(&mut positions, &mut normals, vec3(sx, sy, 0.0), vec3(t, t, h + t));
+    };
+
+    // Edges along X
+    for gz in 0..=res.max.z {
+        for gy in 0..=res.max.y {
+            for gx in 0..res.max.x {
+                let mut cnt = 0u8;
+                for dy in [0, 1] {
+                    for dz in [0, 1] {
+                        if occ(gx, gy - dy, gz - dz) {
+                            cnt += 1;
+                        }
+                    }
+                }
+                if cnt > 0 && cnt < 4 {
+                    let c = vec3(
+                        gx as f32 - half_x,
+                        -(gy as f32 - 0.5 - half_y),
+                        -(gz as f32 - 0.5 - half_z),
+                    );
+                    add_edge_bar(&mut positions, &mut normals, c, vec3(0.5 + t, t, t));
+                }
+            }
         }
     }
 
-    CpuMesh {
+    // Edges along Y
+    for gz in 0..=res.max.z {
+        for gy in 0..res.max.y {
+            for gx in 0..=res.max.x {
+                let mut cnt = 0u8;
+                for dx in [0, 1] {
+                    for dz in [0, 1] {
+                        if occ(gx - dx, gy, gz - dz) {
+                            cnt += 1;
+                        }
+                    }
+                }
+                if cnt > 0 && cnt < 4 {
+                    let c = vec3(
+                        gx as f32 - 0.5 - half_x,
+                        -(gy as f32 - half_y),
+                        -(gz as f32 - 0.5 - half_z),
+                    );
+                    add_edge_bar(&mut positions, &mut normals, c, vec3(t, 0.5 + t, t));
+                }
+            }
+        }
+    }
+
+    // Edges along Z
+    for gz in 0..res.max.z {
+        for gy in 0..=res.max.y {
+            for gx in 0..=res.max.x {
+                let mut cnt = 0u8;
+                for dx in [0, 1] {
+                    for dy in [0, 1] {
+                        if occ(gx - dx, gy - dy, gz) {
+                            cnt += 1;
+                        }
+                    }
+                }
+                if cnt > 0 && cnt < 4 {
+                    let c = vec3(
+                        gx as f32 - 0.5 - half_x,
+                        -(gy as f32 - 0.5 - half_y),
+                        -(gz as f32 - half_z),
+                    );
+                    add_edge_bar(&mut positions, &mut normals, c, vec3(t, t, 0.5 + t));
+                }
+            }
+        }
+    }
+
+    let cpu = CpuMesh {
         positions: three_d::Positions::F32(positions),
         normals: Some(normals),
         ..Default::default()
-    }
+    };
+    Mesh::new(context, &cpu)
 }

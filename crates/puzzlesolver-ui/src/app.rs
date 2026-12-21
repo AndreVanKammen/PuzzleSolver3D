@@ -1,15 +1,16 @@
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use puzzlesolver_core::{
-    analyze_puzzle, AnalysisResult, Int3D, Puzzle, VoxelGrid, MAX_PIECES,
+    analyze_puzzle, AnalysisResult, Int3D, Puzzle, PuzzleSolution, SavedCameraPose, VoxelGrid,
+    MAX_PIECES, OUT_OF_PUZ_POS,
 };
 use puzzlesolver_io::{parse_puz_bytes, serialize_puz_bytes};
-use three_d::vec3;
+use three_d::{vec3, InnerSpace};
 
 use crate::editor_2d::EditorState;
 use crate::file_dialog::{FileDialogBridge, FileEvent};
 use crate::icons::{
-    icon_label_button, media_button, nav_icon_button, nav_tab_button, toolbar_button,
-    toolbar_dropdown_button, AppIcons, MediaIcon, NavIcon,
+    camera_icon_button, icon_label_button, media_button, nav_icon_button, nav_tab_button,
+    toolbar_button, toolbar_dropdown_button, AppIcons, MediaIcon, NavIcon,
 };
 use crate::palette::{contrast_text, piece_color};
 use crate::renderer_3d::{
@@ -33,7 +34,6 @@ enum AppMode {
 enum SolveSubTab {
     Analyze,
     Solving,
-    Solutions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,12 +51,16 @@ pub struct PuzzleSolverApp {
     selected_piece: usize,
     selected_solution: usize,
 
-    // Playback state (shared between Solutions tab and Play mode)
+    // Playback state (Play mode)
     play_progress: f32,
     is_playing: bool,
     play_ping_pong: bool,
     play_dir: f32,
     play_speed: f32,
+    play_pause_timer: f32,
+    auto_camera: bool,
+    auto_cam_moving: bool,
+    auto_cam_settled_step: Option<usize>,
 
     // Analysis & solver state
     analysis: Option<AnalysisResult>,
@@ -109,9 +113,13 @@ impl PuzzleSolverApp {
             selected_solution: 0,
             play_progress: 0.0,
             is_playing: false,
-            play_ping_pong: false,
+            play_ping_pong: true,
             play_dir: 1.0,
             play_speed: 1.4,
+            play_pause_timer: 0.0,
+            auto_camera: false,
+            auto_cam_moving: false,
+            auto_cam_settled_step: None,
             analysis: None,
             solver_runner: None,
             status_message: "Ready".to_string(),
@@ -152,6 +160,7 @@ impl PuzzleSolverApp {
                 self.selected_solution = 0;
                 self.play_progress = 0.0;
                 self.is_playing = false;
+                self.play_pause_timer = 0.0;
                 self.render_options.piece_visible = [true; MAX_PIECES];
                 self.render_options.exploded = 0.0;
                 self.info_draft = self.puzzle.info.join("\n");
@@ -172,15 +181,15 @@ impl PuzzleSolverApp {
                 if !matches!(self.mode, AppMode::Pieces | AppMode::Result) {
                     self.mobile_design_submode = false;
                 }
-                self.solve_tab = if has_solutions {
-                    SolveSubTab::Solutions
-                } else {
-                    SolveSubTab::Solving
-                };
+                self.solve_tab = SolveSubTab::Solving;
                 if let Some(sol) = self.puzzle.solutions.first() {
                     self.camera.reset_for_grid(&sol.grid);
                 } else if self.puzzle.result.max.x > 0 {
                     self.camera.reset_for_grid(&self.puzzle.result);
+                }
+                let default_dist = self.camera.distance;
+                for sol in &mut self.puzzle.solutions {
+                    populate_default_cameras(sol, default_dist);
                 }
                 self.status_message = format!(
                     "Loaded {name} ({} pieces, {} solutions)",
@@ -318,7 +327,11 @@ impl PuzzleSolverApp {
                 }
                 self.puzzle.stats = upd.stats;
                 if let Some(sols) = upd.replace_solutions {
+                    let default_dist = self.camera.distance;
                     self.puzzle.solutions = sols;
+                    for sol in &mut self.puzzle.solutions {
+                        populate_default_cameras(sol, default_dist);
+                    }
                     if !self.puzzle.solutions.is_empty()
                         && self.selected_solution >= self.puzzle.solutions.len()
                     {
@@ -359,19 +372,60 @@ impl PuzzleSolverApp {
 
     fn update_playback(&mut self, ctx: &egui::Context) {
         if !self.is_playing {
+            self.play_pause_timer = 0.0;
             return;
         }
         let Some(sol) = self.puzzle.solutions.get(self.selected_solution) else {
             self.is_playing = false;
+            self.play_pause_timer = 0.0;
             return;
         };
         if sol.positions.len() <= 1 {
             self.is_playing = false;
+            self.play_pause_timer = 0.0;
             return;
         }
         let max_step = (sol.positions.len() - 1) as f32;
         let dt = ctx.input(|i| i.unstable_dt).min(0.05);
-        self.play_progress += dt * self.play_speed * self.play_dir;
+
+        if self.play_pause_timer > 0.0 {
+            self.play_pause_timer = (self.play_pause_timer - dt).max(0.0);
+            ctx.request_repaint();
+            return;
+        }
+
+        // Hold assembly/disassembly animation while Auto Cam is still gliding to this step's angle.
+        if self.auto_camera && self.auto_cam_moving {
+            ctx.request_repaint();
+            return;
+        }
+
+        let prev_progress = self.play_progress;
+        let next_progress = prev_progress + dt * self.play_speed * self.play_dir;
+
+        // When Auto Cam is enabled, clamp cleanly to exact integer step boundaries before advancing
+        // into the next move so the piece never drifts slightly before/after the camera glides.
+        if self.auto_camera {
+            if self.play_dir > 0.0 {
+                let next_int = (prev_progress.floor() + 1.0).min(max_step);
+                if prev_progress < next_int && next_progress > next_int {
+                    self.play_progress = next_int;
+                    self.auto_cam_settled_step = None;
+                    ctx.request_repaint();
+                    return;
+                }
+            } else {
+                let prev_int = (prev_progress.ceil() - 1.0).max(0.0);
+                if prev_progress > prev_int && next_progress < prev_int {
+                    self.play_progress = prev_int;
+                    self.auto_cam_settled_step = None;
+                    ctx.request_repaint();
+                    return;
+                }
+            }
+        }
+
+        self.play_progress = next_progress;
 
         if self.play_ping_pong {
             if self.play_progress >= max_step {
@@ -380,6 +434,8 @@ impl PuzzleSolverApp {
             } else if self.play_progress <= 0.0 {
                 self.play_progress = 0.0;
                 self.play_dir = 1.0;
+                // Brief pause showing the completed/assembled puzzle before starting the next loop.
+                self.play_pause_timer = 1.2;
             }
         } else if self.play_progress >= max_step {
             self.play_progress = max_step;
@@ -391,10 +447,90 @@ impl PuzzleSolverApp {
         ctx.request_repaint();
     }
 
+    /// Smoothly transition the camera to the saved (or default automatic) angle for the current move.
+    /// Sets `self.auto_cam_moving` so assembly/disassembly pauses while the camera is repositioning.
+    fn update_auto_camera(&mut self, ctx: &egui::Context) {
+        self.auto_cam_moving = false;
+        if !self.auto_camera || !matches!(self.mode, AppMode::Solve | AppMode::Play) {
+            self.auto_cam_settled_step = None;
+            return;
+        }
+        let Some(sol) = self.puzzle.solutions.get(self.selected_solution) else {
+            self.auto_cam_settled_step = None;
+            return;
+        };
+        if sol.shifts.is_empty() {
+            self.auto_cam_settled_step = None;
+            return;
+        }
+        let max_idx = sol.shifts.len().saturating_sub(1);
+        let clamped = self.play_progress.clamp(0.0, max_idx as f32);
+        let i0 = clamped.floor() as usize;
+        let frac = clamped - i0 as f32;
+        let move_idx = if self.play_pause_timer > 0.0 {
+            0
+        } else if self.play_dir < 0.0 && frac <= 0.001 && i0 > 0 {
+            i0
+        } else if frac <= 0.001 && i0 == max_idx {
+            max_idx
+        } else {
+            (i0 + 1).min(max_idx)
+        };
+
+        let pose = sol.shifts[move_idx]
+            .camera
+            .unwrap_or_else(|| compute_auto_camera_pose(sol, move_idx, self.camera.distance));
+        let target_yaw = pose.yaw();
+        let target_pitch = pose.pitch();
+        let target_dist = pose.distance().clamp(1.5, 120.0);
+        let t_arr = pose.target();
+        let target_pt = vec3(t_arr[0], t_arr[1], t_arr[2]);
+
+        let dt = ctx.input(|i| i.unstable_dt).min(0.05);
+        // Gentle, slower camera glide so viewers can comfortably follow each perspective change.
+        let k = 1.0 - (-dt * 2.0).exp();
+
+        let mut dyaw = target_yaw - self.camera.yaw;
+        while dyaw > std::f32::consts::PI {
+            dyaw -= std::f32::consts::TAU;
+        }
+        while dyaw < -std::f32::consts::PI {
+            dyaw += std::f32::consts::TAU;
+        }
+        let dpitch = target_pitch - self.camera.pitch;
+        let ddist = target_dist - self.camera.distance;
+        let dtgt = target_pt - self.camera.target;
+
+        let needs_move = dyaw.abs() > 0.008
+            || dpitch.abs() > 0.008
+            || ddist.abs() > 0.05
+            || dtgt.magnitude2() > 0.0009;
+
+        if self.auto_cam_settled_step != Some(move_idx) {
+            if needs_move {
+                self.camera.yaw += dyaw * k;
+                self.camera.pitch = (self.camera.pitch + dpitch * k).clamp(-1.48, 1.48);
+                self.camera.distance = (self.camera.distance + ddist * k).clamp(1.5, 120.0);
+                self.camera.target += dtgt * k;
+                self.auto_cam_moving = true;
+                ctx.request_repaint();
+            } else {
+                // Snap cleanly on arrival so zero residual drift occurs while the piece slides.
+                self.camera.yaw = target_yaw;
+                self.camera.pitch = target_pitch.clamp(-1.48, 1.48);
+                self.camera.distance = target_dist;
+                self.camera.target = target_pt;
+                self.auto_cam_settled_step = Some(move_idx);
+                self.auto_cam_moving = false;
+            }
+        }
+    }
+
     fn build_scene(&self) -> RenderSceneData {
         let mut opts = self.render_options.clone();
         opts.highlight_piece = None;
         let mut offsets = [vec3(0.0, 0.0, 0.0); MAX_PIECES];
+        let mut opacity = [1.0f32; MAX_PIECES];
 
         let mut result_overlay: Option<VoxelGrid> = None;
         let grid = match self.mode {
@@ -431,14 +567,105 @@ impl PuzzleSolverApp {
                         let i0 = clamped.floor() as usize;
                         let i1 = (i0 + 1).min(max_idx);
                         let frac = clamped - i0 as f32;
+                        let max_dim = sol
+                            .grid
+                            .max
+                            .x
+                            .max(sol.grid.max.y)
+                            .max(sol.grid.max.z)
+                            .max(2) as f32;
+                        let slide_dist = max_dim * 1.9 + 3.5;
+
+                        let is_out_pos = |pos: Int3D| -> bool {
+                            let threshold = OUT_OF_PUZ_POS - 1;
+                            pos.x.abs() >= threshold
+                                || pos.y.abs() >= threshold
+                                || pos.z.abs() >= threshold
+                        };
+
+                        // Only mark a piece as permanently exited when it leaves alone to
+                        // ±OUT_OF_PUZ_POS. Multi-piece sub-assembly splits move by 2× result
+                        // size and must stay fully visible while disassembling.
+                        let mut removed_a = [false; MAX_PIECES];
+                        for s in 1..=i0 {
+                            if let (Some(sh), Some(pos_row)) =
+                                (sol.shifts.get(s), sol.positions.get(s))
+                            {
+                                if sh.pieces.len() == 1 {
+                                    let p = sh.pieces[0].saturating_sub(1) as usize;
+                                    if p < MAX_PIECES && is_out_pos(pos_row[p]) {
+                                        removed_a[p] = true;
+                                    }
+                                }
+                            }
+                        }
+                        let mut removed_b = removed_a;
+                        if i1 > i0 {
+                            if let (Some(sh), Some(pos_row)) =
+                                (sol.shifts.get(i1), sol.positions.get(i1))
+                            {
+                                if sh.pieces.len() == 1 {
+                                    let p = sh.pieces[0].saturating_sub(1) as usize;
+                                    if p < MAX_PIECES && is_out_pos(pos_row[p]) {
+                                        removed_b[p] = true;
+                                    }
+                                }
+                            }
+                        }
+
                         for p in 0..MAX_PIECES {
                             let a = sol.positions[i0][p];
                             let b = sol.positions[i1][p];
-                            offsets[p] = vec3(
-                                a.x as f32 + (b.x - a.x) as f32 * frac,
-                                a.y as f32 + (b.y - a.y) as f32 * frac,
-                                a.z as f32 + (b.z - a.z) as f32 * frac,
-                            );
+                            let out_a = removed_a[p];
+                            let out_b = removed_b[p];
+
+                            if out_a && out_b {
+                                // Already exited the puzzle: hide completely.
+                                opacity[p] = 0.0;
+                                offsets[p] = vec3(a.x as f32, a.y as f32, a.z as f32);
+                            } else if !out_a && out_b {
+                                // Exiting during this step: slide smoothly further out and fade away late.
+                                let dir = vec3(
+                                    (b.x - a.x) as f32,
+                                    (b.y - a.y) as f32,
+                                    (b.z - a.z) as f32,
+                                );
+                                let len = dir.magnitude();
+                                let unit = if len > 0.001 {
+                                    dir / len
+                                } else {
+                                    vec3(0.0, 0.0, 0.0)
+                                };
+                                offsets[p] =
+                                    vec3(a.x as f32, a.y as f32, a.z as f32) + unit * (frac * slide_dist);
+                                let f = ((frac - 0.55) / 0.45).clamp(0.0, 1.0);
+                                opacity[p] = 1.0 - f * f;
+                            } else if out_a && !out_b {
+                                // Re-entering during reverse playback: fade in early while sliding back.
+                                let dir = vec3(
+                                    (a.x - b.x) as f32,
+                                    (a.y - b.y) as f32,
+                                    (a.z - b.z) as f32,
+                                );
+                                let len = dir.magnitude();
+                                let unit = if len > 0.001 {
+                                    dir / len
+                                } else {
+                                    vec3(0.0, 0.0, 0.0)
+                                };
+                                let inv = 1.0 - frac;
+                                offsets[p] =
+                                    vec3(b.x as f32, b.y as f32, b.z as f32) + unit * (inv * slide_dist);
+                                let f = ((inv - 0.55) / 0.45).clamp(0.0, 1.0);
+                                opacity[p] = 1.0 - f * f;
+                            } else {
+                                offsets[p] = vec3(
+                                    a.x as f32 + (b.x - a.x) as f32 * frac,
+                                    a.y as f32 + (b.y - a.y) as f32 * frac,
+                                    a.z as f32 + (b.z - a.z) as f32 * frac,
+                                );
+                                opacity[p] = 1.0;
+                            }
                         }
                     }
                     if opts.show_result_overlay {
@@ -456,6 +683,7 @@ impl PuzzleSolverApp {
             grid,
             result_overlay,
             piece_offsets: offsets,
+            piece_opacity: opacity,
             options: opts,
         }
     }
@@ -879,7 +1107,6 @@ impl PuzzleSolverApp {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.solve_tab, SolveSubTab::Analyze, "Analyze");
             ui.selectable_value(&mut self.solve_tab, SolveSubTab::Solving, "Solving");
-            ui.selectable_value(&mut self.solve_tab, SolveSubTab::Solutions, "Solutions");
         });
         ui.separator();
 
@@ -1021,17 +1248,10 @@ impl PuzzleSolverApp {
                     ui.end_row();
                 });
             }
-            SolveSubTab::Solutions => {
-                self.show_solution_controls(ui, false);
-            }
         }
     }
 
     fn show_play_panel(&mut self, ui: &mut egui::Ui) {
-        self.show_solution_controls(ui, true);
-    }
-
-    fn show_solution_controls(&mut self, ui: &mut egui::Ui, show_move_list: bool) {
         if self.puzzle.solutions.is_empty() {
             ui.weak("No solutions available yet. Switch to Solve → Start solving or open a solved .puz file.");
             return;
@@ -1131,6 +1351,8 @@ impl PuzzleSolverApp {
 
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.play_ping_pong, "Loop");
+            ui.checkbox(&mut self.auto_camera, "Auto Cam")
+                .on_hover_text("Smoothly rotate camera to the best angle for each moving piece");
             ui.label("Speed");
             ui.add(egui::Slider::new(&mut self.play_speed, 0.3..=6.0).show_value(false));
         });
@@ -1155,39 +1377,102 @@ impl PuzzleSolverApp {
             }
         });
 
-        // Move sequence list in Play mode
-        if show_move_list {
-            ui.separator();
-            ui.label(RichText::new("Move sequence").strong());
-            let current_step = self.play_progress.round() as usize;
-            let mut jump_to = None;
-            egui::ScrollArea::vertical()
-                .id_salt("move_list")
-                .show(ui, |ui| {
-                    let sol = &self.puzzle.solutions[self.selected_solution];
-                    for (i, sh) in sol.shifts.iter().enumerate() {
-                        let text = if i == 0 {
-                            "0: Assembled".to_string()
-                        } else {
-                            let pcs = sh
-                                .pieces
-                                .iter()
-                                .map(|p| format!("#{p}"))
-                                .collect::<Vec<_>>()
-                                .join(",");
-                            format!(
-                                "{i}: [{pcs}] Δ({},{},{})",
-                                sh.delta.x, sh.delta.y, sh.delta.z
-                            )
-                        };
+        // Move sequence list
+        ui.separator();
+        ui.label(RichText::new("Move sequence").strong());
+        let current_step = self.play_progress.round() as usize;
+        let mut jump_to = None;
+        let mut save_cam_step = None;
+        let mut reset_cam_step = None;
+        let sol_idx = self.selected_solution;
+        let default_dist = {
+            let g = &self.puzzle.solutions[sol_idx].grid;
+            let m = g.max.x.max(g.max.y).max(g.max.z).max(2) as f32;
+            m * 2.3 + 2.0
+        };
+
+        egui::ScrollArea::vertical()
+            .id_salt("move_list")
+            .show(ui, |ui| {
+                let sol = &self.puzzle.solutions[sol_idx];
+                for (i, sh) in sol.shifts.iter().enumerate() {
+                    let text = if i == 0 {
+                        "0: Assembled".to_string()
+                    } else {
+                        let pcs = sh
+                            .pieces
+                            .iter()
+                            .map(|p| format!("#{p}"))
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        format!(
+                            "{i}: [{pcs}] Δ({},{},{})",
+                            sh.delta.x, sh.delta.y, sh.delta.z
+                        )
+                    };
+                    let auto_pose = compute_auto_camera_pose(sol, i, default_dist);
+                    let is_custom = sh.camera.is_some_and(|c| c != auto_pose);
+
+                    ui.horizontal(|ui| {
                         if ui.selectable_label(i == current_step, text).clicked() {
                             jump_to = Some(i as f32);
                         }
-                    }
-                });
-            if let Some(target) = jump_to {
-                self.play_progress = target;
-                self.is_playing = false;
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                let tip = if is_custom {
+                                    "Custom camera saved — click to overwrite, right-click to reset to default"
+                                } else {
+                                    "Save current camera position for this move"
+                                };
+                                let cam_resp = camera_icon_button(
+                                    ui,
+                                    Vec2::new(24.0, 20.0),
+                                    is_custom,
+                                )
+                                .on_hover_text(tip);
+                                if cam_resp.clicked() {
+                                    save_cam_step = Some(i);
+                                } else if cam_resp.secondary_clicked() {
+                                    reset_cam_step = Some(i);
+                                }
+                            },
+                        );
+                    });
+                }
+            });
+        if let Some(target) = jump_to {
+            self.play_progress = target;
+            self.is_playing = false;
+            self.auto_cam_settled_step = None;
+        }
+        if let Some(step) = save_cam_step {
+            let pose = SavedCameraPose::from_f32(
+                self.camera.yaw,
+                self.camera.pitch,
+                self.camera.distance,
+                [
+                    self.camera.target.x,
+                    self.camera.target.y,
+                    self.camera.target.z,
+                ],
+            );
+            if let Some(sh) = self.puzzle.solutions[sol_idx].shifts.get_mut(step) {
+                sh.camera = Some(pose);
+                self.auto_cam_settled_step = Some(step);
+                self.status_message = format!("Saved camera position for move {step}");
+            }
+        }
+        if let Some(step) = reset_cam_step {
+            let pose = compute_auto_camera_pose(
+                &self.puzzle.solutions[sol_idx],
+                step,
+                default_dist,
+            );
+            if let Some(sh) = self.puzzle.solutions[sol_idx].shifts.get_mut(step) {
+                sh.camera = Some(pose);
+                self.auto_cam_settled_step = None;
+                self.status_message = format!("Reset camera position for move {step} to default");
             }
         }
     }
@@ -1702,6 +1987,7 @@ impl eframe::App for PuzzleSolverApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_background_events(&ctx);
+        self.update_auto_camera(&ctx);
         self.update_playback(&ctx);
 
         let content_rect = ctx.content_rect();
@@ -1745,7 +2031,9 @@ impl eframe::App for PuzzleSolverApp {
 
                     let avail = ui.available_size().max(Vec2::new(64.0, 64.0));
                     if let Some(ref renderer) = self.renderer {
-                        show_3d_viewport(ui, renderer, scene, &mut self.camera, avail);
+                        if show_3d_viewport(ui, renderer, scene, &mut self.camera, avail) {
+                            self.auto_camera = false;
+                        }
                     } else {
                         ui.centered_and_justified(|ui| {
                             ui.label("3D OpenGL/WebGL2 context unavailable.");
@@ -1788,7 +2076,9 @@ impl eframe::App for PuzzleSolverApp {
 
                     let avail = ui.available_size().max(Vec2::new(64.0, 64.0));
                     if let Some(ref renderer) = self.renderer {
-                        show_3d_viewport(ui, renderer, scene, &mut self.camera, avail);
+                        if show_3d_viewport(ui, renderer, scene, &mut self.camera, avail) {
+                            self.auto_camera = false;
+                        }
                     } else {
                         ui.centered_and_justified(|ui| {
                             ui.label("3D OpenGL/WebGL2 context unavailable.");
@@ -1798,5 +2088,92 @@ impl eframe::App for PuzzleSolverApp {
         }
 
         self.show_dialogs(&ctx);
+    }
+}
+
+/// Compute the default best viewing camera pose for a given step in a solution.
+fn compute_auto_camera_pose(
+    sol: &PuzzleSolution,
+    move_idx: usize,
+    default_distance: f32,
+) -> SavedCameraPose {
+    let shift = match sol.shifts.get(move_idx) {
+        Some(s) => s,
+        None => return SavedCameraPose::from_f32(0.65, 0.45, default_distance, [0.0, 0.0, 0.0]),
+    };
+    if move_idx == 0 || shift.delta == Int3D::ZERO || shift.pieces.is_empty() {
+        return SavedCameraPose::from_f32(0.65, 0.45, default_distance, [0.0, 0.0, 0.0]);
+    }
+
+    let d = vec3(
+        shift.delta.x as f32,
+        -shift.delta.y as f32,
+        -shift.delta.z as f32,
+    )
+    .normalize();
+
+    let half_x = (sol.grid.max.x as f32 - 1.0) * 0.5;
+    let half_y = (sol.grid.max.y as f32 - 1.0) * 0.5;
+    let half_z = (sol.grid.max.z as f32 - 1.0) * 0.5;
+    let prev_pos = sol.positions.get(move_idx.saturating_sub(1));
+    let mut sum_local = vec3(0.0, 0.0, 0.0);
+    let mut sum_world = vec3(0.0, 0.0, 0.0);
+    let mut cnt = 0usize;
+    for z in 0..sol.grid.max.z {
+        for y in 0..sol.grid.max.y {
+            for x in 0..sol.grid.max.x {
+                let v = sol.grid.get(x, y, z);
+                if v > 0 && shift.pieces.contains(&v) {
+                    let local = vec3(
+                        x as f32 - half_x,
+                        -(y as f32 - half_y),
+                        -(z as f32 - half_z),
+                    );
+                    let anim = prev_pos
+                        .and_then(|row| row.get((v - 1) as usize))
+                        .map_or(vec3(0.0, 0.0, 0.0), |o| vec3(o.x as f32, -o.y as f32, -o.z as f32));
+                    sum_local += local;
+                    sum_world += local + anim;
+                    cnt += 1;
+                }
+            }
+        }
+    }
+    let (c_local, c_world) = if cnt > 0 {
+        (sum_local / cnt as f32, sum_world / cnt as f32)
+    } else {
+        (vec3(0.0, 0.0, 0.0), vec3(0.0, 0.0, 0.0))
+    };
+    let c_perp = c_local - d * c_local.dot(d);
+    let side = if c_perp.magnitude2() > 0.25 {
+        c_perp.normalize()
+    } else {
+        let s = d.cross(vec3(0.0, 1.0, 0.0));
+        if s.magnitude2() > 0.01 {
+            s.normalize()
+        } else {
+            vec3(1.0, 0.0, 0.0)
+        }
+    };
+
+    let view_dir = (side * 0.68 + d * 0.36 + vec3(0.0, 0.44, 0.0)).normalize();
+    let pitch = view_dir.y.clamp(-0.92, 0.92).asin().clamp(-1.05, 1.05);
+    let yaw = view_dir.x.atan2(view_dir.z);
+    SavedCameraPose::from_f32(
+        yaw,
+        pitch,
+        default_distance,
+        [c_world.x, c_world.y, c_world.z],
+    )
+}
+
+/// Fill any unset shift camera poses with the default automatic camera positions.
+fn populate_default_cameras(sol: &mut PuzzleSolution, default_distance: f32) {
+    let count = sol.shifts.len();
+    for i in 0..count {
+        if sol.shifts[i].camera.is_none() {
+            let pose = compute_auto_camera_pose(sol, i, default_distance);
+            sol.shifts[i].camera = Some(pose);
+        }
     }
 }

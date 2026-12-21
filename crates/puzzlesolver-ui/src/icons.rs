@@ -786,3 +786,50 @@ pub fn nav_tab_button(
     p.galley(text_pos, text_galley, fg);
     response
 }
+
+/// Compact vector-drawn camera icon button (tinted blue when a custom camera pose is saved).
+pub fn camera_icon_button(ui: &mut egui::Ui, size: Vec2, saved: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let (bg, border, fg) = if saved {
+        if response.hovered() {
+            (
+                Color32::from_rgb(32, 118, 166),
+                Color32::from_rgb(100, 198, 248),
+                Color32::WHITE,
+            )
+        } else {
+            (
+                Color32::from_rgb(24, 96, 138),
+                Color32::from_rgb(72, 168, 220),
+                Color32::WHITE,
+            )
+        }
+    } else if response.hovered() {
+        (
+            Color32::from_rgb(56, 61, 73),
+            Color32::from_rgb(104, 112, 130),
+            Color32::from_rgb(235, 240, 248),
+        )
+    } else {
+        (
+            Color32::from_rgb(40, 44, 52),
+            Color32::from_rgb(66, 71, 84),
+            Color32::from_rgb(175, 182, 196),
+        )
+    };
+
+    let p = ui.painter();
+    p.rect_filled(rect, 3.0, bg);
+    p.rect_stroke(rect, 3.0, Stroke::new(1.0, border), StrokeKind::Inside);
+
+    let c = rect.center() + Vec2::new(0.0, 0.8);
+    let body = Rect::from_center_size(c, Vec2::new(13.0, 9.0));
+    p.rect_stroke(body, 1.5, Stroke::new(1.3, fg), StrokeKind::Inside);
+    // Top viewfinder bump
+    let bump = Rect::from_center_size(Pos2::new(c.x, body.top() - 1.5), Vec2::new(5.5, 2.5));
+    p.rect_filled(bump, 0.5, fg);
+    // Lens circle
+    p.circle_stroke(c, 2.5, Stroke::new(1.3, fg));
+
+    response
+}

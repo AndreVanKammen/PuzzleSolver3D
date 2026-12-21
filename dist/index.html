@@ -6,9 +6,9 @@
   <title>PuzzleSolver 3D</title>
   
 <script type="module">
-import init, * as bindings from './puzzlesolver-ui-ff6015d584471f1.js';
+import init, * as bindings from './puzzlesolver-ui-567802c56834f83e.js';
 
-const wasm = await init({ module_or_path: './puzzlesolver-ui-babd17785b5d1fbc_bg.wasm' });
+const wasm = await init({ module_or_path: './puzzlesolver-ui-743fb32b45268765_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -49,7 +49,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       pointer-events: none;
     }
   </style>
-<link rel="modulepreload" href="./puzzlesolver-ui-ff6015d584471f1.js" crossorigin="anonymous" integrity="sha384-dzcI9jmA+VVdGP0hkhmd7tfKzmEwMgSUvtgjNGGX8TMG2mx4JSkHiq3nisfl52CM"><link rel="preload" href="./puzzlesolver-ui-babd17785b5d1fbc_bg.wasm" crossorigin="anonymous" integrity="sha384-RGMTgCsVVrSYOkAyGLOCJ1ozNWyLhOQlljKvZW+flIKWRBBcXCWtG5fJkzXytzub" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="./puzzlesolver-ui-567802c56834f83e.js" crossorigin="anonymous" integrity="sha384-CtsmwzNrz6JwHunKNxnLRk9OOI5NCFE9Ru47AoLUSWyhocMuPK8kOUO26QA2Bb9r"><link rel="preload" href="./puzzlesolver-ui-743fb32b45268765_bg.wasm" crossorigin="anonymous" integrity="sha384-eMaDIrk3iwje7oEOvy/vgVqOKDsUz5ojCsRVJZJbS7ls3iDd/bQTtGHEg+sWSHbx" as="fetch" type="application/wasm"></head>
 <body>
   <canvas id="the_canvas_id"></canvas>
   <div id="loading">

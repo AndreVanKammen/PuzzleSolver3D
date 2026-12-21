@@ -93,6 +93,8 @@ pub struct PuzzleSolverApp {
     gen_solutions: Vec<PuzzleSolution>,
     selected_generated: usize,
     gen_runner: Option<GeneratorRunner>,
+    gen_error: Option<String>,
+    gen_finished_empty: bool,
 
     // Dialogs
     show_info_window: bool,
@@ -159,6 +161,8 @@ impl PuzzleSolverApp {
             gen_solutions: Vec::new(),
             selected_generated: 0,
             gen_runner: None,
+            gen_error: None,
+            gen_finished_empty: false,
             show_info_window: false,
             show_log_window: false,
             show_about_window: false,
@@ -418,9 +422,12 @@ impl PuzzleSolverApp {
                     }
                 }
                 if let Some(err) = upd.error {
+                    self.gen_error = Some(err.clone());
+                    self.gen_finished_empty = false;
                     self.status_message = format!("Generator error: {err}");
                     gen_done = true;
                 } else if upd.finished {
+                    self.gen_finished_empty = !upd.cancelled && self.gen_solutions.is_empty();
                     if upd.cancelled {
                         self.status_message = format!(
                             "Generator stopped ({} saved, best level {})",
@@ -1985,6 +1992,8 @@ impl PuzzleSolverApp {
                 self.gen_stats = GeneratorStats::default();
                 self.gen_solutions.clear();
                 self.selected_generated = 0;
+                self.gen_error = None;
+                self.gen_finished_empty = false;
                 // Advance seed slightly each run so repeated random runs explore fresh burrs.
                 if self.gen_options.randomized {
                     self.gen_options.seed = self.gen_options.seed.wrapping_add(1);
@@ -2005,8 +2014,52 @@ impl PuzzleSolverApp {
                 self.gen_solutions.clear();
                 self.gen_stats = GeneratorStats::default();
                 self.selected_generated = 0;
+                self.gen_error = None;
+                self.gen_finished_empty = false;
             }
         });
+
+        if let Some(ref err) = self.gen_error {
+            ui.add_space(4.0);
+            egui::Frame::NONE
+                .fill(Color32::from_rgb(72, 28, 30))
+                .stroke(Stroke::new(1.0, Color32::from_rgb(190, 76, 76)))
+                .corner_radius(4.0)
+                .inner_margin(egui::Margin::same(8))
+                .show(ui, |ui| {
+                    ui.colored_label(Color32::from_rgb(255, 198, 198), format!("Error: {err}"));
+                });
+        } else if self.gen_finished_empty && !running {
+            ui.add_space(4.0);
+            let hint = if self.gen_stats.checked == 0 {
+                "No valid placement combinations matched these constraints. Try toggling 'Notchable only' or 'Allow empty voxels', or check that pieces can still move."
+                    .to_string()
+            } else if self.gen_stats.valid_disassemblable == 0 && self.gen_options.disassemble_only {
+                format!(
+                    "Checked {} assemblies, but none could be disassembled.",
+                    self.gen_stats.checked
+                )
+            } else if self.gen_options.disassemble_only
+                && self.gen_stats.best_level < self.gen_options.min_move_level
+            {
+                format!(
+                    "Found {} disassemblable assemblies, but highest level was L{} (below min L{}).",
+                    self.gen_stats.valid_disassemblable,
+                    self.gen_stats.best_level,
+                    self.gen_options.min_move_level
+                )
+            } else {
+                "Finished with 0 matching puzzles.".to_string()
+            };
+            egui::Frame::NONE
+                .fill(Color32::from_rgb(64, 52, 24))
+                .stroke(Stroke::new(1.0, Color32::from_rgb(194, 152, 62)))
+                .corner_radius(4.0)
+                .inner_margin(egui::Margin::same(8))
+                .show(ui, |ui| {
+                    ui.colored_label(Color32::from_rgb(255, 228, 168), hint);
+                });
+        }
 
         ui.separator();
         ui.label(RichText::new("Generator options").strong());
@@ -2148,7 +2201,7 @@ impl PuzzleSolverApp {
         }
 
         ui.add_space(4.0);
-        ui.weak("Bill Cutler 6-piece burr benchmarks: 25 notchable -> 314 solid (max L5); 369 solid -> 119,979; 35.6B holey (unique L10).");
+        ui.weak("Bill Cutler 6-piece burr benchmarks: notchable solid -> 314 (max L2); general solid -> 119,979 (max L3); holey notchable -> 13.7M (max L10).");
 
         if !self.gen_solutions.is_empty() {
             ui.separator();

@@ -533,12 +533,29 @@ pub fn media_button(
     p.rect_filled(rect, 3.0, bg);
     p.rect_stroke(rect, 3.0, Stroke::new(1.0, border), StrokeKind::Inside);
 
-    let icon_center = if label.is_some() {
-        Pos2::new(rect.left() + 14.0, rect.center().y)
-    } else {
-        rect.center()
-    };
     let r = 4.5;
+    let label_galley = label.map(|txt| {
+        p.layout_no_wrap(
+            txt.to_string(),
+            egui::TextStyle::Button.resolve(ui.style()),
+            fg,
+        )
+    });
+    let (icon_center, label_pos) = if let Some(ref galley) = label_galley {
+        let icon_w = r * 1.8;
+        let gap = 6.0;
+        let content_w = icon_w + gap + galley.size().x;
+        let start_x = rect.center().x - content_w * 0.5;
+        (
+            Pos2::new(start_x + icon_w * 0.5, rect.center().y),
+            Some(Pos2::new(
+                start_x + icon_w + gap,
+                rect.center().y - galley.size().y * 0.5,
+            )),
+        )
+    } else {
+        (rect.center(), None)
+    };
 
     match kind {
         MediaIcon::Play => {
@@ -624,14 +641,8 @@ pub fn media_button(
         }
     }
 
-    if let Some(txt) = label {
-        p.text(
-            Pos2::new(rect.left() + 26.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            txt,
-            egui::TextStyle::Button.resolve(ui.style()),
-            fg,
-        );
+    if let (Some(galley), Some(pos)) = (label_galley, label_pos) {
+        p.galley(pos, galley, fg);
     }
 
     response
@@ -641,12 +652,29 @@ pub fn media_button(
 pub enum NavIcon {
     Hamburger,
     Back,
+    Eye,
 }
 
-/// Touch-friendly vector-drawn navigation button (`☰` or `←`) for the mobile bottom bar.
+/// Touch-friendly vector-drawn navigation button (`☰`, `←`, or eye) for the mobile bottom bar.
 pub fn nav_icon_button(ui: &mut egui::Ui, kind: NavIcon, size: Vec2) -> Response {
+    nav_icon_toggle_button(ui, kind, size, false)
+}
+
+/// Touch-friendly vector-drawn navigation button with an active/selected highlight state.
+pub fn nav_icon_toggle_button(
+    ui: &mut egui::Ui,
+    kind: NavIcon,
+    size: Vec2,
+    selected: bool,
+) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let (bg, border, fg) = if response.is_pointer_button_down_on() {
+    let (bg, border, fg) = if selected {
+        (
+            Color32::from_rgb(24, 108, 152),
+            Color32::from_rgb(76, 180, 232),
+            Color32::WHITE,
+        )
+    } else if response.is_pointer_button_down_on() {
         (
             Color32::from_rgb(66, 72, 86),
             Color32::from_rgb(130, 140, 160),
@@ -694,6 +722,24 @@ pub fn nav_icon_button(ui: &mut egui::Ui, kind: NavIcon, size: Vec2) -> Response
                 [Pos2::new(c.x - 7.0, c.y), Pos2::new(c.x - 1.0, c.y + 5.5)],
                 Stroke::new(2.0, fg),
             );
+        }
+        NavIcon::Eye => {
+            let hw = 9.5;
+            let hh = 5.8;
+            let steps = 10;
+            let mut upper = Vec::with_capacity(steps + 1);
+            let mut lower = Vec::with_capacity(steps + 1);
+            for i in 0..=steps {
+                let t = i as f32 / steps as f32;
+                let x = c.x - hw + t * hw * 2.0;
+                let arch = (t * std::f32::consts::PI).sin() * hh;
+                upper.push(Pos2::new(x, c.y - arch));
+                lower.push(Pos2::new(x, c.y + arch));
+            }
+            p.add(egui::Shape::line(upper, Stroke::new(1.8, fg)));
+            p.add(egui::Shape::line(lower, Stroke::new(1.8, fg)));
+            p.circle_stroke(c, 3.0, Stroke::new(1.6, fg));
+            p.circle_filled(c, 1.3, fg);
         }
     }
 
@@ -831,5 +877,251 @@ pub fn camera_icon_button(ui: &mut egui::Ui, size: Vec2, saved: bool) -> Respons
     // Lens circle
     p.circle_stroke(c, 2.5, Stroke::new(1.3, fg));
 
+    response
+}
+
+/// Touch-friendly full-width checkbox row with the label on the left and the checkbox aligned right.
+pub fn mobile_checkbox_row(
+    ui: &mut egui::Ui,
+    value: &mut bool,
+    label: impl Into<egui::WidgetText>,
+) -> Response {
+    let w = ui.available_width().max(120.0);
+    let h = 40.0;
+    let enabled = ui.is_enabled();
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, mut response) = ui.allocate_exact_size(Vec2::new(w, h), sense);
+
+    if enabled && response.clicked() {
+        *value = !*value;
+        response.mark_changed();
+    }
+
+    let bg = if !enabled {
+        Color32::from_rgb(31, 34, 41)
+    } else if response.is_pointer_button_down_on() {
+        Color32::from_rgb(56, 62, 74)
+    } else if response.hovered() {
+        Color32::from_rgb(44, 49, 59)
+    } else {
+        Color32::from_rgb(34, 38, 46)
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, 5.0, bg);
+    p.rect_stroke(
+        rect,
+        5.0,
+        Stroke::new(1.0, Color32::from_rgb(54, 59, 70)),
+        StrokeKind::Inside,
+    );
+
+    let text: egui::WidgetText = label.into();
+    let fg = if enabled {
+        Color32::from_rgb(232, 236, 244)
+    } else {
+        Color32::from_rgb(132, 138, 150)
+    };
+    let max_text_w = (w - 50.0).max(40.0);
+    let galley = text.into_galley(ui, Some(egui::TextWrapMode::Wrap), max_text_w, egui::TextStyle::Body);
+    p.galley(
+        Pos2::new(rect.left() + 12.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        fg,
+    );
+
+    let box_sz = 22.0;
+    let box_rect = Rect::from_center_size(
+        Pos2::new(rect.right() - 12.0 - box_sz * 0.5, rect.center().y),
+        Vec2::splat(box_sz),
+    );
+    draw_checkbox_mark(p, box_rect, *value, enabled);
+    response
+}
+
+/// Compact touch-friendly checkbox tile for grids (label left, checkbox right).
+pub fn mobile_checkbox_tile(
+    ui: &mut egui::Ui,
+    value: &mut bool,
+    label: impl Into<egui::WidgetText>,
+    size: Vec2,
+) -> Response {
+    let enabled = ui.is_enabled();
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, mut response) = ui.allocate_exact_size(size, sense);
+
+    if enabled && response.clicked() {
+        *value = !*value;
+        response.mark_changed();
+    }
+
+    let bg = if response.is_pointer_button_down_on() {
+        Color32::from_rgb(58, 64, 76)
+    } else if response.hovered() {
+        Color32::from_rgb(46, 51, 61)
+    } else {
+        Color32::from_rgb(35, 39, 47)
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, 5.0, bg);
+    p.rect_stroke(
+        rect,
+        5.0,
+        Stroke::new(1.0, Color32::from_rgb(58, 63, 75)),
+        StrokeKind::Inside,
+    );
+
+    let text: egui::WidgetText = label.into();
+    let galley = text.into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        (size.x - 38.0).max(20.0),
+        egui::TextStyle::Button,
+    );
+    p.galley(
+        Pos2::new(rect.left() + 10.0, rect.center().y - galley.size().y * 0.5),
+        galley,
+        Color32::from_rgb(232, 236, 244),
+    );
+
+    let box_sz = 20.0;
+    let box_rect = Rect::from_center_size(
+        Pos2::new(rect.right() - 8.0 - box_sz * 0.5, rect.center().y),
+        Vec2::splat(box_sz),
+    );
+    draw_checkbox_mark(p, box_rect, *value, enabled);
+    response
+}
+
+fn draw_checkbox_mark(p: &egui::Painter, box_rect: Rect, checked: bool, enabled: bool) {
+    let (box_bg, box_border, mark_fg) = if !enabled {
+        (
+            if checked {
+                Color32::from_rgb(45, 76, 98)
+            } else {
+                Color32::from_rgb(36, 40, 48)
+            },
+            Color32::from_rgb(76, 82, 94),
+            Color32::from_rgb(160, 168, 180),
+        )
+    } else if checked {
+        (
+            Color32::from_rgb(26, 122, 174),
+            Color32::from_rgb(82, 186, 238),
+            Color32::WHITE,
+        )
+    } else {
+        (
+            Color32::from_rgb(26, 29, 36),
+            Color32::from_rgb(98, 106, 124),
+            Color32::WHITE,
+        )
+    };
+    p.rect_filled(box_rect, 4.0, box_bg);
+    p.rect_stroke(box_rect, 4.0, Stroke::new(1.4, box_border), StrokeKind::Inside);
+
+    if checked {
+        let c = box_rect.center();
+        let s = box_rect.width() * 0.28;
+        p.line_segment(
+            [Pos2::new(c.x - s, c.y + 0.2 * s), Pos2::new(c.x - 0.15 * s, c.y + 0.9 * s)],
+            Stroke::new(2.2, mark_fg),
+        );
+        p.line_segment(
+            [Pos2::new(c.x - 0.15 * s, c.y + 0.9 * s), Pos2::new(c.x + 1.05 * s, c.y - 0.85 * s)],
+            Stroke::new(2.2, mark_fg),
+        );
+    }
+}
+
+/// Full-width touch-friendly slider with its label (and optional right-aligned value text) on top.
+pub fn mobile_full_slider<Num: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    label: &str,
+    value_text: Option<&str>,
+    value: &mut Num,
+    range: std::ops::RangeInclusive<Num>,
+) -> Response {
+    let mut resp: Option<Response> = None;
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.horizontal(|ui| {
+            ui.label(label);
+            if let Some(val_txt) = value_text {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.weak(val_txt);
+                });
+            }
+        });
+        ui.scope(|ui| {
+            let w = ui.available_width().max(80.0);
+            ui.spacing_mut().slider_width = w;
+            ui.spacing_mut().interact_size.y = 32.0;
+            ui.spacing_mut().slider_rail_height = 10.0;
+            resp = Some(ui.add(egui::Slider::new(value, range).show_value(false)));
+        });
+    });
+    resp.unwrap()
+}
+
+/// Touch-friendly segmented toggle button for mobile sub-tabs and draw modes.
+pub fn mobile_toggle_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    size: Vec2,
+    selected: bool,
+    enabled: bool,
+) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let (bg, border, fg) = if !enabled {
+        (
+            Color32::from_rgb(35, 38, 46),
+            Color32::from_rgb(52, 56, 66),
+            Color32::from_rgb(115, 122, 134),
+        )
+    } else if selected {
+        (
+            Color32::from_rgb(24, 108, 152),
+            Color32::from_rgb(76, 180, 232),
+            Color32::WHITE,
+        )
+    } else if response.is_pointer_button_down_on() {
+        (
+            Color32::from_rgb(64, 70, 84),
+            Color32::from_rgb(120, 130, 150),
+            Color32::WHITE,
+        )
+    } else if response.hovered() {
+        (
+            Color32::from_rgb(52, 57, 69),
+            Color32::from_rgb(92, 100, 118),
+            Color32::WHITE,
+        )
+    } else {
+        (
+            Color32::from_rgb(40, 44, 53),
+            Color32::from_rgb(66, 72, 85),
+            Color32::from_rgb(225, 229, 238),
+        )
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, 5.0, bg);
+    p.rect_stroke(rect, 5.0, Stroke::new(1.0, border), StrokeKind::Inside);
+
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = p.layout_no_wrap(label.to_string(), font, fg);
+    p.galley(rect.center() - galley.size() * 0.5, galley, fg);
     response
 }

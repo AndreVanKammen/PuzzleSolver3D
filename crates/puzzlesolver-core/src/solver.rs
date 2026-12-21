@@ -555,6 +555,13 @@ impl IncrementalSolver {
 
             let p_left = self.piece_count - (depth + 1);
             if p_left == 0 {
+                let bits = &self.all_placements[cand_idx].bits;
+                let covers_required = (0..self.num_words).all(|w| {
+                    (self.solution_bits[w] | self.pre_filler_bits[w] | bits[w]) == !0u64
+                });
+                if !covers_required {
+                    continue;
+                }
                 self.chosen.push(cand_idx);
                 self.on_solution_found();
                 self.chosen.pop();
@@ -1611,4 +1618,74 @@ fn apply_move(
         }
     }
     next
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::Int3D;
+
+    #[test]
+    fn outer_limits_rejects_leaf_placement_with_outer_hole() {
+        // 3x3x3 cube (27 voxels, 26 on outer shell, 1 interior center at (1,1,1)).
+        // Piece 1 fills 25 outer voxels (leaving outer (0,0,0) and center (1,1,1) empty).
+        // Piece 2 is a 1x1x1 cube that fits at BOTH (0,0,0) and (1,1,1).
+        // With outer_limits = true, only placing Piece 2 at (0,0,0) is valid.
+        let max = Int3D::new(3, 3, 3);
+        let mut result = VoxelGrid::new(max);
+        let mut p1 = VoxelGrid::new(max);
+        for z in 0..3 {
+            for y in 0..3 {
+                for x in 0..3 {
+                    result.set(x, y, z, 1);
+                    let is_center = x == 1 && y == 1 && z == 1;
+                    let is_corner = x == 0 && y == 0 && z == 0;
+                    if !is_center && !is_corner {
+                        p1.set(x, y, z, 1);
+                    }
+                }
+            }
+        }
+        let mut p2 = VoxelGrid::new(Int3D::new(1, 1, 1));
+        p2.set(0, 0, 0, 2);
+
+        let mut puzzle = Puzzle::new();
+        puzzle.pieces = vec![p1, p2];
+        puzzle.result = result;
+        puzzle.options.disassemble = false;
+        puzzle.options.save_solutions = true;
+        puzzle.options.allow_doubles = true;
+
+        // outer_limits = true -> 8 corner orientations, ALL with fully filled outer shell.
+        puzzle.options.outer_limits = true;
+        let mut solver = IncrementalSolver::new(&puzzle).expect("init solver");
+        assert_eq!(solver.step_budget(10_000), StepStatus::Finished);
+        assert_eq!(solver.solutions.len(), 8);
+        for sol in &solver.solutions {
+            for &off in &solver.analysis.edge_offsets {
+                assert_ne!(
+                    sol.grid.data[off as usize], 0,
+                    "outer shell voxel {off} must be filled when outer_limits is enabled"
+                );
+            }
+        }
+
+        // outer_limits = false -> all 16 placements accepted (8 closed + 8 with an outer hole).
+        puzzle.options.outer_limits = false;
+        let mut solver_open = IncrementalSolver::new(&puzzle).expect("init open solver");
+        assert_eq!(solver_open.step_budget(10_000), StepStatus::Finished);
+        assert_eq!(solver_open.solutions.len(), 16);
+        let with_outer_hole = solver_open
+            .solutions
+            .iter()
+            .filter(|sol| {
+                solver
+                    .analysis
+                    .edge_offsets
+                    .iter()
+                    .any(|&off| sol.grid.data[off as usize] == 0)
+            })
+            .count();
+        assert_eq!(with_outer_hole, 8);
+    }
 }

@@ -1,7 +1,6 @@
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use puzzlesolver_core::{
-    analyze_puzzle, AnalysisResult, Int3D, Puzzle, PuzzleSolution, SavedCameraPose, VoxelGrid,
-    MAX_PIECES, OUT_OF_PUZ_POS,
+    Int3D, Puzzle, PuzzleSolution, SavedCameraPose, VoxelGrid, MAX_PIECES, OUT_OF_PUZ_POS,
 };
 use puzzlesolver_io::{parse_puz_bytes, serialize_puz_bytes};
 use three_d::{vec3, InnerSpace};
@@ -9,9 +8,9 @@ use three_d::{vec3, InnerSpace};
 use crate::editor_2d::EditorState;
 use crate::file_dialog::{FileDialogBridge, FileEvent};
 use crate::icons::{
-    camera_icon_button, icon_label_button, media_button, mobile_checkbox_row, mobile_checkbox_tile,
-    mobile_full_slider, mobile_toggle_button, nav_icon_button, nav_icon_toggle_button,
-    nav_tab_button, toolbar_button, toolbar_dropdown_button, AppIcons, MediaIcon, NavIcon,
+    camera_icon_button, checkbox_row, checkbox_tile, full_slider, icon_label_button, media_button,
+    nav_icon_button, nav_icon_toggle_button, nav_tab_button, toggle_button, toolbar_button,
+    toolbar_dropdown_button, AppIcons, MediaIcon, NavIcon,
 };
 use crate::palette::{contrast_text, piece_color};
 use crate::renderer_3d::{
@@ -32,12 +31,6 @@ enum AppMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SolveSubTab {
-    Analyze,
-    Solving,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ResultEditTarget {
     Result,
     Edge,
@@ -47,7 +40,6 @@ pub struct PuzzleSolverApp {
     puzzle: Puzzle,
     puzzle_name: String,
     mode: AppMode,
-    solve_tab: SolveSubTab,
     result_target: ResultEditTarget,
     selected_piece: usize,
     selected_solution: usize,
@@ -63,8 +55,7 @@ pub struct PuzzleSolverApp {
     auto_cam_moving: bool,
     auto_cam_settled_step: Option<usize>,
 
-    // Analysis & solver state
-    analysis: Option<AnalysisResult>,
+    // Solver state
     solver_runner: Option<SolverRunner>,
     status_message: String,
 
@@ -109,7 +100,6 @@ impl PuzzleSolverApp {
             puzzle: Puzzle::new(),
             puzzle_name: "untitled.puz".to_string(),
             mode: AppMode::Pieces,
-            solve_tab: SolveSubTab::Solving,
             result_target: ResultEditTarget::Result,
             selected_piece: 0,
             selected_solution: 0,
@@ -122,7 +112,6 @@ impl PuzzleSolverApp {
             auto_camera: false,
             auto_cam_moving: false,
             auto_cam_settled_step: None,
-            analysis: None,
             solver_runner: None,
             status_message: "Ready".to_string(),
             show_info_window: false,
@@ -167,11 +156,6 @@ impl PuzzleSolverApp {
                 self.render_options.piece_visible = [true; MAX_PIECES];
                 self.render_options.exploded = 0.0;
                 self.info_draft = self.puzzle.info.join("\n");
-                self.analysis = if self.puzzle.solve_analyzed {
-                    analyze_puzzle(&self.puzzle).ok()
-                } else {
-                    None
-                };
                 self.editor.z_layer = 0;
                 self.editor.undo_snapshot = None;
                 self.mode = if has_solutions {
@@ -184,7 +168,6 @@ impl PuzzleSolverApp {
                 if !matches!(self.mode, AppMode::Pieces | AppMode::Result) {
                     self.mobile_design_submode = false;
                 }
-                self.solve_tab = SolveSubTab::Solving;
                 if let Some(sol) = self.puzzle.solutions.first() {
                     self.camera.reset_for_grid(&sol.grid);
                 } else if self.puzzle.result.max.x > 0 {
@@ -219,7 +202,6 @@ impl PuzzleSolverApp {
         self.selected_solution = 0;
         self.play_progress = 0.0;
         self.is_playing = false;
-        self.analysis = None;
         self.info_draft.clear();
         self.editor.undo_snapshot = None;
         self.editor.z_layer = 0;
@@ -240,7 +222,6 @@ impl PuzzleSolverApp {
         self.puzzle.stats = Default::default();
         self.puzzle.solve_log.clear();
         self.puzzle.piece_placements = std::array::from_fn(|_| None);
-        self.analysis = None;
         self.selected_solution = 0;
         self.play_progress = 0.0;
         self.is_playing = false;
@@ -324,9 +305,8 @@ impl PuzzleSolverApp {
         let mut solver_done = false;
         if let Some(ref mut runner) = self.solver_runner {
             for upd in runner.poll() {
-                if let Some(a) = upd.analysis {
+                if upd.analysis.is_some() {
                     self.puzzle.solve_analyzed = true;
-                    self.analysis = Some(a);
                 }
                 self.puzzle.stats = upd.stats;
                 if let Some(sols) = upd.replace_solutions {
@@ -682,11 +662,25 @@ impl PuzzleSolverApp {
             }
         };
 
+        let (hover_cells, hover_layer, hover_is_erase) =
+            if !self.puzzle.solve_analyzed && matches!(self.mode, AppMode::Pieces | AppMode::Result) {
+                (
+                    self.editor.hovered_cells.clone(),
+                    self.editor.hovered_layer,
+                    self.editor.hovered_is_erase,
+                )
+            } else {
+                (Vec::new(), None, false)
+            };
+
         RenderSceneData {
             grid,
             result_overlay,
             piece_offsets: offsets,
             piece_opacity: opacity,
+            hover_cells,
+            hover_layer,
+            hover_is_erase,
             options: opts,
         }
     }
@@ -1050,8 +1044,28 @@ impl PuzzleSolverApp {
             let key = format!("piece:{}", self.selected_piece);
             self.editor
                 .show(ui, &self.icons, piece, color, &key, editable, true);
+            if !editable {
+                self.show_unlock_editor_button(ui, is_mobile);
+            }
         } else {
             ui.weak("Click 'New' to add a piece.");
+        }
+    }
+
+    fn show_unlock_editor_button(&mut self, ui: &mut egui::Ui, is_mobile: bool) {
+        let running = self.solver_runner.as_ref().is_some_and(|r| r.is_running());
+        ui.add_space(6.0);
+        let btn_sz = if is_mobile {
+            Vec2::new(ui.available_width(), 40.0)
+        } else {
+            Vec2::new(ui.available_width().min(150.0), 26.0)
+        };
+        if ui
+            .add_enabled(!running, egui::Button::new("Clear solutions").min_size(btn_sz))
+            .on_hover_text("Clear saved solver results to unlock editing")
+            .clicked()
+        {
+            self.clear_solutions();
         }
     }
 
@@ -1059,58 +1073,37 @@ impl PuzzleSolverApp {
         let is_mobile = ui.ctx().content_rect().width() < MOBILE_BREAKPOINT;
         let editable = !self.puzzle.solve_analyzed;
 
-        if is_mobile {
-            let gap = 6.0;
-            let bw = ((ui.available_width() - gap) / 2.0).floor().max(80.0);
-            let sz = Vec2::new(bw, 38.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                if mobile_toggle_button(
-                    ui,
-                    "What may be filled",
-                    sz,
-                    self.result_target == ResultEditTarget::Result,
-                    true,
-                )
-                .clicked()
-                {
-                    self.result_target = ResultEditTarget::Result;
-                }
-                if mobile_toggle_button(
-                    ui,
-                    "What must be filled",
-                    sz,
-                    self.result_target == ResultEditTarget::Edge,
-                    true,
-                )
-                .clicked()
-                {
-                    self.result_target = ResultEditTarget::Edge;
-                    if !self.puzzle.edge_edited {
-                        self.puzzle.edge = self.puzzle.result.default_edge_grid(false);
-                    }
-                }
-            });
-        } else {
-            ui.horizontal(|ui| {
-                ui.selectable_value(
-                    &mut self.result_target,
-                    ResultEditTarget::Result,
-                    "What may be filled",
-                );
-                if ui
-                    .selectable_value(
-                        &mut self.result_target,
-                        ResultEditTarget::Edge,
-                        "What must be filled",
-                    )
-                    .clicked()
-                    && !self.puzzle.edge_edited
-                {
+        let gap = 6.0;
+        let bw = ((ui.available_width() - gap) / 2.0).floor().max(80.0);
+        let sz = Vec2::new(bw, if is_mobile { 38.0 } else { 28.0 });
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            if toggle_button(
+                ui,
+                "What may be filled",
+                sz,
+                self.result_target == ResultEditTarget::Result,
+                true,
+            )
+            .clicked()
+            {
+                self.result_target = ResultEditTarget::Result;
+            }
+            if toggle_button(
+                ui,
+                "What must be filled",
+                sz,
+                self.result_target == ResultEditTarget::Edge,
+                true,
+            )
+            .clicked()
+            {
+                self.result_target = ResultEditTarget::Edge;
+                if !self.puzzle.edge_edited {
                     self.puzzle.edge = self.puzzle.result.default_edge_grid(false);
                 }
-            });
-        }
+            }
+        });
 
         ui.separator();
 
@@ -1140,265 +1133,160 @@ impl PuzzleSolverApp {
                 }
             }
         }
+        if !editable {
+            self.show_unlock_editor_button(ui, is_mobile);
+        }
     }
 
     fn show_solve_panel(&mut self, ui: &mut egui::Ui) {
         let is_mobile = ui.ctx().content_rect().width() < MOBILE_BREAKPOINT;
-        if is_mobile {
-            let gap = 6.0;
-            let bw = ((ui.available_width() - gap) / 2.0).floor().max(80.0);
-            let sz = Vec2::new(bw, 38.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                if mobile_toggle_button(
-                    ui,
-                    "Analyze",
-                    sz,
-                    self.solve_tab == SolveSubTab::Analyze,
-                    true,
+        let compact = !is_mobile;
+        let running = self.solver_runner.as_ref().is_some_and(|r| r.is_running());
+
+        let gap = 6.0;
+        let bw = ((ui.available_width() - gap) / 2.0).floor().max(100.0);
+        let bh = if is_mobile { 40.0 } else { 30.0 };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            if running {
+                if media_button(ui, MediaIcon::Stop, Some("Stop solving"), bw, bh, true).clicked() {
+                    if let Some(ref mut r) = self.solver_runner {
+                        r.stop();
+                    }
+                }
+            } else if media_button(ui, MediaIcon::Play, Some("Start solving"), bw, bh, true)
+                .clicked()
+            {
+                self.start_solver();
+            }
+
+            if ui
+                .add_enabled(
+                    !running
+                        && (self.puzzle.solve_analyzed || !self.puzzle.solutions.is_empty()),
+                    egui::Button::new("Clear solutions").min_size(Vec2::new(bw, bh)),
                 )
                 .clicked()
-                {
-                    self.solve_tab = SolveSubTab::Analyze;
-                }
-                if mobile_toggle_button(
-                    ui,
-                    "Solving",
-                    sz,
-                    self.solve_tab == SolveSubTab::Solving,
-                    true,
-                )
-                .clicked()
-                {
-                    self.solve_tab = SolveSubTab::Solving;
-                }
-            });
-        } else {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.solve_tab, SolveSubTab::Analyze, "Analyze");
-                ui.selectable_value(&mut self.solve_tab, SolveSubTab::Solving, "Solving");
-            });
-        }
+            {
+                self.clear_solutions();
+            }
+        });
+
         ui.separator();
+        ui.label(RichText::new("Solve options").strong());
+        ui.add_enabled_ui(!running && !self.puzzle.solve_started, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            checkbox_row(
+                ui,
+                &mut self.puzzle.options.save_solutions,
+                "Save solutions",
+                compact,
+            );
+            checkbox_row(
+                ui,
+                &mut self.puzzle.options.disassemble,
+                "Solve disassembly",
+                compact,
+            );
+            checkbox_row(
+                ui,
+                &mut self.puzzle.options.outer_limits,
+                "Outer limits of result must be filled",
+                compact,
+            );
+            checkbox_row(
+                ui,
+                &mut self.puzzle.options.allow_doubles,
+                "Allow symmetric / mirrored solutions",
+                compact,
+            );
+        });
 
-        match self.solve_tab {
-            SolveSubTab::Analyze => {
-                let running = self.solver_runner.as_ref().is_some_and(|r| r.is_running());
-                let analyze_clicked = if is_mobile {
-                    ui.add_enabled(
-                        !running,
-                        egui::Button::new("Analyze pieces")
-                            .min_size(Vec2::new(ui.available_width(), 40.0)),
-                    )
-                    .clicked()
-                } else {
-                    ui.add_enabled(!running, egui::Button::new("Analyze pieces"))
-                        .clicked()
-                };
-                if analyze_clicked {
-                    match analyze_puzzle(&self.puzzle) {
-                        Ok(res) => {
-                            self.puzzle.solve_analyzed = true;
-                            self.status_message = format!(
-                                "Analysis complete ({} empty room voxels)",
-                                res.empty_room
-                            );
-                            self.analysis = Some(res);
-                        }
-                        Err(e) => {
-                            self.status_message = format!("Analysis error: {e}");
-                        }
-                    }
-                }
-                ui.separator();
-                if let Some(ref res) = self.analysis {
-                    ui.label(format!(
-                        "Result voxels: {}  |  Empty room: {}",
-                        res.result_offsets.len(),
-                        res.empty_room
-                    ));
-                    egui::Grid::new("analyze_grid")
-                        .striped(true)
-                        .show(ui, |ui| {
-                            ui.strong("Piece");
-                            ui.strong("Blocks");
-                            ui.strong("Positions");
-                            ui.strong("Group");
-                            ui.end_row();
-                            for p in &res.pieces {
-                                let c = piece_color(p.color);
-                                ui.colored_label(c, format!("#{}", p.color));
-                                ui.label(p.block_count.to_string());
-                                ui.label(p.placements.len().to_string());
-                                ui.label(format!(
-                                    "G{} (×{})",
-                                    p.canonical_index, p.group_count
-                                ));
-                                ui.end_row();
-                            }
-                        });
-                } else {
-                    ui.weak("Run Analyze or Start solving to inspect piece placements.");
-                }
+        ui.separator();
+        ui.label(RichText::new("Progress & Statistics").strong());
+        let prog = (self.puzzle.stats.progress as f32 / 100_000.0).clamp(0.0, 1.0);
+        let bar_h = if is_mobile { 24.0 } else { 20.0 };
+        ui.add(
+            egui::ProgressBar::new(prog)
+                .desired_height(bar_h)
+                .show_percentage()
+                .animate(running),
+        );
+        ui.add_space(4.0);
+
+        let saved_str = format!(
+            "{} / {} max",
+            self.puzzle.solutions.len(),
+            puzzlesolver_core::DEFAULT_MAX_SAVED_SOLUTIONS
+        );
+        let rows: [(&str, String, bool); 7] = [
+            (
+                "Assemblies (Fitting):",
+                self.puzzle.stats.solutions_assembled.to_string(),
+                true,
+            ),
+            (
+                "Solutions (Not locked):",
+                self.puzzle.stats.solutions_disassembled.to_string(),
+                true,
+            ),
+            ("Saved solutions:", saved_str, false),
+            (
+                "Pieces checked:",
+                self.puzzle.stats.total_piece_checked.to_string(),
+                false,
+            ),
+            (
+                "Pieces placed:",
+                self.puzzle.stats.total_piece_fit.to_string(),
+                false,
+            ),
+            (
+                "Backtracks:",
+                self.puzzle.stats.total_piece_backtrack.to_string(),
+                false,
+            ),
+            (
+                "Elapsed:",
+                format!("{} ms", self.puzzle.stats.msecs_elapsed),
+                false,
+            ),
+        ];
+        let row_h = if is_mobile { 28.0 } else { 24.0 };
+        for (idx, (label, val, bold)) in rows.iter().enumerate() {
+            let w = ui.available_width().max(120.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::hover());
+            if idx % 2 == 1 {
+                ui.painter()
+                    .rect_filled(rect, 3.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10));
             }
-            SolveSubTab::Solving => {
-                let running = self.solver_runner.as_ref().is_some_and(|r| r.is_running());
-                if is_mobile {
-                    let gap = 6.0;
-                    let bw = ((ui.available_width() - gap) / 2.0).floor().max(100.0);
-                    let bh = 40.0;
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = gap;
-                        if running {
-                            if media_button(ui, MediaIcon::Stop, Some("Stop solving"), bw, bh, true)
-                                .clicked()
-                            {
-                                if let Some(ref mut r) = self.solver_runner {
-                                    r.stop();
-                                }
-                            }
-                        } else if media_button(
-                            ui,
-                            MediaIcon::Play,
-                            Some("Start solving"),
-                            bw,
-                            bh,
-                            true,
-                        )
-                        .clicked()
-                        {
-                            self.start_solver();
-                        }
-
-                        if ui
-                            .add_enabled(
-                                !running
-                                    && (self.puzzle.solve_analyzed
-                                        || !self.puzzle.solutions.is_empty()),
-                                egui::Button::new("Clear solutions").min_size(Vec2::new(bw, bh)),
-                            )
-                            .clicked()
-                        {
-                            self.clear_solutions();
-                        }
-                    });
-                } else {
-                    ui.horizontal(|ui| {
-                        if running {
-                            if media_button(ui, MediaIcon::Stop, Some("Stop solving"), 118.0, 26.0, true)
-                                .clicked()
-                            {
-                                if let Some(ref mut r) = self.solver_runner {
-                                    r.stop();
-                                }
-                            }
-                        } else if media_button(
-                            ui,
-                            MediaIcon::Play,
-                            Some("Start solving"),
-                            118.0,
-                            26.0,
-                            true,
-                        )
-                        .clicked()
-                        {
-                            self.start_solver();
-                        }
-
-                        if ui
-                            .add_enabled(
-                                !running && (self.puzzle.solve_analyzed || !self.puzzle.solutions.is_empty()),
-                                egui::Button::new("Clear solutions"),
-                            )
-                            .clicked()
-                        {
-                            self.clear_solutions();
-                        }
-                    });
-                }
-
-                ui.separator();
-                ui.label(RichText::new("Solve options").strong());
-                ui.add_enabled_ui(!running && !self.puzzle.solve_started, |ui| {
-                    if is_mobile {
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        mobile_checkbox_row(
-                            ui,
-                            &mut self.puzzle.options.save_solutions,
-                            "Save solutions",
-                        );
-                        mobile_checkbox_row(
-                            ui,
-                            &mut self.puzzle.options.disassemble,
-                            "Solve disassembly",
-                        );
-                        mobile_checkbox_row(
-                            ui,
-                            &mut self.puzzle.options.outer_limits,
-                            "Outer limits of result must be filled",
-                        );
-                        mobile_checkbox_row(
-                            ui,
-                            &mut self.puzzle.options.allow_doubles,
-                            "Allow symmetric / mirrored solutions",
-                        );
-                    } else {
-                        ui.checkbox(&mut self.puzzle.options.save_solutions, "Save solutions");
-                        ui.checkbox(&mut self.puzzle.options.disassemble, "Solve disassembly");
-                        ui.checkbox(
-                            &mut self.puzzle.options.outer_limits,
-                            "Outer limits of result must be filled",
-                        );
-                        ui.checkbox(
-                            &mut self.puzzle.options.allow_doubles,
-                            "Allow symmetric / mirrored solutions",
-                        );
-                    }
-                });
-
-                ui.separator();
-                ui.label(RichText::new("Progress & Statistics").strong());
-                let prog = (self.puzzle.stats.progress as f32 / 100_000.0).clamp(0.0, 1.0);
-                let mut bar = egui::ProgressBar::new(prog)
-                    .show_percentage()
-                    .animate(running);
-                if is_mobile {
-                    bar = bar.desired_height(24.0);
-                }
-                ui.add(bar);
-                egui::Grid::new("stats_grid").striped(true).show(ui, |ui| {
-                    ui.label("Assemblies (Fitting):");
-                    ui.strong(self.puzzle.stats.solutions_assembled.to_string());
-                    ui.end_row();
-                    ui.label("Solutions (Not locked):");
-                    ui.strong(self.puzzle.stats.solutions_disassembled.to_string());
-                    ui.end_row();
-                    ui.label("Saved solutions:");
-                    ui.label(format!(
-                        "{} / {} max (fewest moves)",
-                        self.puzzle.solutions.len(),
-                        puzzlesolver_core::DEFAULT_MAX_SAVED_SOLUTIONS
-                    ));
-                    ui.end_row();
-                    ui.label("Pieces checked:");
-                    ui.label(self.puzzle.stats.total_piece_checked.to_string());
-                    ui.end_row();
-                    ui.label("Pieces placed:");
-                    ui.label(self.puzzle.stats.total_piece_fit.to_string());
-                    ui.end_row();
-                    ui.label("Backtracks:");
-                    ui.label(self.puzzle.stats.total_piece_backtrack.to_string());
-                    ui.end_row();
-                    ui.label("Elapsed:");
-                    ui.label(format!("{} ms", self.puzzle.stats.msecs_elapsed));
-                    ui.end_row();
-                });
-            }
+            let p = ui.painter();
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            p.text(
+                egui::Pos2::new(rect.left() + 8.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                *label,
+                font.clone(),
+                Color32::from_rgb(198, 204, 216),
+            );
+            let val_fg = if *bold {
+                Color32::WHITE
+            } else {
+                Color32::from_rgb(228, 232, 240)
+            };
+            p.text(
+                egui::Pos2::new(rect.right() - 8.0, rect.center().y),
+                egui::Align2::RIGHT_CENTER,
+                val,
+                font,
+                val_fg,
+            );
         }
     }
 
     fn show_play_panel(&mut self, ui: &mut egui::Ui) {
         let is_mobile = ui.ctx().content_rect().width() < MOBILE_BREAKPOINT;
+        let compact = !is_mobile;
         if self.puzzle.solutions.is_empty() {
             ui.weak("No solutions available yet. Switch to Solve → Start solving or open a solved .puz file.");
             return;
@@ -1409,34 +1297,22 @@ impl PuzzleSolverApp {
             self.selected_solution = sol_count - 1;
         }
 
-        if is_mobile {
-            if sol_count > 1 {
-                let mut idx_1based = self.selected_solution + 1;
-                let txt = format!("{idx_1based} / {sol_count}");
-                if mobile_full_slider(ui, "Solution", Some(&txt), &mut idx_1based, 1..=sol_count)
-                    .changed()
-                {
-                    self.selected_solution = idx_1based - 1;
-                    self.play_progress = 0.0;
-                    self.is_playing = false;
-                }
-            } else {
-                ui.label(format!("Solution 1 / {sol_count}"));
+        if sol_count > 1 {
+            let mut idx_1based = self.selected_solution + 1;
+            let txt = format!("{idx_1based} / {sol_count}");
+            if full_slider(ui, "Solution", Some(&txt), &mut idx_1based, 1..=sol_count, compact)
+                .changed()
+            {
+                self.selected_solution = idx_1based - 1;
+                self.play_progress = 0.0;
+                self.is_playing = false;
             }
         } else {
             ui.horizontal(|ui| {
-                ui.label(format!("Solution {} / {}", self.selected_solution + 1, sol_count));
-                if sol_count > 1 {
-                    let mut idx_1based = self.selected_solution + 1;
-                    if ui
-                        .add(egui::Slider::new(&mut idx_1based, 1..=sol_count).show_value(false))
-                        .changed()
-                    {
-                        self.selected_solution = idx_1based - 1;
-                        self.play_progress = 0.0;
-                        self.is_playing = false;
-                    }
-                }
+                ui.label("Solution");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.weak(format!("1 / {sol_count}"));
+                });
             });
         }
 
@@ -1452,52 +1328,31 @@ impl PuzzleSolverApp {
 
         // Step scrubber & playback buttons
         let max_step = num_steps.saturating_sub(1);
-        if is_mobile {
-            let txt = format!("{:.1} / {}", self.play_progress, max_step);
-            if max_step > 0 {
-                if mobile_full_slider(
-                    ui,
-                    "Disassembly step",
-                    Some(&txt),
-                    &mut self.play_progress,
-                    0.0..=(max_step as f32),
-                )
-                .changed()
-                {
-                    self.is_playing = false;
-                }
-            } else {
-                ui.label(format!("Disassembly step: {txt}"));
+        let step_txt = format!("{:.1} / {}", self.play_progress, max_step);
+        if max_step > 0 {
+            if full_slider(
+                ui,
+                "Disassembly step",
+                Some(&step_txt),
+                &mut self.play_progress,
+                0.0..=(max_step as f32),
+                compact,
+            )
+            .changed()
+            {
+                self.is_playing = false;
             }
-            ui.add_space(4.0);
         } else {
-            ui.label(format!(
-                "Disassembly step: {:.1} / {}",
-                self.play_progress, max_step
-            ));
-            if max_step > 0 {
-                if ui
-                    .add(
-                        egui::Slider::new(&mut self.play_progress, 0.0..=(max_step as f32))
-                            .show_value(false),
-                    )
-                    .changed()
-                {
-                    self.is_playing = false;
-                }
-            }
+            ui.label(format!("Disassembly step: {step_txt}"));
         }
+        ui.add_space(4.0);
 
-        // Exactly 5 playback controls in a single row.
-        let (gap, small_w, play_w, btn_h) = if is_mobile {
-            let g = 6.0;
-            let avail = ui.available_width().max(220.0);
-            let pw = ((avail - g * 4.0) * 0.30).floor().max(76.0);
-            let sw = ((avail - g * 4.0 - pw) / 4.0).floor().max(38.0);
-            (g, sw, pw, 42.0)
-        } else {
-            (4.0, 28.0, 72.0, 24.0)
-        };
+        // Exactly 5 playback controls stretched evenly across full width.
+        let gap = 6.0;
+        let avail = ui.available_width().max(220.0);
+        let play_w = ((avail - gap * 4.0) * 0.30).floor().max(72.0);
+        let small_w = ((avail - gap * 4.0 - play_w) / 4.0).floor().max(32.0);
+        let btn_h = if is_mobile { 42.0 } else { 30.0 };
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             if media_button(ui, MediaIcon::First, None, small_w, btn_h, max_step > 0)
@@ -1542,91 +1397,64 @@ impl PuzzleSolverApp {
             }
         });
 
-        if is_mobile {
-            ui.add_space(6.0);
-            ui.spacing_mut().item_spacing.y = 4.0;
-            mobile_checkbox_row(ui, &mut self.play_ping_pong, "Loop");
-            mobile_checkbox_row(ui, &mut self.auto_camera, "Auto Cam");
-            ui.add_space(4.0);
-            let spd_txt = format!("{:.1}×", self.play_speed);
-            mobile_full_slider(
-                ui,
-                "Playback speed",
-                Some(&spd_txt),
-                &mut self.play_speed,
-                0.3..=6.0,
-            );
-        } else {
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut self.play_ping_pong, "Loop");
-                ui.checkbox(&mut self.auto_camera, "Auto Cam")
-                    .on_hover_text("Smoothly rotate camera to the best angle for each moving piece");
-                ui.label("Speed");
-                ui.add(egui::Slider::new(&mut self.play_speed, 0.3..=6.0).show_value(false));
-            });
-        }
+        ui.add_space(6.0);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        checkbox_row(ui, &mut self.play_ping_pong, "Loop", compact);
+        checkbox_row(ui, &mut self.auto_camera, "Auto Cam", compact)
+            .on_hover_text("Smoothly rotate camera to the best angle for each moving piece");
+        ui.add_space(4.0);
+        let spd_txt = format!("{:.1}×", self.play_speed);
+        full_slider(
+            ui,
+            "Playback speed",
+            Some(&spd_txt),
+            &mut self.play_speed,
+            0.3..=6.0,
+            compact,
+        );
 
         ui.separator();
 
-        // Piece visibility checkboxes
+        // Piece visibility tiles (3 columns, checkbox aligned right)
         ui.horizontal(|ui| {
             ui.label(RichText::new("Pieces").strong());
-            if is_mobile {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    if ui
-                        .add_sized([60.0, 34.0], egui::Button::new("None"))
-                        .clicked()
-                    {
-                        self.render_options.piece_visible = [false; MAX_PIECES];
-                    }
-                    if ui
-                        .add_sized([60.0, 34.0], egui::Button::new("All"))
-                        .clicked()
-                    {
-                        self.render_options.piece_visible = [true; MAX_PIECES];
-                    }
-                });
-            } else {
-                if ui.small_button("All").clicked() {
-                    self.render_options.piece_visible = [true; MAX_PIECES];
-                }
-                if ui.small_button("None").clicked() {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let btn_sz = if is_mobile {
+                    Vec2::new(60.0, 34.0)
+                } else {
+                    Vec2::new(48.0, 24.0)
+                };
+                if ui.add_sized(btn_sz, egui::Button::new("None")).clicked() {
                     self.render_options.piece_visible = [false; MAX_PIECES];
                 }
-            }
+                if ui.add_sized(btn_sz, egui::Button::new("All")).clicked() {
+                    self.render_options.piece_visible = [true; MAX_PIECES];
+                }
+            });
         });
-        if is_mobile {
-            let cols = 3usize;
-            let gap = 6.0;
-            let piece_count = self.puzzle.pieces.len();
-            let tile_w = ((ui.available_width() - gap * (cols - 1) as f32) / cols as f32)
-                .floor()
-                .max(64.0);
-            let tile_sz = Vec2::new(tile_w, 36.0);
-            ui.add_space(2.0);
-            for row_start in (0..piece_count).step_by(cols) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
-                    let row_end = (row_start + cols).min(piece_count);
-                    for p in row_start..row_end {
-                        let c = piece_color((p + 1) as u8);
-                        let label = RichText::new(format!("#{}", p + 1)).color(c).strong();
-                        mobile_checkbox_tile(
-                            ui,
-                            &mut self.render_options.piece_visible[p],
-                            label,
-                            tile_sz,
-                        );
-                    }
-                });
-            }
-        } else {
-            ui.horizontal_wrapped(|ui| {
-                for p in 0..self.puzzle.pieces.len() {
+        let cols = 3usize;
+        let gap = 6.0;
+        let piece_count = self.puzzle.pieces.len();
+        let tile_w = ((ui.available_width() - gap * (cols - 1) as f32) / cols as f32)
+            .floor()
+            .max(58.0);
+        let tile_sz = Vec2::new(tile_w, if is_mobile { 36.0 } else { 28.0 });
+        ui.add_space(2.0);
+        for row_start in (0..piece_count).step_by(cols) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                let row_end = (row_start + cols).min(piece_count);
+                for p in row_start..row_end {
                     let c = piece_color((p + 1) as u8);
                     let label = RichText::new(format!("#{}", p + 1)).color(c).strong();
-                    ui.checkbox(&mut self.render_options.piece_visible[p], label);
+                    checkbox_tile(
+                        ui,
+                        &mut self.render_options.piece_visible[p],
+                        label,
+                        tile_sz,
+                        compact,
+                    );
                 }
             });
         }
@@ -1896,53 +1724,58 @@ impl PuzzleSolverApp {
                 "{}%",
                 (self.render_options.wood_tint_amount * 100.0).round() as i32
             );
-            mobile_full_slider(
+            full_slider(
                 ui,
                 "Wood tint",
                 Some(&tint_txt),
                 &mut self.render_options.wood_tint_amount,
                 0.0..=1.0,
+                false,
             );
         }
         let exp_txt = format!("{:.2}", self.render_options.exploded);
-        mobile_full_slider(
+        full_slider(
             ui,
             "Explode view",
             Some(&exp_txt),
             &mut self.render_options.exploded,
             0.0..=3.0,
+            false,
         );
         let open_txt = format!(
             "{}%",
             (self.render_options.open_amount * 100.0).round() as i32
         );
-        mobile_full_slider(
+        full_slider(
             ui,
             "Open / gap",
             Some(&open_txt),
             &mut self.render_options.open_amount,
             0.0..=1.0,
+            false,
         );
         let chamf_txt = format!("{:.3}", self.render_options.chamfer_amount);
-        mobile_full_slider(
+        full_slider(
             ui,
             "Edge chamfer",
             Some(&chamf_txt),
             &mut self.render_options.chamfer_amount,
             0.0..=0.16,
+            false,
         );
 
         ui.add_space(6.0);
         ui.spacing_mut().item_spacing.y = 4.0;
-        mobile_checkbox_row(ui, &mut self.render_options.show_edges, "Edges");
-        mobile_checkbox_row(ui, &mut self.render_options.solid_pieces, "Solid Pieces");
-        mobile_checkbox_row(ui, &mut self.render_options.checkered, "Checkered");
-        mobile_checkbox_row(ui, &mut self.render_options.shadows, "Shadows");
+        checkbox_row(ui, &mut self.render_options.show_edges, "Edges", false);
+        checkbox_row(ui, &mut self.render_options.solid_pieces, "Solid Pieces", false);
+        checkbox_row(ui, &mut self.render_options.checkered, "Checkered", false);
+        checkbox_row(ui, &mut self.render_options.shadows, "Shadows", false);
         if is_solution_mode && has_solutions {
-            mobile_checkbox_row(
+            checkbox_row(
                 ui,
                 &mut self.render_options.show_result_overlay,
                 "Show Target",
+                false,
             );
         }
     }
@@ -2311,7 +2144,7 @@ impl eframe::App for PuzzleSolverApp {
         if is_mobile {
             self.show_mobile_bottom_nav(ui, &ctx);
 
-            let scene = self.build_scene();
+            let mut scene = self.build_scene();
             if self.mode != self.last_mode_for_cam || scene.grid.max != self.last_cam_grid_max {
                 self.camera.reset_for_grid(&scene.grid);
                 self.last_mode_for_cam = self.mode;
@@ -2345,6 +2178,15 @@ impl eframe::App for PuzzleSolverApp {
                         ui.add_space(10.0);
                     });
                 });
+
+            if !self.puzzle.solve_analyzed
+                && !self.mobile_show_view
+                && matches!(self.mode, AppMode::Pieces | AppMode::Result)
+            {
+                scene.hover_cells = self.editor.hovered_cells.clone();
+                scene.hover_layer = self.editor.hovered_layer;
+                scene.hover_is_erase = self.editor.hovered_is_erase;
+            }
 
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(Color32::from_rgb(20, 22, 28)))

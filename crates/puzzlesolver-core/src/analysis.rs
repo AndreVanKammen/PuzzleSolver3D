@@ -1,7 +1,10 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use crate::types::{offset_for_max, Int3D, PiecePlacement, Puzzle, VoxelGrid, MAX_PLACEMENTS};
+use crate::types::{
+    offset_for_max, xyz_from_offset, Int3D, PiecePlacement, Puzzle, VoxelGrid, MAX_PIECES,
+    MAX_PLACEMENTS,
+};
 
 #[derive(Debug, Clone)]
 pub enum AnalysisError {
@@ -172,6 +175,70 @@ impl AnalysisResult {
 
 /// Analyze a puzzle with all symmetry/duplicate pruning rules (Section 4.3, rules 1–4).
 pub fn analyze_puzzle(puzzle: &Puzzle) -> Result<AnalysisResult, AnalysisError> {
+    analyze_puzzle_inner(puzzle, true)
+}
+
+/// Generate placement volumes by computing all legal piece placements (ignoring existing
+/// `placement_volumes` and Rule 4 symmetry stripping), grouping placements by their placed
+/// axis-aligned bounding box, and OR'ing together all occupied voxels in each group.
+pub fn generate_placements_from_pieces(puzzle: &Puzzle) -> Result<Vec<VoxelGrid>, AnalysisError> {
+    let mut unrestricted = puzzle.clone();
+    unrestricted.placement_volumes.clear();
+    let res = analyze_puzzle_inner(&unrestricted, false)?;
+    let max = res.result_max;
+
+    let mut groups: Vec<((i16, i16, i16, i16, i16, i16), Vec<usize>)> = Vec::new();
+    for piece in &res.pieces {
+        // Deduplicate identical groups so duplicate pieces don't do redundant work.
+        if piece.group_count == 0 {
+            continue;
+        }
+        for pl in &piece.placements {
+            let Some(ref ro) = piece.rotations[pl.rotation as usize] else {
+                continue;
+            };
+            let base = pl.offset as usize;
+            let o = xyz_from_offset(max, base);
+            let bbox = (
+                o.x,
+                o.y,
+                o.z,
+                o.x + ro.max.x - 1,
+                o.y + ro.max.y - 1,
+                o.z + ro.max.z - 1,
+            );
+            let entry = if let Some(found) = groups.iter_mut().find(|(k, _)| *k == bbox) {
+                &mut found.1
+            } else {
+                groups.push((bbox, Vec::new()));
+                &mut groups.last_mut().unwrap().1
+            };
+            for &rel in &ro.offsets {
+                entry.push(base + rel as usize);
+            }
+        }
+    }
+
+    groups.sort_by_key(|(bbox, _)| *bbox);
+
+    let mut out = Vec::with_capacity(groups.len());
+    for (idx, (_, offsets)) in groups.into_iter().enumerate() {
+        let mut g = VoxelGrid::new(max);
+        let color = (idx + 1).min(MAX_PIECES) as u8;
+        for off in offsets {
+            if off < g.data.len() {
+                g.data[off] = color;
+            }
+        }
+        out.push(g);
+    }
+    Ok(out)
+}
+
+fn analyze_puzzle_inner(
+    puzzle: &Puzzle,
+    apply_result_symmetry: bool,
+) -> Result<AnalysisResult, AnalysisError> {
     if puzzle.pieces.is_empty() {
         return Err(AnalysisError::NoPieces);
     }
@@ -196,6 +263,13 @@ pub fn analyze_puzzle(puzzle: &Puzzle) -> Result<AnalysisResult, AnalysisError> 
     for &o in &result_offsets {
         board.data[o as usize] = 0;
     }
+
+    // Optional placement volume restrictions (empty list = original unrestricted solver path).
+    let active_placements: Vec<&VoxelGrid> = puzzle
+        .placement_volumes
+        .iter()
+        .filter(|pv| pv.max == result_max && pv.count_nonzero() > 0)
+        .collect();
 
     let piece_count = puzzle.pieces.len();
     let mut analyzed: Vec<AnalyzedPiece> = Vec::with_capacity(piece_count);
@@ -268,6 +342,15 @@ pub fn analyze_puzzle(puzzle: &Puzzle) -> Result<AnalysisResult, AnalysisError> 
                         for x in 0..=(result_max.x - ro.max.x) {
                             let off = offset_for_max(result_max, Int3D::new(x, y, z));
                             if ro.fits_in(&board, off) {
+                                if !active_placements.is_empty()
+                                    && !active_placements.iter().any(|pv| {
+                                        ro.offsets
+                                            .iter()
+                                            .all(|&rel| pv.data[off + rel as usize] != 0)
+                                    })
+                                {
+                                    continue;
+                                }
                                 if placements.len() >= MAX_PLACEMENTS {
                                     return Err(AnalysisError::TooManyPlacements(cur + 1));
                                 }
@@ -354,18 +437,29 @@ pub fn analyze_puzzle(puzzle: &Puzzle) -> Result<AnalysisResult, AnalysisError> 
     for &o in &result_offsets {
         board.data[o as usize] = 0;
     }
-    let result_symmetry = compute_result_symmetry(&board);
+    let mut result_symmetry = compute_result_symmetry(&board);
+    if !active_placements.is_empty() {
+        for rot in 1..24u8 {
+            if result_symmetry[rot as usize]
+                && !placements_invariant_under_rot(&active_placements, result_max, rot)
+            {
+                result_symmetry[rot as usize] = false;
+            }
+        }
+    }
 
     let mut sorted_indices: Vec<usize> = (0..piece_count).collect();
     sort_piece_indices(&analyzed, &mut sorted_indices);
 
     // Strip symmetric rotations from the last sorted unique piece (group_count == 1).
-    for &idx in sorted_indices.iter().rev() {
-        if analyzed[idx].group_count == 1 {
-            analyzed[idx]
-                .placements
-                .retain(|pl| !result_symmetry[pl.rotation as usize]);
-            break;
+    if apply_result_symmetry {
+        for &idx in sorted_indices.iter().rev() {
+            if analyzed[idx].group_count == 1 {
+                analyzed[idx]
+                    .placements
+                    .retain(|pl| !result_symmetry[pl.rotation as usize]);
+                break;
+            }
         }
     }
 
@@ -457,6 +551,54 @@ fn compute_result_symmetry(sym_grid: &VoxelGrid) -> [bool; 24] {
         rots.push(ro);
     }
     sym
+}
+
+/// Returns `true` when the set of placement volumes is invariant under rotation `rot`
+/// within the bounding box `result_max`.
+fn placements_invariant_under_rot(
+    placements: &[&VoxelGrid],
+    result_max: Int3D,
+    rot: u8,
+) -> bool {
+    let mut base_sets: Vec<Vec<usize>> = Vec::with_capacity(placements.len());
+    for pv in placements {
+        let mut s = Vec::new();
+        for (i, &v) in pv.data.iter().enumerate() {
+            if v != 0 {
+                s.push(i);
+            }
+        }
+        base_sets.push(s);
+    }
+    let rot_max_arg = Int3D::new(result_max.x - 1, result_max.y - 1, result_max.z - 1);
+    let mut rot_set = Vec::new();
+    for pv in placements {
+        rot_set.clear();
+        for z in 0..result_max.z {
+            for y in 0..result_max.y {
+                for x in 0..result_max.x {
+                    if pv.get(x, y, z) != 0 {
+                        let (np, _) = crate::types::do_rot(rot, Int3D::new(x, y, z), rot_max_arg);
+                        if np.x < 0
+                            || np.x >= result_max.x
+                            || np.y < 0
+                            || np.y >= result_max.y
+                            || np.z < 0
+                            || np.z >= result_max.z
+                        {
+                            return false;
+                        }
+                        rot_set.push(offset_for_max(result_max, np));
+                    }
+                }
+            }
+        }
+        rot_set.sort_unstable();
+        if !base_sets.iter().any(|b| b == &rot_set) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Exact comparator matching Delphi's `SortSortPos`:

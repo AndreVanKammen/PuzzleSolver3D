@@ -1,6 +1,7 @@
 mod app;
 mod editor_2d;
 mod file_dialog;
+mod generator_runner;
 mod icons;
 mod palette;
 mod renderer_3d;

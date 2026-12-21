@@ -22,9 +22,10 @@ pub struct EditorState {
     pub stream_z: bool,
     pub checkered: bool,
     pub show_ghost: bool,
-    pub undo_snapshot: Option<VoxelGrid>,
-    pub undo_owner_key: String,
-    last_stroke_owner: String,
+    /// Pre-edit grid captured on the first mutation of a stroke or discrete action.
+    pending_undo_grid: Option<VoxelGrid>,
+    stroke_undo_pushed: bool,
+    resize_undo_pushed: bool,
     /// Voxels previewed in the 3D viewport when hovering over the 2D editor grid.
     pub hovered_cells: Vec<Int3D>,
     /// Active Z-layer slice previewed in the 3D viewport when hovering over the 2D editor grid.
@@ -46,9 +47,9 @@ impl Default for EditorState {
             stream_z: false,
             checkered: true,
             show_ghost: true,
-            undo_snapshot: None,
-            undo_owner_key: String::new(),
-            last_stroke_owner: String::new(),
+            pending_undo_grid: None,
+            stroke_undo_pushed: false,
+            resize_undo_pushed: false,
             hovered_cells: Vec::new(),
             hovered_layer: None,
             hovered_is_erase: false,
@@ -57,36 +58,14 @@ impl Default for EditorState {
 }
 
 impl EditorState {
-    pub fn ensure_undo_snapshot(&mut self, owner_key: &str, grid: &VoxelGrid) {
-        if self.last_stroke_owner != owner_key {
-            self.undo_snapshot = Some(grid.clone());
-            self.undo_owner_key = owner_key.to_string();
-            self.last_stroke_owner = owner_key.to_string();
-        }
+    pub fn take_pending_undo(&mut self) -> Option<VoxelGrid> {
+        self.pending_undo_grid.take()
     }
 
-    pub fn push_undo(&mut self, owner_key: &str, grid: &VoxelGrid) {
-        self.undo_snapshot = Some(grid.clone());
-        self.undo_owner_key = owner_key.to_string();
-        self.last_stroke_owner.clear();
-    }
-
-    pub fn can_undo(&self, owner_key: &str) -> bool {
-        self.undo_snapshot.is_some() && self.undo_owner_key == owner_key
-    }
-
-    pub fn apply_undo(&mut self, owner_key: &str, grid: &mut VoxelGrid) -> bool {
-        if self.undo_owner_key != owner_key {
-            return false;
-        }
-        if let Some(prev) = self.undo_snapshot.take() {
-            let current = grid.clone();
-            *grid = prev;
-            self.undo_snapshot = Some(current);
-            self.last_stroke_owner.clear();
-            return true;
-        }
-        false
+    pub fn reset_stroke_state(&mut self) {
+        self.pending_undo_grid = None;
+        self.stroke_undo_pushed = false;
+        self.resize_undo_pushed = false;
     }
 
     fn apply_paint(&self, grid: &mut VoxelGrid, x: i16, y: i16, z: i16, val: u8) -> bool {
@@ -207,7 +186,6 @@ impl EditorState {
         icons: &AppIcons,
         grid: &mut VoxelGrid,
         draw_color: u8,
-        owner_key: &str,
         editable: bool,
         allow_resize: bool,
     ) -> bool {
@@ -368,12 +346,16 @@ impl EditorState {
                 } else {
                     draw_color
                 };
-                self.ensure_undo_snapshot(owner_key, grid);
+                let pre = (!self.stroke_undo_pushed).then(|| grid.clone());
                 if self.apply_paint(grid, cx, cy, cz, val) {
+                    if let Some(old) = pre {
+                        self.pending_undo_grid = Some(old);
+                        self.stroke_undo_pushed = true;
+                    }
                     modified = true;
                 }
             } else if !primary_down && !secondary_down {
-                self.last_stroke_owner.clear();
+                self.stroke_undo_pushed = false;
             }
         }
 
@@ -468,6 +450,7 @@ impl EditorState {
             let mut sz = grid.max.z;
             let max_d = MAX_DIM as i16;
             let mut changed = false;
+            let mut resize_active = false;
 
             let gap = 6.0;
             let crop_w = if is_mobile { 58.0 } else { 52.0 };
@@ -479,21 +462,24 @@ impl EditorState {
                 ui.spacing_mut().item_spacing.x = gap;
                 ui.vertical(|ui| {
                     ui.weak("X");
-                    changed |= ui
-                        .add_sized([cell_w, input_h], egui::DragValue::new(&mut sx).range(1..=max_d))
-                        .changed();
+                    let r = ui
+                        .add_sized([cell_w, input_h], egui::DragValue::new(&mut sx).range(1..=max_d));
+                    changed |= r.changed();
+                    resize_active |= r.dragged() || r.has_focus();
                 });
                 ui.vertical(|ui| {
                     ui.weak("Y");
-                    changed |= ui
-                        .add_sized([cell_w, input_h], egui::DragValue::new(&mut sy).range(1..=max_d))
-                        .changed();
+                    let r = ui
+                        .add_sized([cell_w, input_h], egui::DragValue::new(&mut sy).range(1..=max_d));
+                    changed |= r.changed();
+                    resize_active |= r.dragged() || r.has_focus();
                 });
                 ui.vertical(|ui| {
                     ui.weak("Z");
-                    changed |= ui
-                        .add_sized([cell_w, input_h], egui::DragValue::new(&mut sz).range(1..=max_d))
-                        .changed();
+                    let r = ui
+                        .add_sized([cell_w, input_h], egui::DragValue::new(&mut sz).range(1..=max_d));
+                    changed |= r.changed();
+                    resize_active |= r.dragged() || r.has_focus();
                 });
                 ui.vertical(|ui| {
                     ui.weak(" ");
@@ -502,8 +488,9 @@ impl EditorState {
                         .on_hover_text("Remove empty outer layers around the shape")
                         .clicked()
                     {
-                        self.push_undo(owner_key, grid);
+                        let before = grid.clone();
                         if grid.trim() {
+                            self.pending_undo_grid = Some(before);
                             self.z_layer = self.z_layer.min(grid.max.z - 1);
                             sx = grid.max.x;
                             sy = grid.max.y;
@@ -515,10 +502,16 @@ impl EditorState {
             });
 
             if changed {
-                self.push_undo(owner_key, grid);
+                if !self.resize_undo_pushed {
+                    self.pending_undo_grid = Some(grid.clone());
+                    self.resize_undo_pushed = true;
+                }
                 *grid = grid.resized(Int3D::new(sx, sy, sz));
                 self.z_layer = self.z_layer.min(sz - 1);
                 modified = true;
+            }
+            if !resize_active {
+                self.resize_undo_pushed = false;
             }
             ui.add_space(4.0);
         }
@@ -843,20 +836,32 @@ impl EditorState {
         }
 
         if let Some((dx, dy, dz)) = move_delta {
-            self.push_undo(owner_key, grid);
-            *grid = grid.moved(dx, dy, dz);
-            modified = true;
+            let before = grid.clone();
+            let next = grid.moved(dx, dy, dz);
+            if next != before {
+                self.pending_undo_grid = Some(before);
+                *grid = next;
+                modified = true;
+            }
         }
         if let Some(r) = rot_idx {
-            self.push_undo(owner_key, grid);
-            *grid = grid.rotated(r);
-            self.z_layer = self.z_layer.min(grid.max.z - 1);
-            modified = true;
+            let before = grid.clone();
+            let next = grid.rotated(r);
+            if next != before {
+                self.pending_undo_grid = Some(before);
+                *grid = next;
+                self.z_layer = self.z_layer.min(grid.max.z - 1);
+                modified = true;
+            }
         }
         if let Some(axis) = mirror_axis {
-            self.push_undo(owner_key, grid);
-            *grid = grid.mirrored(axis);
-            modified = true;
+            let before = grid.clone();
+            let next = grid.mirrored(axis);
+            if next != before {
+                self.pending_undo_grid = Some(before);
+                *grid = next;
+                modified = true;
+            }
         }
 
         modified

@@ -548,3 +548,32 @@ fn cutler_holey_notchable_full_parallel() {
         .collect();
     eprintln!("  By holes: {}", holes.join(", "));
 }
+
+#[test]
+fn bumped_placement_accepts_16_overlap_voxels() {
+    use puzzlesolver_core::{GeneratorOptions, IncrementalGenerator};
+
+    let base = parse_puz_file(test_data_path("dnorty.puz")).expect("parse dnorty.puz");
+    let mut p = base.clone();
+    p.placement_volumes = base.generate_placements_from_solution(0, true);
+    for (x, y, z) in [(3, 3, 1), (3, 4, 1), (4, 3, 1), (4, 4, 1)] {
+        p.placement_volumes[2].set(x, y, z, 3);
+    }
+    let opts = GeneratorOptions {
+        outer_limits: true,
+        require_connected: true,
+        disassemble_only: true,
+        notchable_only: false,
+        allow_empty: false,
+        max_empty_voxels: 0,
+        min_piece_voxels: 1,
+        min_move_level: 1,
+        max_saved: 10,
+        deduplicate: true,
+        randomized: false,
+        seed: 1,
+    };
+    let mut gen = IncrementalGenerator::new(&p, opts).expect("16 overlap voxels should now work");
+    let _ = gen.step_budget(5_000);
+    assert!(gen.stats.checked > 0);
+}

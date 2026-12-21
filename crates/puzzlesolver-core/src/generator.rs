@@ -2196,9 +2196,9 @@ fn build_slot_patterns(
         return Ok(out);
     }
 
-    if rem.len() > 14 {
+    if rem.len() > 16 {
         return Err(format!(
-            "A placement slot has {} removable overlap voxels (max 14 with Notchable off). Turn on 'Notchable only' or shrink the overlap.",
+            "A placement slot has {} removable overlap voxels (max 16 with Notchable off). Turn on 'Notchable only' or shrink the overlap.",
             rem.len()
         ));
     }

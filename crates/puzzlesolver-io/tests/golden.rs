@@ -142,3 +142,39 @@ fn top_n_solution_cap_keeps_fewest_moves() {
         "expected retained solutions sorted by fewest moves first"
     );
 }
+
+#[test]
+fn regression_altekube_outer_limits_has_no_outer_holes() {
+    use puzzlesolver_core::{IncrementalSolver, StepStatus};
+
+    let mut puzzle =
+        parse_puz_file(test_data_path("altekube desgin Jerry J.puz")).expect("parse altekube");
+    puzzle.options.outer_limits = true;
+    puzzle.options.disassemble = false;
+    puzzle.options.save_solutions = true;
+
+    let mut solver = IncrementalSolver::new(&puzzle)
+        .expect("init altekube solver")
+        .with_max_saved_solutions(Some(50));
+
+    assert_eq!(
+        solver.analysis.edge_offsets.len(),
+        296,
+        "expected all 296 outer shell voxels of 8x8x8 cube to be required"
+    );
+
+    for _ in 0..25 {
+        let status = solver.step_budget(2048);
+        if solver.solutions.len() >= 5 || status == StepStatus::Finished {
+            break;
+        }
+    }
+
+    assert!(
+        solver
+            .solutions
+            .iter()
+            .all(|sol| solver.analysis.edge_offsets.iter().all(|&off| sol.grid.data[off as usize] != 0)),
+        "found solution with hole on outer surface"
+    );
+}

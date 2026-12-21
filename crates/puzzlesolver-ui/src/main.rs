@@ -15,7 +15,7 @@ fn main() -> eframe::Result<()> {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("PuzzleSolver 3D")
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([800.0, 520.0]),
+            .with_min_inner_size([360.0, 520.0]),
         renderer: eframe::Renderer::Glow,
         depth_buffer: 24,
         ..Default::default()

@@ -8,7 +8,8 @@ use three_d::vec3;
 use crate::editor_2d::EditorState;
 use crate::file_dialog::{FileDialogBridge, FileEvent};
 use crate::icons::{
-    icon_label_button, media_button, toolbar_button, toolbar_dropdown_button, AppIcons, MediaIcon,
+    icon_label_button, media_button, nav_icon_button, nav_tab_button, toolbar_button,
+    toolbar_dropdown_button, AppIcons, MediaIcon, NavIcon,
 };
 use crate::palette::{contrast_text, piece_color};
 use crate::renderer_3d::{
@@ -16,6 +17,8 @@ use crate::renderer_3d::{
 };
 use crate::samples::{SAMPLE_PUZZLES, WOOD_TEXTURES};
 use crate::solver_runner::SolverRunner;
+
+const MOBILE_BREAKPOINT: f32 = 750.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AppMode {
@@ -63,7 +66,12 @@ pub struct PuzzleSolverApp {
     show_info_window: bool,
     show_log_window: bool,
     show_about_window: bool,
+    show_resize_window: bool,
+    resize_draft: [i16; 3],
     info_draft: String,
+
+    // Mobile navigation state
+    mobile_design_submode: bool,
 
     // UI helpers
     icons: AppIcons,
@@ -109,7 +117,10 @@ impl PuzzleSolverApp {
             show_info_window: false,
             show_log_window: false,
             show_about_window: false,
+            show_resize_window: false,
+            resize_draft: [6, 6, 6],
             info_draft: String::new(),
+            mobile_design_submode: false,
             icons,
             editor: EditorState::default(),
             renderer,
@@ -120,8 +131,8 @@ impl PuzzleSolverApp {
             last_cam_grid_max: Int3D::ZERO,
         };
 
-        // Load Simple.puz on startup so the 3D viewport immediately showcases a live puzzle.
-        if let Some(sample) = SAMPLE_PUZZLES.get(1) {
+        // Load Dnorty burr on startup so the 3D viewport immediately showcases a classic puzzle.
+        if let Some(sample) = SAMPLE_PUZZLES.iter().find(|s| s.filename == "dnorty.puz") {
             app.load_puz_bytes(sample.filename.to_string(), sample.bytes);
         }
         app
@@ -157,6 +168,9 @@ impl PuzzleSolverApp {
                 } else {
                     AppMode::Pieces
                 };
+                if !matches!(self.mode, AppMode::Pieces | AppMode::Result) {
+                    self.mobile_design_submode = false;
+                }
                 self.solve_tab = if has_solutions {
                     SolveSubTab::Solutions
                 } else {
@@ -302,8 +316,13 @@ impl PuzzleSolverApp {
                     self.analysis = Some(a);
                 }
                 self.puzzle.stats = upd.stats;
-                if !upd.new_solutions.is_empty() {
-                    self.puzzle.solutions.extend(upd.new_solutions);
+                if let Some(sols) = upd.replace_solutions {
+                    self.puzzle.solutions = sols;
+                    if !self.puzzle.solutions.is_empty()
+                        && self.selected_solution >= self.puzzle.solutions.len()
+                    {
+                        self.selected_solution = self.puzzle.solutions.len() - 1;
+                    }
                 }
                 if let Some(err) = upd.error {
                     self.status_message = format!("Solver error: {err}");
@@ -981,7 +1000,11 @@ impl PuzzleSolverApp {
                     ui.strong(self.puzzle.stats.solutions_disassembled.to_string());
                     ui.end_row();
                     ui.label("Saved solutions:");
-                    ui.label(self.puzzle.solutions.len().to_string());
+                    ui.label(format!(
+                        "{} / {} max (fewest moves)",
+                        self.puzzle.solutions.len(),
+                        puzzlesolver_core::DEFAULT_MAX_SAVED_SOLUTIONS
+                    ));
                     ui.end_row();
                     ui.label("Pieces checked:");
                     ui.label(self.puzzle.stats.total_piece_checked.to_string());
@@ -1198,8 +1221,11 @@ impl PuzzleSolverApp {
             }
 
             ui.checkbox(&mut self.render_options.show_edges, "Edges");
+            ui.checkbox(&mut self.render_options.piece_edges_only, "Piece Edges")
+                .on_hover_text("Show edges and chamfers only on outer boundaries of each piece");
             ui.checkbox(&mut self.render_options.open_gap, "Open");
             ui.checkbox(&mut self.render_options.checkered, "Checkered");
+            ui.checkbox(&mut self.render_options.shadows, "Shadows");
             if matches!(self.mode, AppMode::Solve | AppMode::Play)
                 && !self.puzzle.solutions.is_empty()
             {
@@ -1214,6 +1240,283 @@ impl PuzzleSolverApp {
                 self.camera.reset_for_grid(grid);
             }
         });
+    }
+
+    fn show_mobile_viewport_controls(&mut self, ui: &mut egui::Ui, grid: &VoxelGrid) {
+        let has_solutions = !self.puzzle.solutions.is_empty();
+        let is_solution_mode = matches!(self.mode, AppMode::Solve | AppMode::Play);
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+
+            let current_tex_name = self
+                .render_options
+                .wood_texture_idx
+                .and_then(|i| WOOD_TEXTURES.get(i))
+                .map_or("Solid", |t| t.name);
+
+            egui::ComboBox::from_id_salt("mobile_wood_tex_combo")
+                .width(92.0)
+                .selected_text(current_tex_name)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut self.render_options.wood_texture_idx,
+                        None,
+                        "Solid Colors",
+                    );
+                    for (i, tex) in WOOD_TEXTURES.iter().enumerate() {
+                        ui.selectable_value(
+                            &mut self.render_options.wood_texture_idx,
+                            Some(i),
+                            tex.name,
+                        );
+                    }
+                });
+
+            ui.label(egui::RichText::new("Exp").small())
+                .on_hover_text("Explode view");
+            let slider_w = (ui.available_width() - 122.0).clamp(48.0, 120.0);
+            ui.add_sized(
+                [slider_w, 22.0],
+                egui::Slider::new(&mut self.render_options.exploded, 0.0..=3.0).show_value(false),
+            );
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+
+                let view_resp = toolbar_dropdown_button(ui, "View");
+                egui::Popup::menu(&view_resp)
+                    .align(egui::RectAlign::BOTTOM_END)
+                    .show(|ui| {
+                        ui.set_min_width(148.0);
+                        if self.render_options.wood_texture_idx.is_some() {
+                            ui.checkbox(
+                                &mut self.render_options.tint_wood_with_piece_color,
+                                "Tint wood",
+                            );
+                        }
+                        ui.checkbox(&mut self.render_options.show_edges, "Edges");
+                        ui.checkbox(&mut self.render_options.piece_edges_only, "Piece Edges")
+                            .on_hover_text(
+                                "Show edges and chamfers only on outer boundaries of each piece",
+                            );
+                        ui.checkbox(&mut self.render_options.open_gap, "Open");
+                        ui.checkbox(&mut self.render_options.checkered, "Checkered");
+                        ui.checkbox(&mut self.render_options.shadows, "Shadows");
+                        if is_solution_mode && has_solutions {
+                            ui.checkbox(&mut self.render_options.show_result_overlay, "Show Target");
+                        }
+                    });
+
+                if ui
+                    .add_sized([48.0, 26.0], egui::Button::new("Reset"))
+                    .on_hover_text("Reset View")
+                    .clicked()
+                {
+                    self.camera.reset_for_grid(grid);
+                }
+            });
+        });
+    }
+
+    fn show_mobile_bottom_nav(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        egui::Panel::bottom("mobile_nav")
+            .exact_size(48.0)
+            .frame(
+                egui::Frame::NONE
+                    .fill(Color32::from_rgb(28, 31, 38))
+                    .inner_margin(egui::Margin::symmetric(6, 5))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(52, 56, 66))),
+            )
+            .show(ui, |ui| {
+                let gap = 6.0;
+                let btn_h = 38.0;
+                let icon_w = 42.0;
+                let avail_w = ui.available_width().max(220.0);
+
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+
+                    if !self.mobile_design_submode {
+                        let menu_resp = nav_icon_button(ui, NavIcon::Hamburger, Vec2::new(icon_w, btn_h))
+                            .on_hover_text("Menu");
+                        egui::Popup::menu(&menu_resp)
+                            .align(egui::RectAlign::TOP_START)
+                            .show(|ui| {
+                                ui.set_min_width(180.0);
+                                if ui.button("Open .puz…").clicked() {
+                                    self.files.open_puz(ctx);
+                                    ui.close();
+                                }
+                                if ui.button("Save .puz…").clicked() {
+                                    let bytes = serialize_puz_bytes(&self.puzzle);
+                                    self.files
+                                        .save_puz(ctx, self.puzzle_name.clone(), bytes);
+                                    ui.close();
+                                }
+                                ui.menu_button("Samples", |ui| {
+                                    for sample in SAMPLE_PUZZLES {
+                                        if ui.button(sample.name).clicked() {
+                                            self.load_puz_bytes(
+                                                sample.filename.to_string(),
+                                                sample.bytes,
+                                            );
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                                ui.separator();
+                                ui.menu_button("Edit", |ui| {
+                                    let can_undo = self.can_undo_active();
+                                    if ui
+                                        .add_enabled(can_undo, egui::Button::new("Undo"))
+                                        .clicked()
+                                    {
+                                        self.apply_undo_active();
+                                        ui.close();
+                                    }
+                                    let can_resize = !self.puzzle.solve_analyzed
+                                        && (self.mode != AppMode::Pieces
+                                            || self.selected_piece < self.puzzle.pieces.len());
+                                    if ui
+                                        .add_enabled(can_resize, egui::Button::new("Resize…"))
+                                        .clicked()
+                                    {
+                                        self.open_resize_dialog();
+                                        ui.close();
+                                    }
+                                    let can_clear = self.puzzle.solve_analyzed
+                                        || !self.puzzle.solutions.is_empty();
+                                    if ui
+                                        .add_enabled(can_clear, egui::Button::new("Clear"))
+                                        .clicked()
+                                    {
+                                        self.clear_solutions();
+                                        ui.close();
+                                    }
+                                });
+                                ui.separator();
+                                if ui.button("Info…").clicked() {
+                                    self.info_draft = self.puzzle.info.join("\n");
+                                    self.show_info_window = true;
+                                    ui.close();
+                                }
+                                if ui.button("Solve Log…").clicked() {
+                                    self.show_log_window = true;
+                                    ui.close();
+                                }
+                                if ui.button("About…").clicked() {
+                                    self.show_about_window = true;
+                                    ui.close();
+                                }
+                            });
+
+                        let tab_w = ((avail_w - icon_w - gap * 3.0) / 3.0).floor().max(56.0);
+                        let design_selected = matches!(self.mode, AppMode::Pieces | AppMode::Result);
+                        if nav_tab_button(
+                            ui,
+                            self.icons.tb_pieces.as_ref(),
+                            "Design",
+                            Vec2::new(tab_w, btn_h),
+                            design_selected,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            self.mobile_design_submode = true;
+                            if !matches!(self.mode, AppMode::Pieces | AppMode::Result) {
+                                self.mode = AppMode::Pieces;
+                            }
+                        }
+                        if nav_tab_button(
+                            ui,
+                            self.icons.tb_solve.as_ref(),
+                            "Solve",
+                            Vec2::new(tab_w, btn_h),
+                            self.mode == AppMode::Solve,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            self.mode = AppMode::Solve;
+                        }
+                        if nav_tab_button(
+                            ui,
+                            self.icons.tb_play.as_ref(),
+                            "Play",
+                            Vec2::new(tab_w, btn_h),
+                            self.mode == AppMode::Play,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            self.mode = AppMode::Play;
+                        }
+                    } else {
+                        if nav_icon_button(ui, NavIcon::Back, Vec2::new(icon_w, btn_h))
+                            .on_hover_text("Back")
+                            .clicked()
+                        {
+                            self.mobile_design_submode = false;
+                        }
+
+                        let undo_w = 70.0;
+                        let tab_w = ((avail_w - icon_w - undo_w - gap * 3.0) / 2.0)
+                            .floor()
+                            .max(58.0);
+                        if nav_tab_button(
+                            ui,
+                            self.icons.tb_pieces.as_ref(),
+                            "Pieces",
+                            Vec2::new(tab_w, btn_h),
+                            self.mode == AppMode::Pieces,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            self.mode = AppMode::Pieces;
+                        }
+                        if nav_tab_button(
+                            ui,
+                            self.icons.tb_result.as_ref(),
+                            "Result",
+                            Vec2::new(tab_w, btn_h),
+                            self.mode == AppMode::Result,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            self.mode = AppMode::Result;
+                        }
+                        let can_undo = self.can_undo_active();
+                        if nav_tab_button(
+                            ui,
+                            self.icons.tb_undo.as_ref(),
+                            "Undo",
+                            Vec2::new(undo_w, btn_h),
+                            false,
+                            can_undo,
+                        )
+                        .clicked()
+                        {
+                            self.apply_undo_active();
+                        }
+                    }
+                });
+            });
+    }
+
+    fn open_resize_dialog(&mut self) {
+        let max = match self.mode {
+            AppMode::Pieces => self
+                .puzzle
+                .pieces
+                .get(self.selected_piece)
+                .map_or(Int3D::new(6, 6, 6), |g| g.max),
+            _ => self.puzzle.result.max,
+        };
+        self.resize_draft = [max.x.max(1), max.y.max(1), max.z.max(1)];
+        self.show_resize_window = true;
     }
 
     fn show_dialogs(&mut self, ctx: &egui::Context) {
@@ -1269,6 +1572,59 @@ impl PuzzleSolverApp {
                 });
             self.show_about_window = open;
         }
+
+        if self.show_resize_window {
+            let mut open = self.show_resize_window;
+            let mut apply = false;
+            let max_d = puzzlesolver_core::MAX_DIM as i16;
+            let target_label = if self.mode == AppMode::Pieces {
+                format!("Piece #{}", self.selected_piece + 1)
+            } else {
+                "Result volume".to_string()
+            };
+            egui::Window::new("Resize Grid")
+                .open(&mut open)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.label(format!("Target: {target_label}"));
+                    egui::Grid::new("resize_dialog_grid")
+                        .spacing([8.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label("X:");
+                            ui.add(egui::DragValue::new(&mut self.resize_draft[0]).range(1..=max_d));
+                            ui.label("Y:");
+                            ui.add(egui::DragValue::new(&mut self.resize_draft[1]).range(1..=max_d));
+                            ui.label("Z:");
+                            ui.add(egui::DragValue::new(&mut self.resize_draft[2]).range(1..=max_d));
+                            ui.end_row();
+                        });
+                    ui.add_space(6.0);
+                    if ui.button("Apply").clicked() {
+                        apply = true;
+                    }
+                });
+            if apply {
+                let new_max = Int3D::new(
+                    self.resize_draft[0].clamp(1, max_d),
+                    self.resize_draft[1].clamp(1, max_d),
+                    self.resize_draft[2].clamp(1, max_d),
+                );
+                if self.mode == AppMode::Pieces {
+                    let idx = self.selected_piece;
+                    if let Some(piece) = self.puzzle.pieces.get_mut(idx) {
+                        self.editor.push_undo(&format!("piece:{idx}"), piece);
+                        *piece = piece.resized(new_max);
+                        self.editor.z_layer = self.editor.z_layer.min(new_max.z - 1);
+                    }
+                } else {
+                    self.editor.push_undo("result", &self.puzzle.result);
+                    self.puzzle.result = self.puzzle.result.resized(new_max);
+                    self.editor.z_layer = self.editor.z_layer.min(new_max.z - 1);
+                }
+                open = false;
+            }
+            self.show_resize_window = open;
+        }
     }
 }
 
@@ -1278,48 +1634,98 @@ impl eframe::App for PuzzleSolverApp {
         self.poll_background_events(&ctx);
         self.update_playback(&ctx);
 
-        self.show_top_bars(ui);
+        let content_rect = ctx.content_rect();
+        let is_mobile = content_rect.width() < MOBILE_BREAKPOINT;
 
-        egui::Panel::left("left_panel")
-            .default_size(320.0)
-            .min_size(250.0)
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| match self.mode {
-                    AppMode::Pieces => self.show_pieces_panel(ui),
-                    AppMode::Result => self.show_result_panel(ui),
-                    AppMode::Solve => self.show_solve_panel(ui),
-                    AppMode::Play => self.show_play_panel(ui),
+        if is_mobile {
+            self.show_mobile_bottom_nav(ui, &ctx);
+
+            let usable_h = (content_rect.height() - 48.0).max(200.0);
+            egui::Panel::bottom("mobile_active_panel")
+                .resizable(true)
+                .default_size(usable_h * 0.50)
+                .size_range((usable_h * 0.25)..=(usable_h * 0.75))
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| match self.mode {
+                        AppMode::Pieces => self.show_pieces_panel(ui),
+                        AppMode::Result => self.show_result_panel(ui),
+                        AppMode::Solve => self.show_solve_panel(ui),
+                        AppMode::Play => self.show_play_panel(ui),
+                    });
                 });
-            });
 
-        let scene = self.build_scene();
-        if self.mode != self.last_mode_for_cam || scene.grid.max != self.last_cam_grid_max {
-            self.camera.reset_for_grid(&scene.grid);
-            self.last_mode_for_cam = self.mode;
-            self.last_cam_grid_max = scene.grid.max;
+            let scene = self.build_scene();
+            if self.mode != self.last_mode_for_cam || scene.grid.max != self.last_cam_grid_max {
+                self.camera.reset_for_grid(&scene.grid);
+                self.last_mode_for_cam = self.mode;
+                self.last_cam_grid_max = scene.grid.max;
+            }
+
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(Color32::from_rgb(20, 22, 28)))
+                .show(ui, |ui| {
+                    egui::Frame::NONE
+                        .fill(Color32::from_rgb(31, 34, 42))
+                        .inner_margin(egui::Margin::symmetric(6, 5))
+                        .stroke(Stroke::new(1.0, Color32::from_rgb(52, 56, 66)))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            self.show_mobile_viewport_controls(ui, &scene.grid);
+                        });
+
+                    let avail = ui.available_size().max(Vec2::new(64.0, 64.0));
+                    if let Some(ref renderer) = self.renderer {
+                        show_3d_viewport(ui, renderer, scene, &mut self.camera, avail);
+                    } else {
+                        ui.centered_and_justified(|ui| {
+                            ui.label("3D OpenGL/WebGL2 context unavailable.");
+                        });
+                    }
+                });
+        } else {
+            self.show_top_bars(ui);
+
+            egui::Panel::left("left_panel")
+                .default_size(320.0)
+                .min_size(250.0)
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| match self.mode {
+                        AppMode::Pieces => self.show_pieces_panel(ui),
+                        AppMode::Result => self.show_result_panel(ui),
+                        AppMode::Solve => self.show_solve_panel(ui),
+                        AppMode::Play => self.show_play_panel(ui),
+                    });
+                });
+
+            let scene = self.build_scene();
+            if self.mode != self.last_mode_for_cam || scene.grid.max != self.last_cam_grid_max {
+                self.camera.reset_for_grid(&scene.grid);
+                self.last_mode_for_cam = self.mode;
+                self.last_cam_grid_max = scene.grid.max;
+            }
+
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(Color32::from_rgb(20, 22, 28)))
+                .show(ui, |ui| {
+                    egui::Frame::NONE
+                        .fill(Color32::from_rgb(31, 34, 42))
+                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .stroke(Stroke::new(1.0, Color32::from_rgb(52, 56, 66)))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            self.show_viewport_controls(ui, &scene.grid);
+                        });
+
+                    let avail = ui.available_size().max(Vec2::new(64.0, 64.0));
+                    if let Some(ref renderer) = self.renderer {
+                        show_3d_viewport(ui, renderer, scene, &mut self.camera, avail);
+                    } else {
+                        ui.centered_and_justified(|ui| {
+                            ui.label("3D OpenGL/WebGL2 context unavailable.");
+                        });
+                    }
+                });
         }
-
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(Color32::from_rgb(20, 22, 28)))
-            .show(ui, |ui| {
-                egui::Frame::NONE
-                    .fill(Color32::from_rgb(31, 34, 42))
-                    .inner_margin(egui::Margin::symmetric(8, 6))
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(52, 56, 66)))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        self.show_viewport_controls(ui, &scene.grid);
-                    });
-
-                let avail = ui.available_size().max(Vec2::new(64.0, 64.0));
-                if let Some(ref renderer) = self.renderer {
-                    show_3d_viewport(ui, renderer, scene, &mut self.camera, avail);
-                } else {
-                    ui.centered_and_justified(|ui| {
-                        ui.label("3D OpenGL/WebGL2 context unavailable.");
-                    });
-                }
-            });
 
         self.show_dialogs(&ctx);
     }

@@ -169,23 +169,35 @@ impl EditorState {
             self.z_layer = grid.max.z - 1;
         }
 
+        let is_mobile = ui.ctx().content_rect().width() < 750.0;
+
         // Z-layer bar
         ui.horizontal(|ui| {
             ui.label(format!("Layer Z: {} / {}", self.z_layer + 1, grid.max.z));
-            if ui.small_button("−").clicked() && self.z_layer > 0 {
+            let step_sz = if is_mobile {
+                Vec2::new(28.0, 24.0)
+            } else {
+                Vec2::new(20.0, 18.0)
+            };
+            if ui.add_sized(step_sz, egui::Button::new("−")).clicked() && self.z_layer > 0 {
                 self.z_layer -= 1;
             }
             let max_z = (grid.max.z - 1).max(0);
             ui.add(egui::Slider::new(&mut self.z_layer, 0..=max_z).show_value(false));
-            if ui.small_button("+").clicked() && self.z_layer < max_z {
+            if ui.add_sized(step_sz, egui::Button::new("+")).clicked() && self.z_layer < max_z {
                 self.z_layer += 1;
             }
         });
 
         // Interactive X×Y grid canvas
         let avail_w = ui.available_width().max(120.0);
+        let (min_h, max_h) = if is_mobile {
+            (120.0, 210.0)
+        } else {
+            (140.0, 260.0)
+        };
         let canvas_h = (avail_w * (grid.max.y as f32 / grid.max.x.max(1) as f32))
-            .clamp(140.0, 260.0);
+            .clamp(min_h, max_h);
         let (canvas_rect, response) =
             ui.allocate_exact_size(Vec2::new(avail_w, canvas_h), Sense::click_and_drag());
 

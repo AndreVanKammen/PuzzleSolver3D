@@ -113,3 +113,32 @@ fn regression_dd_31_duplicate_groups_and_progress() {
     }
     assert!(found_any, "expected dd 31.puz to find disassemblable solutions");
 }
+
+#[test]
+fn top_n_solution_cap_keeps_fewest_moves() {
+    use puzzlesolver_core::{IncrementalSolver, StepStatus};
+
+    let puzzle = parse_puz_file(test_data_path("dd 31.puz")).expect("parse dd 31.puz");
+    let mut solver = IncrementalSolver::new(&puzzle)
+        .expect("init dd 31.puz solver")
+        .with_max_saved_solutions(Some(10));
+
+    for _ in 0..12 {
+        if solver.step_budget(2048) == StepStatus::Finished {
+            break;
+        }
+    }
+    assert!(
+        solver.stats.solutions_disassembled > 10,
+        "expected more than 10 unique solutions, got {}",
+        solver.stats.solutions_disassembled
+    );
+    assert_eq!(solver.solutions.len(), 10, "expected retained solutions capped at 10");
+    assert!(
+        solver
+            .solutions
+            .windows(2)
+            .all(|w| w[0].shifts.len() <= w[1].shifts.len()),
+        "expected retained solutions sorted by fewest moves first"
+    );
+}

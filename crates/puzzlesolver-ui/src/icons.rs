@@ -636,3 +636,153 @@ pub fn media_button(
 
     response
 }
+
+#[derive(Clone, Copy, Debug)]
+pub enum NavIcon {
+    Hamburger,
+    Back,
+}
+
+/// Touch-friendly vector-drawn navigation button (`☰` or `←`) for the mobile bottom bar.
+pub fn nav_icon_button(ui: &mut egui::Ui, kind: NavIcon, size: Vec2) -> Response {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let (bg, border, fg) = if response.is_pointer_button_down_on() {
+        (
+            Color32::from_rgb(66, 72, 86),
+            Color32::from_rgb(130, 140, 160),
+            Color32::WHITE,
+        )
+    } else if response.hovered() {
+        (
+            Color32::from_rgb(56, 61, 73),
+            Color32::from_rgb(104, 112, 130),
+            Color32::WHITE,
+        )
+    } else {
+        (
+            Color32::from_rgb(42, 46, 55),
+            Color32::from_rgb(68, 73, 86),
+            Color32::from_rgb(225, 229, 238),
+        )
+    };
+
+    let p = ui.painter();
+    p.rect_filled(rect, 5.0, bg);
+    p.rect_stroke(rect, 5.0, Stroke::new(1.0, border), StrokeKind::Inside);
+
+    let c = rect.center();
+    match kind {
+        NavIcon::Hamburger => {
+            let hw = 8.5;
+            for dy in [-5.5f32, 0.0, 5.5] {
+                p.line_segment(
+                    [Pos2::new(c.x - hw, c.y + dy), Pos2::new(c.x + hw, c.y + dy)],
+                    Stroke::new(2.0, fg),
+                );
+            }
+        }
+        NavIcon::Back => {
+            p.line_segment(
+                [Pos2::new(c.x - 6.5, c.y), Pos2::new(c.x + 7.5, c.y)],
+                Stroke::new(2.0, fg),
+            );
+            p.line_segment(
+                [Pos2::new(c.x - 7.0, c.y), Pos2::new(c.x - 1.0, c.y - 5.5)],
+                Stroke::new(2.0, fg),
+            );
+            p.line_segment(
+                [Pos2::new(c.x - 7.0, c.y), Pos2::new(c.x - 1.0, c.y + 5.5)],
+                Stroke::new(2.0, fg),
+            );
+        }
+    }
+
+    response
+}
+
+/// Touch-friendly bottom navigation tab button with optional icon and label.
+pub fn nav_tab_button(
+    ui: &mut egui::Ui,
+    icon: Option<&TextureHandle>,
+    label: &str,
+    size: Vec2,
+    selected: bool,
+    enabled: bool,
+) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+
+    let (bg, border, fg) = if !enabled {
+        (
+            Color32::from_rgb(36, 39, 46),
+            Color32::from_rgb(52, 56, 64),
+            Color32::from_rgb(112, 118, 128),
+        )
+    } else if selected {
+        (
+            Color32::from_rgb(24, 108, 152),
+            Color32::from_rgb(76, 180, 232),
+            Color32::WHITE,
+        )
+    } else if response.is_pointer_button_down_on() {
+        (
+            Color32::from_rgb(66, 72, 86),
+            Color32::from_rgb(122, 132, 152),
+            Color32::WHITE,
+        )
+    } else if response.hovered() {
+        (
+            Color32::from_rgb(54, 59, 71),
+            Color32::from_rgb(96, 104, 122),
+            Color32::WHITE,
+        )
+    } else {
+        (
+            Color32::from_rgb(42, 46, 55),
+            Color32::from_rgb(68, 73, 86),
+            Color32::from_rgb(225, 229, 238),
+        )
+    };
+
+    let p = ui.painter();
+    p.rect_filled(rect, 5.0, bg);
+    p.rect_stroke(rect, 5.0, Stroke::new(1.0, border), StrokeKind::Inside);
+
+    let font_id = egui::TextStyle::Button.resolve(ui.style());
+    let text_galley = p.layout_no_wrap(label.to_string(), font_id, fg);
+    let icon_h = 16.0;
+    let icon_w = icon.map_or(0.0, |t| {
+        let sz = t.resolution_vec2();
+        (sz.x / sz.y.max(1.0) * icon_h).clamp(14.0, 26.0)
+    });
+    let gap = if icon.is_some() { 5.0 } else { 0.0 };
+    let content_w = icon_w + gap + text_galley.size().x;
+    let mut x = rect.center().x - content_w * 0.5;
+
+    if let Some(tex) = icon {
+        let img_rect = Rect::from_min_size(
+            Pos2::new(x, rect.center().y - icon_h * 0.5),
+            Vec2::new(icon_w, icon_h),
+        );
+        let tint = if enabled {
+            Color32::WHITE
+        } else {
+            Color32::from_rgba_unmultiplied(170, 170, 170, 110)
+        };
+        p.image(
+            tex.id(),
+            img_rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            tint,
+        );
+        x += icon_w + gap;
+    }
+
+    let text_pos = Pos2::new(x, rect.center().y - text_galley.size().y * 0.5);
+    p.galley(text_pos, text_galley, fg);
+    response
+}

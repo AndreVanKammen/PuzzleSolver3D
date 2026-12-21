@@ -40,12 +40,17 @@ impl fmt::Display for AnalysisError {
 
 impl std::error::Error for AnalysisError {}
 
-/// Rotated piece voxels stored as sorted linear offsets in the destination (`ResultObj`) stride.
+/// Rotated piece voxels stored as sorted linear offsets in the destination (`ResultObj`) stride,
+/// plus precomputed `u32` ray bitmasks along X, Y, and Z for fast directional distance checks.
 #[derive(Debug, Clone)]
 pub struct RotationOffsets {
     pub max: Int3D,
     pub offsets: Vec<u16>,
     pub rot_grid: VoxelGrid,
+    /// `ray_masks[0]`: X-axis lines indexed by `z * max.y + y` (bit `x`).
+    /// `ray_masks[1]`: Y-axis lines indexed by `z * max.x + x` (bit `y`).
+    /// `ray_masks[2]`: Z-axis lines indexed by `y * max.x + x` (bit `z`).
+    pub ray_masks: [Vec<u32>; 3],
 }
 
 impl RotationOffsets {
@@ -59,13 +64,25 @@ impl RotationOffsets {
         };
         let max = rot_grid.max;
         let mut offsets = Vec::new();
+        let mut mask_x = vec![0u32; (max.y * max.z) as usize];
+        let mut mask_y = vec![0u32; (max.x * max.z) as usize];
+        let mut mask_z = vec![0u32; (max.x * max.y) as usize];
         for z in 0..rot_grid.max.z {
             for y in 0..rot_grid.max.y {
                 for x in 0..rot_grid.max.x {
-                    if x < dest_max.x && y < dest_max.y && z < dest_max.z {
-                        let p = Int3D::new(x, y, z);
-                        if rot_grid.data[offset_for_max(rot_grid.max, p)] != scan_value {
+                    let p = Int3D::new(x, y, z);
+                    if rot_grid.data[offset_for_max(rot_grid.max, p)] != scan_value {
+                        if x < dest_max.x && y < dest_max.y && z < dest_max.z {
                             offsets.push(offset_for_max(dest_max, p) as u16);
+                        }
+                        if x < 32 {
+                            mask_x[(z * max.y + y) as usize] |= 1u32 << x;
+                        }
+                        if y < 32 {
+                            mask_y[(z * max.x + x) as usize] |= 1u32 << y;
+                        }
+                        if z < 32 {
+                            mask_z[(y * max.x + x) as usize] |= 1u32 << z;
                         }
                     }
                 }
@@ -76,6 +93,7 @@ impl RotationOffsets {
             max,
             offsets,
             rot_grid,
+            ray_masks: [mask_x, mask_y, mask_z],
         }
     }
 

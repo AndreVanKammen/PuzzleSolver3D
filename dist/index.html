@@ -6,9 +6,9 @@
   <title>PuzzleSolver 3D</title>
   
 <script type="module">
-import init, * as bindings from './puzzlesolver-ui-3a7262b331ee4ed2.js';
+import init, * as bindings from './puzzlesolver-ui-c5ee45b3a14a185f.js';
 
-const wasm = await init({ module_or_path: './puzzlesolver-ui-d1c1eada425f2646_bg.wasm' });
+const wasm = await init({ module_or_path: './puzzlesolver-ui-da4e36b8a6dd3514_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -24,6 +24,8 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       width: 100%;
       height: 100%;
       overflow: hidden;
+      overscroll-behavior: none;
+      touch-action: none;
       background: #181a20;
       color: #d8dce6;
       font-family: system-ui, -apple-system, sans-serif;
@@ -34,6 +36,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       width: 100%;
       height: 100%;
       display: block;
+      touch-action: none;
     }
     #loading {
       position: fixed;
@@ -46,7 +49,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       pointer-events: none;
     }
   </style>
-<link rel="modulepreload" href="./puzzlesolver-ui-3a7262b331ee4ed2.js" crossorigin="anonymous" integrity="sha384-SdeesM2lhudmYNSjQJ2m4DbVihTRw/+/Ja9SVwtnfKNTD9QelD5d8kSc/NRdxgS0"><link rel="preload" href="./puzzlesolver-ui-d1c1eada425f2646_bg.wasm" crossorigin="anonymous" integrity="sha384-Nlw+0bK8inh9lH9anplqKB1/72Az07Mu1bDoPZUs2YeJSEWbql8uZyu94yQXuxNv" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="./puzzlesolver-ui-c5ee45b3a14a185f.js" crossorigin="anonymous" integrity="sha384-VJvz5W1SG1M9dw+8F94/yVjB8EKicwovpu8ah7QyVx8rxyhrmxEGCI8VG18mkqrX"><link rel="preload" href="./puzzlesolver-ui-da4e36b8a6dd3514_bg.wasm" crossorigin="anonymous" integrity="sha384-rEhq5GwPPAtOwd90Ul95YJDHJUPHBAUhW8lt9Fl0H8M44IVwEPFs5sKNE3vUV1IV" as="fetch" type="application/wasm"></head>
 <body>
   <canvas id="the_canvas_id"></canvas>
   <div id="loading">

@@ -749,6 +749,9 @@ pub struct Puzzle {
     pub edge_edited: bool,
     pub options: SolveOptions,
     pub piece_placements: [Option<Vec<PiecePlacement>>; MAX_PIECES],
+    /// Optional fixed-dimension (`result.max`) placement envelopes restricting where pieces may be
+    /// placed during solving and serving as templates for the future burr generator.
+    pub placement_volumes: Vec<VoxelGrid>,
     pub engine_version: Option<i32>,
     pub solve_analyzed: bool,
     pub solve_started: bool,
@@ -774,6 +777,7 @@ impl Puzzle {
             edge_edited: false,
             options: SolveOptions::default(),
             piece_placements: std::array::from_fn(|_| None),
+            placement_volumes: Vec::new(),
             engine_version: None,
             solve_analyzed: false,
             solve_started: false,
@@ -789,6 +793,95 @@ impl Puzzle {
         if !self.edge_edited {
             self.edge = self.result.default_edge_grid(false);
         }
+    }
+
+    /// Keep all placement volume grids aligned with `self.result.max`.
+    pub fn sync_placement_dims(&mut self) {
+        let target = self.result.max;
+        if target.x <= 0 || target.y <= 0 || target.z <= 0 {
+            return;
+        }
+        for pv in &mut self.placement_volumes {
+            if pv.max != target {
+                *pv = pv.resized(target);
+            }
+        }
+    }
+
+    /// Generate one placement volume per piece present in `self.solutions[sol_idx]`.
+    /// When `fill_bounds` is `true`, each volume is filled to the piece's axis-aligned bounding
+    /// box (clipped to `self.result` when non-empty); otherwise exact occupied voxels are copied.
+    pub fn generate_placements_from_solution(
+        &self,
+        sol_idx: usize,
+        fill_bounds: bool,
+    ) -> Vec<VoxelGrid> {
+        let Some(sol) = self.solutions.get(sol_idx) else {
+            return Vec::new();
+        };
+        let target = if self.result.max.x > 0 && self.result.max.y > 0 && self.result.max.z > 0 {
+            self.result.max
+        } else {
+            sol.grid.max
+        };
+        if target.x <= 0 || target.y <= 0 || target.z <= 0 {
+            return Vec::new();
+        }
+        let clip_to_result = self.result.max == target && self.result.count_nonzero() > 0;
+
+        let mut max_pid = 0u8;
+        for &v in &sol.grid.data {
+            if v > max_pid && (v as usize) <= MAX_PIECES {
+                max_pid = v;
+            }
+        }
+
+        let mut out = Vec::new();
+        for pid in 1..=max_pid {
+            let mut min_p = Int3D::new(i16::MAX, i16::MAX, i16::MAX);
+            let mut max_p = Int3D::new(i16::MIN, i16::MIN, i16::MIN);
+            let mut any = false;
+            let mut g = VoxelGrid::new(target);
+
+            let mx = sol.grid.max.x.min(target.x);
+            let my = sol.grid.max.y.min(target.y);
+            let mz = sol.grid.max.z.min(target.z);
+            for z in 0..mz {
+                for y in 0..my {
+                    for x in 0..mx {
+                        if sol.grid.get(x, y, z) == pid {
+                            any = true;
+                            min_p.x = min_p.x.min(x);
+                            min_p.y = min_p.y.min(y);
+                            min_p.z = min_p.z.min(z);
+                            max_p.x = max_p.x.max(x);
+                            max_p.y = max_p.y.max(y);
+                            max_p.z = max_p.z.max(z);
+                            if !fill_bounds {
+                                g.set(x, y, z, (out.len() + 1) as u8);
+                            }
+                        }
+                    }
+                }
+            }
+            if !any {
+                continue;
+            }
+            if fill_bounds {
+                let slot_color = (out.len() + 1) as u8;
+                for z in min_p.z..=max_p.z {
+                    for y in min_p.y..=max_p.y {
+                        for x in min_p.x..=max_p.x {
+                            if !clip_to_result || self.result.get(x, y, z) != 0 {
+                                g.set(x, y, z, slot_color);
+                            }
+                        }
+                    }
+                }
+            }
+            out.push(g);
+        }
+        out
     }
 }
 

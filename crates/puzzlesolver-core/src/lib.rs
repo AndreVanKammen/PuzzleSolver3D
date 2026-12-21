@@ -1,8 +1,16 @@
 pub mod analysis;
+pub mod generator;
 pub mod solver;
 pub mod types;
 
-pub use analysis::{analyze_puzzle, AnalysisError, AnalysisResult, AnalyzedPiece, RotationOffsets};
+pub use analysis::{
+    analyze_puzzle, generate_placements_from_pieces, AnalysisError, AnalysisResult, AnalyzedPiece,
+    RotationOffsets,
+};
+pub use generator::{
+    extract_pieces_from_solution, first_piece_shift_level, GeneratorOptions, GeneratorStats,
+    IncrementalGenerator,
+};
 pub use solver::{
     disassemble_solution, solve_puzzle, AssemblyCandidate, DisassemblyWorker, IncrementalSolver,
     SolutionCollector, SolveReport, StepStatus, DEFAULT_MAX_SAVED_SOLUTIONS,

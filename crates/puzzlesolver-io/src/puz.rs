@@ -267,6 +267,22 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
                 puzzle.edge = read_grid(&lines, &mut cursor, dims, 2)?;
                 puzzle.edge_edited = true;
             }
+            "PLACEMENT" => {
+                if tokens.len() < 4 {
+                    return Err(ParseError::InvalidSyntax {
+                        line: line_no,
+                        message: "PLACEMENT requires 3 dimensions".to_string(),
+                    });
+                }
+                let dims = Int3D::new(
+                    parse_i16(line_no, tokens[1])?,
+                    parse_i16(line_no, tokens[2])?,
+                    parse_i16(line_no, tokens[3])?,
+                );
+                let color = (puzzle.placement_volumes.len() + 1) as u8;
+                let pv = read_grid(&lines, &mut cursor, dims, color)?;
+                puzzle.placement_volumes.push(pv);
+            }
             "SOLUTION" => {
                 if tokens.len() < 5 {
                     return Err(ParseError::InvalidSyntax {
@@ -575,6 +591,10 @@ pub fn serialize_puz(puzzle: &Puzzle) -> String {
 
     if puzzle.edge_edited {
         write_grid(&mut out, "EDGE", &puzzle.edge, 2, "");
+    }
+
+    for (idx, pv) in puzzle.placement_volumes.iter().enumerate() {
+        write_grid(&mut out, "PLACEMENT", pv, (idx + 1) as u8, "");
     }
 
     if !puzzle.info.is_empty() {

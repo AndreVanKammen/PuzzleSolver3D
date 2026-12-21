@@ -909,7 +909,7 @@ struct PrevNode {
     rel_positions: [Int3D; MAX_PIECES],
 }
 
-struct Disassembler {
+pub(crate) struct Disassembler {
     /// `dist[p1][p2][axis]` (`axis` in `0..3` for X, Y, Z):
     /// `0` = direct contact (moving `p1` toward `+axis` pushes `p2`),
     /// `>0` = free slide gap before collision,
@@ -925,7 +925,7 @@ struct Disassembler {
 }
 
 impl Disassembler {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             dist: [[[127; 3]; MAX_PIECES]; MAX_PIECES],
             cache_pos: [Int3D::new(i16::MIN, i16::MIN, i16::MIN); MAX_PIECES],
@@ -992,7 +992,7 @@ impl Disassembler {
         rel
     }
 
-    fn disassemble(
+    pub(crate) fn disassemble(
         &mut self,
         analysis: &AnalysisResult,
         placements: &[PiecePlacement],

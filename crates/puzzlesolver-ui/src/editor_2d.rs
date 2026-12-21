@@ -1,12 +1,19 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use puzzlesolver_core::{Int3D, VoxelGrid, MAX_DIM};
 
-use crate::icons::{glyph_button, AppIcons};
+use crate::icons::{glyph_button, mobile_checkbox_row, mobile_toggle_button, AppIcons};
 use crate::palette::{darken_color, piece_color};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrawMode {
+    Set,
+    Clear,
+}
 
 #[derive(Clone, Debug)]
 pub struct EditorState {
     pub z_layer: i16,
+    pub draw_mode: DrawMode,
     pub sym_x: bool,
     pub sym_y: bool,
     pub sym_z: bool,
@@ -24,6 +31,7 @@ impl Default for EditorState {
     fn default() -> Self {
         Self {
             z_layer: 0,
+            draw_mode: DrawMode::Set,
             sym_x: false,
             sym_y: false,
             sym_z: false,
@@ -172,27 +180,88 @@ impl EditorState {
         let is_mobile = ui.ctx().content_rect().width() < 750.0;
 
         // Z-layer bar
-        ui.horizontal(|ui| {
-            ui.label(format!("Layer Z: {} / {}", self.z_layer + 1, grid.max.z));
-            let step_sz = if is_mobile {
-                Vec2::new(28.0, 24.0)
-            } else {
-                Vec2::new(20.0, 18.0)
-            };
-            if ui.add_sized(step_sz, egui::Button::new("−")).clicked() && self.z_layer > 0 {
-                self.z_layer -= 1;
+        let max_z = (grid.max.z - 1).max(0);
+        if is_mobile {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Layer Z").strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.weak(format!("{} / {}", self.z_layer + 1, grid.max.z));
+                    });
+                });
+                ui.horizontal(|ui| {
+                    let gap = 6.0;
+                    ui.spacing_mut().item_spacing.x = gap;
+                    let step_sz = Vec2::new(42.0, 38.0);
+                    if ui.add_sized(step_sz, egui::Button::new("−")).clicked() && self.z_layer > 0 {
+                        self.z_layer -= 1;
+                    }
+                    let slider_w = (ui.available_width() - step_sz.x - gap).max(60.0);
+                    ui.scope(|ui| {
+                        ui.spacing_mut().slider_width = slider_w;
+                        ui.spacing_mut().interact_size.y = 32.0;
+                        ui.spacing_mut().slider_rail_height = 10.0;
+                        ui.add(egui::Slider::new(&mut self.z_layer, 0..=max_z).show_value(false));
+                    });
+                    if ui.add_sized(step_sz, egui::Button::new("+")).clicked()
+                        && self.z_layer < max_z
+                    {
+                        self.z_layer += 1;
+                    }
+                });
+            });
+            ui.add_space(4.0);
+
+            if editable {
+                let gap = 6.0;
+                let bw = ((ui.available_width() - gap) / 2.0).floor().max(80.0);
+                let sz = Vec2::new(bw, 38.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    if mobile_toggle_button(
+                        ui,
+                        "Set block",
+                        sz,
+                        self.draw_mode == DrawMode::Set,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        self.draw_mode = DrawMode::Set;
+                    }
+                    if mobile_toggle_button(
+                        ui,
+                        "Clear block",
+                        sz,
+                        self.draw_mode == DrawMode::Clear,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        self.draw_mode = DrawMode::Clear;
+                    }
+                });
+                ui.add_space(4.0);
             }
-            let max_z = (grid.max.z - 1).max(0);
-            ui.add(egui::Slider::new(&mut self.z_layer, 0..=max_z).show_value(false));
-            if ui.add_sized(step_sz, egui::Button::new("+")).clicked() && self.z_layer < max_z {
-                self.z_layer += 1;
-            }
-        });
+        } else {
+            ui.horizontal(|ui| {
+                ui.label(format!("Layer Z: {} / {}", self.z_layer + 1, grid.max.z));
+                let step_sz = Vec2::new(20.0, 18.0);
+                if ui.add_sized(step_sz, egui::Button::new("−")).clicked() && self.z_layer > 0 {
+                    self.z_layer -= 1;
+                }
+                ui.add(egui::Slider::new(&mut self.z_layer, 0..=max_z).show_value(false));
+                if ui.add_sized(step_sz, egui::Button::new("+")).clicked() && self.z_layer < max_z {
+                    self.z_layer += 1;
+                }
+            });
+        }
 
         // Interactive X×Y grid canvas
         let avail_w = ui.available_width().max(120.0);
         let (min_h, max_h) = if is_mobile {
-            (120.0, 210.0)
+            (180.0, 290.0)
         } else {
             (140.0, 260.0)
         };
@@ -247,7 +316,13 @@ impl EditorState {
 
             if (primary_down || secondary_down) && hovered_cell.is_some() {
                 let (cx, cy, cz) = hovered_cell.unwrap();
-                let val = if primary_down { draw_color } else { 0 };
+                let val = if secondary_down {
+                    0
+                } else if is_mobile && self.draw_mode == DrawMode::Clear {
+                    0
+                } else {
+                    draw_color
+                };
                 self.ensure_undo_snapshot(owner_key, grid);
                 if self.apply_paint(grid, cx, cy, cz, val) {
                     modified = true;
@@ -318,6 +393,13 @@ impl EditorState {
         ui.horizontal(|ui| {
             if let Some((hx, hy, hz)) = hovered_cell {
                 ui.weak(format!("({}, {}, {})", hx + 1, hy + 1, hz + 1));
+            } else if is_mobile {
+                let hint = if self.draw_mode == DrawMode::Set {
+                    "Tap/drag: set block"
+                } else {
+                    "Tap/drag: clear block"
+                };
+                ui.weak(hint);
             } else {
                 ui.weak("LMB: draw  RMB: erase");
             }
@@ -342,24 +424,50 @@ impl EditorState {
             let max_d = MAX_DIM as i16;
             let mut changed = false;
 
-            egui::Grid::new("editor_dims_grid")
-                .num_columns(6)
-                .spacing([6.0, 4.0])
-                .show(ui, |ui| {
-                    ui.label("X:");
-                    changed |= ui
-                        .add_sized([46.0, 22.0], egui::DragValue::new(&mut sx).range(1..=max_d))
-                        .changed();
-                    ui.label("Y:");
-                    changed |= ui
-                        .add_sized([46.0, 22.0], egui::DragValue::new(&mut sy).range(1..=max_d))
-                        .changed();
-                    ui.label("Z:");
-                    changed |= ui
-                        .add_sized([46.0, 22.0], egui::DragValue::new(&mut sz).range(1..=max_d))
-                        .changed();
-                    ui.end_row();
+            if is_mobile {
+                let gap = 8.0;
+                let cell_w = ((ui.available_width() - gap * 2.0) / 3.0).floor().max(64.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    ui.vertical(|ui| {
+                        ui.weak("X");
+                        changed |= ui
+                            .add_sized([cell_w, 34.0], egui::DragValue::new(&mut sx).range(1..=max_d))
+                            .changed();
+                    });
+                    ui.vertical(|ui| {
+                        ui.weak("Y");
+                        changed |= ui
+                            .add_sized([cell_w, 34.0], egui::DragValue::new(&mut sy).range(1..=max_d))
+                            .changed();
+                    });
+                    ui.vertical(|ui| {
+                        ui.weak("Z");
+                        changed |= ui
+                            .add_sized([cell_w, 34.0], egui::DragValue::new(&mut sz).range(1..=max_d))
+                            .changed();
+                    });
                 });
+            } else {
+                egui::Grid::new("editor_dims_grid")
+                    .num_columns(6)
+                    .spacing([6.0, 4.0])
+                    .show(ui, |ui| {
+                        ui.label("X:");
+                        changed |= ui
+                            .add_sized([46.0, 22.0], egui::DragValue::new(&mut sx).range(1..=max_d))
+                            .changed();
+                        ui.label("Y:");
+                        changed |= ui
+                            .add_sized([46.0, 22.0], egui::DragValue::new(&mut sy).range(1..=max_d))
+                            .changed();
+                        ui.label("Z:");
+                        changed |= ui
+                            .add_sized([46.0, 22.0], egui::DragValue::new(&mut sz).range(1..=max_d))
+                            .changed();
+                        ui.end_row();
+                    });
+            }
 
             if changed {
                 self.push_undo(owner_key, grid);
@@ -371,10 +479,19 @@ impl EditorState {
         }
 
         // Drawing symmetry & stream toggles with original Delphi glyphs
-        let tool_sz = Vec2::new(40.0, 32.0);
+        let tool_sz = if is_mobile {
+            let lbl_w = 42.0;
+            let gap = 6.0;
+            let w = ((ui.available_width() - lbl_w - gap * 3.0) / 3.0)
+                .floor()
+                .max(48.0);
+            Vec2::new(w, 40.0)
+        } else {
+            Vec2::new(40.0, 32.0)
+        };
         egui::Grid::new("editor_sym_grid")
             .num_columns(4)
-            .spacing([6.0, 4.0])
+            .spacing([6.0, if is_mobile { 6.0 } else { 4.0 }])
             .show(ui, |ui| {
                 ui.label("Sym:");
                 if glyph_button(ui, icons.sym_x.as_ref(), tool_sz, "X", self.sym_x, true)
@@ -419,161 +536,278 @@ impl EditorState {
                 ui.end_row();
             });
 
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut self.checkered, "Checkered");
-            ui.checkbox(&mut self.show_ghost, "Ghost Z+1/Z+2");
-        });
+        ui.add_space(if is_mobile { 6.0 } else { 2.0 });
+        if is_mobile {
+            mobile_checkbox_row(ui, &mut self.checkered, "Checkered");
+            ui.add_space(2.0);
+            mobile_checkbox_row(ui, &mut self.show_ghost, "Ghost Z+1 / Z+2");
+        } else {
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut self.checkered, "Checkered");
+                ui.checkbox(&mut self.show_ghost, "Ghost Z+1/Z+2");
+            });
+        }
 
-        ui.add_space(4.0);
+        ui.add_space(if is_mobile { 8.0 } else { 4.0 });
 
         // Transform controls matching original PuzzEditFrame icons & axis alignment
         ui.label(egui::RichText::new("Transform").strong());
-        let pair_btn = Vec2::new(28.0, 26.0);
-        let pair_gap = 3.0;
-        let mirror_btn = Vec2::new(pair_btn.x * 2.0 + pair_gap, 24.0);
 
         let mut move_delta: Option<(i16, i16, i16)> = None;
         let mut rot_idx: Option<u8> = None;
         let mut mirror_axis: Option<u8> = None;
 
-        egui::Grid::new("editor_transform_grid")
-            .num_columns(4)
-            .spacing([8.0, 5.0])
-            .show(ui, |ui| {
-                // Header row
-                ui.label("");
-                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                    ui.weak("X");
-                });
-                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                    ui.weak("Y");
-                });
-                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                    ui.weak("Z");
-                });
-                ui.end_row();
+        if is_mobile {
+            // At most 3 items per row with generous touch height.
+            let gap = 6.0;
+            let axis_w = 24.0;
+            let half_btn_w = ((ui.available_width() - axis_w - gap * 2.0) / 2.0)
+                .floor()
+                .max(64.0);
+            let half_btn = Vec2::new(half_btn_w, 40.0);
+            let third_btn_w = ((ui.available_width() - gap * 2.0) / 3.0).floor().max(64.0);
+            let third_btn = Vec2::new(third_btn_w, 40.0);
 
-                // Move row
-                ui.label("Move:");
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = pair_gap;
-                    if glyph_button(ui, icons.move_left.as_ref(), pair_btn, "−X", false, true)
-                        .on_hover_text("Move −X (left)")
-                        .clicked()
-                    {
-                        move_delta = Some((-1, 0, 0));
-                    }
-                    if glyph_button(ui, icons.move_right.as_ref(), pair_btn, "+X", false, true)
-                        .on_hover_text("Move +X (right)")
-                        .clicked()
-                    {
-                        move_delta = Some((1, 0, 0));
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = pair_gap;
-                    if glyph_button(ui, icons.move_up.as_ref(), pair_btn, "−Y", false, true)
-                        .on_hover_text("Move −Y (up)")
-                        .clicked()
-                    {
-                        move_delta = Some((0, -1, 0));
-                    }
-                    if glyph_button(ui, icons.move_down.as_ref(), pair_btn, "+Y", false, true)
-                        .on_hover_text("Move +Y (down)")
-                        .clicked()
-                    {
-                        move_delta = Some((0, 1, 0));
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = pair_gap;
-                    if glyph_button(ui, icons.move_front.as_ref(), pair_btn, "−Z", false, true)
-                        .on_hover_text("Move −Z (front)")
-                        .clicked()
-                    {
-                        move_delta = Some((0, 0, -1));
-                    }
-                    if glyph_button(ui, icons.move_back.as_ref(), pair_btn, "+Z", false, true)
-                        .on_hover_text("Move +Z (back)")
-                        .clicked()
-                    {
-                        move_delta = Some((0, 0, 1));
-                    }
-                });
-                ui.end_row();
-
-                // Rotate row
-                ui.label("Rotate:");
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = pair_gap;
-                    if glyph_button(ui, icons.rot_x_up.as_ref(), pair_btn, "X+", false, true)
-                        .on_hover_text("Rotate X+")
-                        .clicked()
-                    {
-                        rot_idx = Some(12);
-                    }
-                    if glyph_button(ui, icons.rot_x_down.as_ref(), pair_btn, "X−", false, true)
-                        .on_hover_text("Rotate X−")
-                        .clicked()
-                    {
-                        rot_idx = Some(4);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = pair_gap;
-                    if glyph_button(ui, icons.rot_y_left.as_ref(), pair_btn, "Y−", false, true)
-                        .on_hover_text("Rotate Y−")
-                        .clicked()
-                    {
-                        rot_idx = Some(16);
-                    }
-                    if glyph_button(ui, icons.rot_y_right.as_ref(), pair_btn, "Y+", false, true)
-                        .on_hover_text("Rotate Y+")
-                        .clicked()
-                    {
-                        rot_idx = Some(22);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = pair_gap;
-                    if glyph_button(ui, icons.rot_z_left.as_ref(), pair_btn, "Z−", false, true)
-                        .on_hover_text("Rotate Z−")
-                        .clicked()
-                    {
-                        rot_idx = Some(3);
-                    }
-                    if glyph_button(ui, icons.rot_z_right.as_ref(), pair_btn, "Z+", false, true)
-                        .on_hover_text("Rotate Z+")
-                        .clicked()
-                    {
-                        rot_idx = Some(1);
-                    }
-                });
-                ui.end_row();
-
-                // Mirror row
-                ui.label("Mirror:");
-                if glyph_button(ui, icons.mirror_x.as_ref(), mirror_btn, "X", false, true)
-                    .on_hover_text("Mirror along X axis")
+            ui.weak("Move");
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.add_sized([axis_w, half_btn.y], egui::Label::new("X"));
+                if glyph_button(ui, icons.move_left.as_ref(), half_btn, "−X", false, true).clicked()
+                {
+                    move_delta = Some((-1, 0, 0));
+                }
+                if glyph_button(ui, icons.move_right.as_ref(), half_btn, "+X", false, true)
                     .clicked()
                 {
+                    move_delta = Some((1, 0, 0));
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.add_sized([axis_w, half_btn.y], egui::Label::new("Y"));
+                if glyph_button(ui, icons.move_up.as_ref(), half_btn, "−Y", false, true).clicked() {
+                    move_delta = Some((0, -1, 0));
+                }
+                if glyph_button(ui, icons.move_down.as_ref(), half_btn, "+Y", false, true).clicked()
+                {
+                    move_delta = Some((0, 1, 0));
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.add_sized([axis_w, half_btn.y], egui::Label::new("Z"));
+                if glyph_button(ui, icons.move_front.as_ref(), half_btn, "−Z", false, true)
+                    .clicked()
+                {
+                    move_delta = Some((0, 0, -1));
+                }
+                if glyph_button(ui, icons.move_back.as_ref(), half_btn, "+Z", false, true).clicked()
+                {
+                    move_delta = Some((0, 0, 1));
+                }
+            });
+
+            ui.add_space(4.0);
+            ui.weak("Rotate");
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.add_sized([axis_w, half_btn.y], egui::Label::new("X"));
+                if glyph_button(ui, icons.rot_x_up.as_ref(), half_btn, "X+", false, true).clicked()
+                {
+                    rot_idx = Some(12);
+                }
+                if glyph_button(ui, icons.rot_x_down.as_ref(), half_btn, "X−", false, true)
+                    .clicked()
+                {
+                    rot_idx = Some(4);
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.add_sized([axis_w, half_btn.y], egui::Label::new("Y"));
+                if glyph_button(ui, icons.rot_y_left.as_ref(), half_btn, "Y−", false, true)
+                    .clicked()
+                {
+                    rot_idx = Some(16);
+                }
+                if glyph_button(ui, icons.rot_y_right.as_ref(), half_btn, "Y+", false, true)
+                    .clicked()
+                {
+                    rot_idx = Some(22);
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.add_sized([axis_w, half_btn.y], egui::Label::new("Z"));
+                if glyph_button(ui, icons.rot_z_left.as_ref(), half_btn, "Z−", false, true)
+                    .clicked()
+                {
+                    rot_idx = Some(3);
+                }
+                if glyph_button(ui, icons.rot_z_right.as_ref(), half_btn, "Z+", false, true)
+                    .clicked()
+                {
+                    rot_idx = Some(1);
+                }
+            });
+
+            ui.add_space(4.0);
+            ui.weak("Mirror");
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                if glyph_button(ui, icons.mirror_x.as_ref(), third_btn, "X", false, true).clicked() {
                     mirror_axis = Some(0);
                 }
-                if glyph_button(ui, icons.mirror_y.as_ref(), mirror_btn, "Y", false, true)
-                    .on_hover_text("Mirror along Y axis")
-                    .clicked()
-                {
+                if glyph_button(ui, icons.mirror_y.as_ref(), third_btn, "Y", false, true).clicked() {
                     mirror_axis = Some(1);
                 }
-                if glyph_button(ui, icons.mirror_z.as_ref(), mirror_btn, "Z", false, true)
-                    .on_hover_text("Mirror along Z axis")
-                    .clicked()
-                {
+                if glyph_button(ui, icons.mirror_z.as_ref(), third_btn, "Z", false, true).clicked() {
                     mirror_axis = Some(2);
                 }
-                ui.end_row();
             });
+        } else {
+            let pair_btn = Vec2::new(28.0, 26.0);
+            let pair_gap = 3.0;
+            let mirror_btn = Vec2::new(pair_btn.x * 2.0 + pair_gap, 24.0);
+
+            egui::Grid::new("editor_transform_grid")
+                .num_columns(4)
+                .spacing([8.0, 5.0])
+                .show(ui, |ui| {
+                    // Header row
+                    ui.label("");
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                        ui.weak("X");
+                    });
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                        ui.weak("Y");
+                    });
+                    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                        ui.weak("Z");
+                    });
+                    ui.end_row();
+
+                    // Move row
+                    ui.label("Move:");
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = pair_gap;
+                        if glyph_button(ui, icons.move_left.as_ref(), pair_btn, "−X", false, true)
+                            .on_hover_text("Move −X (left)")
+                            .clicked()
+                        {
+                            move_delta = Some((-1, 0, 0));
+                        }
+                        if glyph_button(ui, icons.move_right.as_ref(), pair_btn, "+X", false, true)
+                            .on_hover_text("Move +X (right)")
+                            .clicked()
+                        {
+                            move_delta = Some((1, 0, 0));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = pair_gap;
+                        if glyph_button(ui, icons.move_up.as_ref(), pair_btn, "−Y", false, true)
+                            .on_hover_text("Move −Y (up)")
+                            .clicked()
+                        {
+                            move_delta = Some((0, -1, 0));
+                        }
+                        if glyph_button(ui, icons.move_down.as_ref(), pair_btn, "+Y", false, true)
+                            .on_hover_text("Move +Y (down)")
+                            .clicked()
+                        {
+                            move_delta = Some((0, 1, 0));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = pair_gap;
+                        if glyph_button(ui, icons.move_front.as_ref(), pair_btn, "−Z", false, true)
+                            .on_hover_text("Move −Z (front)")
+                            .clicked()
+                        {
+                            move_delta = Some((0, 0, -1));
+                        }
+                        if glyph_button(ui, icons.move_back.as_ref(), pair_btn, "+Z", false, true)
+                            .on_hover_text("Move +Z (back)")
+                            .clicked()
+                        {
+                            move_delta = Some((0, 0, 1));
+                        }
+                    });
+                    ui.end_row();
+
+                    // Rotate row
+                    ui.label("Rotate:");
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = pair_gap;
+                        if glyph_button(ui, icons.rot_x_up.as_ref(), pair_btn, "X+", false, true)
+                            .on_hover_text("Rotate X+")
+                            .clicked()
+                        {
+                            rot_idx = Some(12);
+                        }
+                        if glyph_button(ui, icons.rot_x_down.as_ref(), pair_btn, "X−", false, true)
+                            .on_hover_text("Rotate X−")
+                            .clicked()
+                        {
+                            rot_idx = Some(4);
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = pair_gap;
+                        if glyph_button(ui, icons.rot_y_left.as_ref(), pair_btn, "Y−", false, true)
+                            .on_hover_text("Rotate Y−")
+                            .clicked()
+                        {
+                            rot_idx = Some(16);
+                        }
+                        if glyph_button(ui, icons.rot_y_right.as_ref(), pair_btn, "Y+", false, true)
+                            .on_hover_text("Rotate Y+")
+                            .clicked()
+                        {
+                            rot_idx = Some(22);
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = pair_gap;
+                        if glyph_button(ui, icons.rot_z_left.as_ref(), pair_btn, "Z−", false, true)
+                            .on_hover_text("Rotate Z−")
+                            .clicked()
+                        {
+                            rot_idx = Some(3);
+                        }
+                        if glyph_button(ui, icons.rot_z_right.as_ref(), pair_btn, "Z+", false, true)
+                            .on_hover_text("Rotate Z+")
+                            .clicked()
+                        {
+                            rot_idx = Some(1);
+                        }
+                    });
+                    ui.end_row();
+
+                    // Mirror row
+                    ui.label("Mirror:");
+                    if glyph_button(ui, icons.mirror_x.as_ref(), mirror_btn, "X", false, true)
+                        .on_hover_text("Mirror along X axis")
+                        .clicked()
+                    {
+                        mirror_axis = Some(0);
+                    }
+                    if glyph_button(ui, icons.mirror_y.as_ref(), mirror_btn, "Y", false, true)
+                        .on_hover_text("Mirror along Y axis")
+                        .clicked()
+                    {
+                        mirror_axis = Some(1);
+                    }
+                    if glyph_button(ui, icons.mirror_z.as_ref(), mirror_btn, "Z", false, true)
+                        .on_hover_text("Mirror along Z axis")
+                        .clicked()
+                    {
+                        mirror_axis = Some(2);
+                    }
+                    ui.end_row();
+                });
+        }
 
         if let Some((dx, dy, dz)) = move_delta {
             self.push_undo(owner_key, grid);
@@ -592,9 +826,14 @@ impl EditorState {
             modified = true;
         }
 
-        ui.add_space(4.0);
+        ui.add_space(if is_mobile { 6.0 } else { 4.0 });
+        let trim_sz = if is_mobile {
+            Vec2::new(ui.available_width(), 40.0)
+        } else {
+            Vec2::new(ui.available_width().min(120.0), 24.0)
+        };
         if ui
-            .add_sized([ui.available_width().min(120.0), 24.0], egui::Button::new("Trim empty space"))
+            .add_sized(trim_sz, egui::Button::new("Trim empty space"))
             .on_hover_text("Remove empty outer layers around the shape")
             .clicked()
         {

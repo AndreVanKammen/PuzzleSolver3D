@@ -880,14 +880,18 @@ pub fn camera_icon_button(ui: &mut egui::Ui, size: Vec2, saved: bool) -> Respons
     response
 }
 
-/// Touch-friendly full-width checkbox row with the label on the left and the checkbox aligned right.
-pub fn mobile_checkbox_row(
+/// Full-width checkbox row with the label on the left and the checkbox aligned right.
+/// Pass `compact = true` on desktop for a tighter row height.
+pub fn checkbox_row(
     ui: &mut egui::Ui,
     value: &mut bool,
     label: impl Into<egui::WidgetText>,
+    compact: bool,
 ) -> Response {
     let w = ui.available_width().max(120.0);
-    let h = 40.0;
+    let h = if compact { 28.0 } else { 40.0 };
+    let pad_x = if compact { 10.0 } else { 12.0 };
+    let box_sz = if compact { 18.0 } else { 22.0 };
     let enabled = ui.is_enabled();
     let sense = if enabled {
         Sense::click()
@@ -925,30 +929,33 @@ pub fn mobile_checkbox_row(
     } else {
         Color32::from_rgb(132, 138, 150)
     };
-    let max_text_w = (w - 50.0).max(40.0);
+    let max_text_w = (w - pad_x * 2.0 - box_sz - 10.0).max(40.0);
     let galley = text.into_galley(ui, Some(egui::TextWrapMode::Wrap), max_text_w, egui::TextStyle::Body);
     p.galley(
-        Pos2::new(rect.left() + 12.0, rect.center().y - galley.size().y * 0.5),
+        Pos2::new(rect.left() + pad_x, rect.center().y - galley.size().y * 0.5),
         galley,
         fg,
     );
 
-    let box_sz = 22.0;
     let box_rect = Rect::from_center_size(
-        Pos2::new(rect.right() - 12.0 - box_sz * 0.5, rect.center().y),
+        Pos2::new(rect.right() - pad_x - box_sz * 0.5, rect.center().y),
         Vec2::splat(box_sz),
     );
     draw_checkbox_mark(p, box_rect, *value, enabled);
     response
 }
 
-/// Compact touch-friendly checkbox tile for grids (label left, checkbox right).
-pub fn mobile_checkbox_tile(
+/// Compact checkbox tile for grids (label left, checkbox right).
+pub fn checkbox_tile(
     ui: &mut egui::Ui,
     value: &mut bool,
     label: impl Into<egui::WidgetText>,
     size: Vec2,
+    compact: bool,
 ) -> Response {
+    let box_sz = if compact { 16.0 } else { 20.0 };
+    let pad_l = if compact { 8.0 } else { 10.0 };
+    let pad_r = if compact { 7.0 } else { 8.0 };
     let enabled = ui.is_enabled();
     let sense = if enabled {
         Sense::click()
@@ -982,18 +989,17 @@ pub fn mobile_checkbox_tile(
     let galley = text.into_galley(
         ui,
         Some(egui::TextWrapMode::Truncate),
-        (size.x - 38.0).max(20.0),
+        (size.x - pad_l - pad_r - box_sz - 6.0).max(20.0),
         egui::TextStyle::Button,
     );
     p.galley(
-        Pos2::new(rect.left() + 10.0, rect.center().y - galley.size().y * 0.5),
+        Pos2::new(rect.left() + pad_l, rect.center().y - galley.size().y * 0.5),
         galley,
         Color32::from_rgb(232, 236, 244),
     );
 
-    let box_sz = 20.0;
     let box_rect = Rect::from_center_size(
-        Pos2::new(rect.right() - 8.0 - box_sz * 0.5, rect.center().y),
+        Pos2::new(rect.right() - pad_r - box_sz * 0.5, rect.center().y),
         Vec2::splat(box_sz),
     );
     draw_checkbox_mark(p, box_rect, *value, enabled);
@@ -1041,13 +1047,15 @@ fn draw_checkbox_mark(p: &egui::Painter, box_rect: Rect, checked: bool, enabled:
     }
 }
 
-/// Full-width touch-friendly slider with its label (and optional right-aligned value text) on top.
-pub fn mobile_full_slider<Num: egui::emath::Numeric>(
+/// Full-width slider with its label (and optional right-aligned value text) on top.
+/// Pass `compact = true` on desktop for a tighter rail and hit height.
+pub fn full_slider<Num: egui::emath::Numeric>(
     ui: &mut egui::Ui,
     label: &str,
     value_text: Option<&str>,
     value: &mut Num,
     range: std::ops::RangeInclusive<Num>,
+    compact: bool,
 ) -> Response {
     let mut resp: Option<Response> = None;
     ui.vertical(|ui| {
@@ -1063,16 +1071,16 @@ pub fn mobile_full_slider<Num: egui::emath::Numeric>(
         ui.scope(|ui| {
             let w = ui.available_width().max(80.0);
             ui.spacing_mut().slider_width = w;
-            ui.spacing_mut().interact_size.y = 32.0;
-            ui.spacing_mut().slider_rail_height = 10.0;
+            ui.spacing_mut().interact_size.y = if compact { 22.0 } else { 32.0 };
+            ui.spacing_mut().slider_rail_height = if compact { 7.0 } else { 10.0 };
             resp = Some(ui.add(egui::Slider::new(value, range).show_value(false)));
         });
     });
     resp.unwrap()
 }
 
-/// Touch-friendly segmented toggle button for mobile sub-tabs and draw modes.
-pub fn mobile_toggle_button(
+/// Rounded segmented toggle button for sub-tabs and draw modes.
+pub fn toggle_button(
     ui: &mut egui::Ui,
     label: &str,
     size: Vec2,

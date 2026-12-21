@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use eframe::egui::{self, Sense, Vec2};
 use eframe::egui_glow;
 use eframe::glow::{self, HasContext};
-use puzzlesolver_core::{VoxelGrid, MAX_PIECES};
+use puzzlesolver_core::{Int3D, VoxelGrid, MAX_PIECES};
 use three_d::{
     degrees, vec2, vec3, AmbientLight, Blend, Camera, ClearState, ColorMaterial, Context,
     CpuMaterial, CpuMesh, CpuTexture, Cull, DepthTest, DirectionalLight, InnerSpace, Mat4, Mesh,
@@ -75,6 +75,12 @@ pub struct RenderSceneData {
     pub piece_offsets: [Vec3; MAX_PIECES],
     /// Per-piece (0-based) opacity (`1.0` = opaque, `0.0` = hidden after exiting puzzle).
     pub piece_opacity: [f32; MAX_PIECES],
+    /// Voxel coordinates currently hovered in the 2D editor (previewed in 3D).
+    pub hover_cells: Vec<Int3D>,
+    /// Active Z-layer slice shown as a subtle frame in 3D while hovering in the 2D editor.
+    pub hover_layer: Option<i16>,
+    /// True when hovering in erase/clear mode (renders red preview instead of gold).
+    pub hover_is_erase: bool,
     pub options: VoxelRenderOptions,
 }
 
@@ -85,6 +91,9 @@ impl Default for RenderSceneData {
             result_overlay: None,
             piece_offsets: [Vec3::new(0.0, 0.0, 0.0); MAX_PIECES],
             piece_opacity: [1.0; MAX_PIECES],
+            hover_cells: Vec::new(),
+            hover_layer: None,
+            hover_is_erase: false,
             options: VoxelRenderOptions::default(),
         }
     }
@@ -163,6 +172,21 @@ struct CachedResultRaster {
 }
 
 #[derive(Clone, PartialEq, Eq)]
+struct HoverCacheKey {
+    grid_max: Int3D,
+    center_max: Int3D,
+    cells: Vec<Int3D>,
+    layer: Option<i16>,
+}
+
+struct CachedHoverMeshes {
+    key: HoverCacheKey,
+    fill_mesh: Option<Mesh>,
+    wire_mesh: Option<Mesh>,
+    layer_mesh: Option<Mesh>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
 struct ShadowCacheKey {
     cache_key: PieceCacheKey,
     piece_visible: [bool; MAX_PIECES],
@@ -194,6 +218,7 @@ pub struct ThreeDRenderer {
     wood_textures: Vec<Texture2DRef>,
     cache: Option<PieceMeshCache>,
     result_raster: Option<CachedResultRaster>,
+    hover_cache: Option<CachedHoverMeshes>,
     // Viewer-fixed three-point lighting rig (directions updated from camera view each frame).
     ambient_light: AmbientLight,
     key_light: DirectionalLight,
@@ -241,6 +266,7 @@ impl ThreeDRenderer {
             wood_textures,
             cache: None,
             result_raster: None,
+            hover_cache: None,
             ambient_light,
             key_light,
             fill_light,
@@ -677,6 +703,91 @@ impl ThreeDRenderer {
                             &[],
                         );
                     }
+                }
+            }
+        }
+
+        // Pass 4: 2D-editor hover preview highlight (active Z-layer frame + preview voxel boxes).
+        if !scene.hover_cells.is_empty() || scene.hover_layer.is_some() {
+            let hkey = HoverCacheKey {
+                grid_max: scene.grid.max,
+                center_max,
+                cells: scene.hover_cells.clone(),
+                layer: scene.hover_layer,
+            };
+            let needs_hover = self.hover_cache.as_ref().is_none_or(|c| c.key != hkey);
+            if needs_hover {
+                let (fill_mesh, wire_mesh, layer_mesh) =
+                    build_hover_meshes(&self.context, &hkey);
+                self.hover_cache = Some(CachedHoverMeshes {
+                    key: hkey,
+                    fill_mesh,
+                    wire_mesh,
+                    layer_mesh,
+                });
+            }
+            if let Some(ref cached) = self.hover_cache {
+                if let Some(ref layer_mesh) = cached.layer_mesh {
+                    let mut lmat = ColorMaterial::new_transparent(
+                        &self.context,
+                        &CpuMaterial {
+                            albedo: Srgba::new(115, 195, 255, 120),
+                            ..Default::default()
+                        },
+                    );
+                    lmat.render_states = ghost_render_states;
+                    target.render_partially_with_material(
+                        scissor,
+                        &lmat,
+                        camera,
+                        [layer_mesh],
+                        &[],
+                    );
+                }
+                let (fill_col, wire_col) = if scene.hover_is_erase {
+                    (
+                        Srgba::new(255, 86, 76, 95),
+                        Srgba::new(255, 118, 105, 240),
+                    )
+                } else {
+                    (
+                        Srgba::new(255, 224, 96, 85),
+                        Srgba::new(255, 236, 120, 240),
+                    )
+                };
+                if let Some(ref fill_mesh) = cached.fill_mesh {
+                    let mut fmat = ColorMaterial::new_transparent(
+                        &self.context,
+                        &CpuMaterial {
+                            albedo: fill_col,
+                            ..Default::default()
+                        },
+                    );
+                    fmat.render_states = ghost_render_states;
+                    target.render_partially_with_material(
+                        scissor,
+                        &fmat,
+                        camera,
+                        [fill_mesh],
+                        &[],
+                    );
+                }
+                if let Some(ref wire_mesh) = cached.wire_mesh {
+                    let mut wmat = ColorMaterial::new_transparent(
+                        &self.context,
+                        &CpuMaterial {
+                            albedo: wire_col,
+                            ..Default::default()
+                        },
+                    );
+                    wmat.render_states = ghost_render_states;
+                    target.render_partially_with_material(
+                        scissor,
+                        &wmat,
+                        camera,
+                        [wire_mesh],
+                        &[],
+                    );
                 }
             }
         }
@@ -1694,4 +1805,172 @@ fn build_outside_raster_mesh(
         ..Default::default()
     };
     Mesh::new(context, &cpu)
+}
+
+/// Build translucent preview cubes, crisp wireframe borders, and a subtle active Z-layer frame
+/// corresponding to the voxel(s) hovered in the 2D editor.
+fn build_hover_meshes(
+    context: &Context,
+    key: &HoverCacheKey,
+) -> (Option<Mesh>, Option<Mesh>, Option<Mesh>) {
+    let half_x = (key.center_max.x as f32 - 1.0) * 0.5;
+    let half_y = (key.center_max.y as f32 - 1.0) * 0.5;
+    let half_z = (key.center_max.z as f32 - 1.0) * 0.5;
+
+    let mut fill_pos = Vec::new();
+    let mut fill_nrm = Vec::new();
+    let mut wire_pos = Vec::new();
+    let mut wire_nrm = Vec::new();
+
+    let h = 0.508f32;
+    let wt = 0.022f32;
+    let wh = 0.512f32;
+
+    for cell in &key.cells {
+        let c = vec3(
+            cell.x as f32 - half_x,
+            -(cell.y as f32 - half_y),
+            -(cell.z as f32 - half_z),
+        );
+        // 6 outward CCW faces
+        let push_quad = |pos: &mut Vec<Vec3>,
+                         nrm: &mut Vec<Vec3>,
+                         a: Vec3,
+                         b: Vec3,
+                         d: Vec3,
+                         e: Vec3,
+                         n: Vec3| {
+            pos.extend_from_slice(&[a, b, d, a, d, e]);
+            nrm.extend_from_slice(&[n; 6]);
+        };
+        let p000 = c + vec3(-h, -h, -h);
+        let p100 = c + vec3(h, -h, -h);
+        let p110 = c + vec3(h, h, -h);
+        let p010 = c + vec3(-h, h, -h);
+        let p001 = c + vec3(-h, -h, h);
+        let p101 = c + vec3(h, -h, h);
+        let p111 = c + vec3(h, h, h);
+        let p011 = c + vec3(-h, h, h);
+        push_quad(&mut fill_pos, &mut fill_nrm, p001, p101, p111, p011, vec3(0.0, 0.0, 1.0));
+        push_quad(&mut fill_pos, &mut fill_nrm, p100, p000, p010, p110, vec3(0.0, 0.0, -1.0));
+        push_quad(&mut fill_pos, &mut fill_nrm, p101, p100, p110, p111, vec3(1.0, 0.0, 0.0));
+        push_quad(&mut fill_pos, &mut fill_nrm, p000, p001, p011, p010, vec3(-1.0, 0.0, 0.0));
+        push_quad(&mut fill_pos, &mut fill_nrm, p011, p111, p110, p010, vec3(0.0, 1.0, 0.0));
+        push_quad(&mut fill_pos, &mut fill_nrm, p000, p100, p101, p001, vec3(0.0, -1.0, 0.0));
+
+        // 12 wireframe edge bars
+        for sy in [-1.0f32, 1.0] {
+            for sz in [-1.0f32, 1.0] {
+                add_edge_bar(
+                    &mut wire_pos,
+                    &mut wire_nrm,
+                    c + vec3(0.0, sy * wh, sz * wh),
+                    vec3(wh + wt, wt, wt),
+                );
+            }
+        }
+        for sx in [-1.0f32, 1.0] {
+            for sz in [-1.0f32, 1.0] {
+                add_edge_bar(
+                    &mut wire_pos,
+                    &mut wire_nrm,
+                    c + vec3(sx * wh, 0.0, sz * wh),
+                    vec3(wt, wh + wt, wt),
+                );
+            }
+        }
+        for sx in [-1.0f32, 1.0] {
+            for sy in [-1.0f32, 1.0] {
+                add_edge_bar(
+                    &mut wire_pos,
+                    &mut wire_nrm,
+                    c + vec3(sx * wh, sy * wh, 0.0),
+                    vec3(wt, wt, wh + wt),
+                );
+            }
+        }
+    }
+
+    let layer_mesh = key.layer.and_then(|z| {
+        if key.grid_max.x <= 0 || key.grid_max.y <= 0 || key.grid_max.z <= 0 {
+            return None;
+        }
+        let mut lp = Vec::new();
+        let mut ln = Vec::new();
+        let lt = 0.015f32;
+        let x_min = -0.5 - half_x;
+        let x_max = key.grid_max.x as f32 - 0.5 - half_x;
+        let y_min = -(key.grid_max.y as f32 - 0.5 - half_y);
+        let y_max = -(-0.5 - half_y);
+        let z_min = -(z as f32 + 0.5 - half_z);
+        let z_max = -(z as f32 - 0.5 - half_z);
+        let cx = (x_min + x_max) * 0.5;
+        let cy = (y_min + y_max) * 0.5;
+        let cz = (z_min + z_max) * 0.5;
+        let hx = (x_max - x_min) * 0.5;
+        let hy = (y_max - y_min) * 0.5;
+        let hz = (z_max - z_min) * 0.5;
+
+        for sy in [-1.0f32, 1.0] {
+            for sz in [-1.0f32, 1.0] {
+                add_edge_bar(
+                    &mut lp,
+                    &mut ln,
+                    vec3(cx, cy + sy * hy, cz + sz * hz),
+                    vec3(hx + lt, lt, lt),
+                );
+            }
+        }
+        for sx in [-1.0f32, 1.0] {
+            for sz in [-1.0f32, 1.0] {
+                add_edge_bar(
+                    &mut lp,
+                    &mut ln,
+                    vec3(cx + sx * hx, cy, cz + sz * hz),
+                    vec3(lt, hy + lt, lt),
+                );
+            }
+        }
+        for sx in [-1.0f32, 1.0] {
+            for sy in [-1.0f32, 1.0] {
+                add_edge_bar(
+                    &mut lp,
+                    &mut ln,
+                    vec3(cx + sx * hx, cy + sy * hy, cz),
+                    vec3(lt, lt, hz + lt),
+                );
+            }
+        }
+        Some(Mesh::new(
+            context,
+            &CpuMesh {
+                positions: three_d::Positions::F32(lp),
+                normals: Some(ln),
+                ..Default::default()
+            },
+        ))
+    });
+
+    let fill_mesh = (!fill_pos.is_empty()).then(|| {
+        Mesh::new(
+            context,
+            &CpuMesh {
+                positions: three_d::Positions::F32(fill_pos),
+                normals: Some(fill_nrm),
+                ..Default::default()
+            },
+        )
+    });
+    let wire_mesh = (!wire_pos.is_empty()).then(|| {
+        Mesh::new(
+            context,
+            &CpuMesh {
+                positions: three_d::Positions::F32(wire_pos),
+                normals: Some(wire_nrm),
+                ..Default::default()
+            },
+        )
+    });
+
+    (fill_mesh, wire_mesh, layer_mesh)
 }

@@ -1,7 +1,7 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use puzzlesolver_core::{Int3D, VoxelGrid, MAX_DIM};
 
-use crate::icons::{glyph_button, mobile_checkbox_row, mobile_toggle_button, AppIcons};
+use crate::icons::{glyph_button, toggle_button, AppIcons};
 use crate::palette::{darken_color, piece_color};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +25,12 @@ pub struct EditorState {
     pub undo_snapshot: Option<VoxelGrid>,
     pub undo_owner_key: String,
     last_stroke_owner: String,
+    /// Voxels previewed in the 3D viewport when hovering over the 2D editor grid.
+    pub hovered_cells: Vec<Int3D>,
+    /// Active Z-layer slice previewed in the 3D viewport when hovering over the 2D editor grid.
+    pub hovered_layer: Option<i16>,
+    /// True when the active hover gesture would erase voxels instead of adding them.
+    pub hovered_is_erase: bool,
 }
 
 impl Default for EditorState {
@@ -43,6 +49,9 @@ impl Default for EditorState {
             undo_snapshot: None,
             undo_owner_key: String::new(),
             last_stroke_owner: String::new(),
+            hovered_cells: Vec::new(),
+            hovered_layer: None,
+            hovered_is_erase: false,
         }
     }
 }
@@ -151,6 +160,44 @@ impl EditorState {
         false
     }
 
+    fn compute_preview_cells(&self, max: Int3D, x: i16, y: i16, z: i16) -> Vec<Int3D> {
+        let mut cells = Vec::new();
+        let mut stamp = |gx: i16, gy: i16, gz: i16| {
+            let xs = if self.sym_x { [gx, max.x - 1 - gx] } else { [gx, gx] };
+            let ys = if self.sym_y { [gy, max.y - 1 - gy] } else { [gy, gy] };
+            let zs = if self.sym_z { [gz, max.z - 1 - gz] } else { [gz, gz] };
+            for &px in &xs {
+                for &py in &ys {
+                    for &pz in &zs {
+                        if px >= 0 && px < max.x && py >= 0 && py < max.y && pz >= 0 && pz < max.z {
+                            let pt = Int3D::new(px, py, pz);
+                            if !cells.contains(&pt) {
+                                cells.push(pt);
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        if self.stream_x {
+            for px in 0..max.x {
+                stamp(px, y, z);
+            }
+        }
+        if self.stream_y {
+            for py in 0..max.y {
+                stamp(x, py, z);
+            }
+        }
+        if self.stream_z {
+            for pz in 0..max.z {
+                stamp(x, y, pz);
+            }
+        }
+        stamp(x, y, z);
+        cells
+    }
+
     /// Render the interactive 2D Z-layer voxel editor and tools.
     /// Returns `true` if `grid` was modified.
     #[allow(clippy::too_many_arguments)]
@@ -165,6 +212,9 @@ impl EditorState {
         allow_resize: bool,
     ) -> bool {
         let mut modified = false;
+        self.hovered_cells.clear();
+        self.hovered_layer = None;
+        self.hovered_is_erase = false;
 
         if grid.max.x <= 0 || grid.max.y <= 0 || grid.max.z <= 0 {
             *grid = VoxelGrid::new(Int3D::new(6, 6, 6));
@@ -179,83 +229,71 @@ impl EditorState {
 
         let is_mobile = ui.ctx().content_rect().width() < 750.0;
 
-        // Z-layer bar
+        // Z-layer bar (label + readout on top, full-width slider with −/+ buttons below)
         let max_z = (grid.max.z - 1).max(0);
-        if is_mobile {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Layer Z").strong());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.weak(format!("{} / {}", self.z_layer + 1, grid.max.z));
-                    });
-                });
-                ui.horizontal(|ui| {
-                    let gap = 6.0;
-                    ui.spacing_mut().item_spacing.x = gap;
-                    let step_sz = Vec2::new(42.0, 38.0);
-                    if ui.add_sized(step_sz, egui::Button::new("−")).clicked() && self.z_layer > 0 {
-                        self.z_layer -= 1;
-                    }
-                    let slider_w = (ui.available_width() - step_sz.x - gap).max(60.0);
-                    ui.scope(|ui| {
-                        ui.spacing_mut().slider_width = slider_w;
-                        ui.spacing_mut().interact_size.y = 32.0;
-                        ui.spacing_mut().slider_rail_height = 10.0;
-                        ui.add(egui::Slider::new(&mut self.z_layer, 0..=max_z).show_value(false));
-                    });
-                    if ui.add_sized(step_sz, egui::Button::new("+")).clicked()
-                        && self.z_layer < max_z
-                    {
-                        self.z_layer += 1;
-                    }
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = if is_mobile { 4.0 } else { 2.0 };
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Layer Z").strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.weak(format!("{} / {}", self.z_layer + 1, grid.max.z));
                 });
             });
-            ui.add_space(4.0);
-
-            if editable {
-                let gap = 6.0;
-                let bw = ((ui.available_width() - gap) / 2.0).floor().max(80.0);
-                let sz = Vec2::new(bw, 38.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
-                    if mobile_toggle_button(
-                        ui,
-                        "Set block",
-                        sz,
-                        self.draw_mode == DrawMode::Set,
-                        true,
-                    )
-                    .clicked()
-                    {
-                        self.draw_mode = DrawMode::Set;
-                    }
-                    if mobile_toggle_button(
-                        ui,
-                        "Clear block",
-                        sz,
-                        self.draw_mode == DrawMode::Clear,
-                        true,
-                    )
-                    .clicked()
-                    {
-                        self.draw_mode = DrawMode::Clear;
-                    }
-                });
-                ui.add_space(4.0);
-            }
-        } else {
             ui.horizontal(|ui| {
-                ui.label(format!("Layer Z: {} / {}", self.z_layer + 1, grid.max.z));
-                let step_sz = Vec2::new(20.0, 18.0);
+                let gap = 6.0;
+                ui.spacing_mut().item_spacing.x = gap;
+                let step_sz = if is_mobile {
+                    Vec2::new(42.0, 38.0)
+                } else {
+                    Vec2::new(28.0, 24.0)
+                };
                 if ui.add_sized(step_sz, egui::Button::new("−")).clicked() && self.z_layer > 0 {
                     self.z_layer -= 1;
                 }
-                ui.add(egui::Slider::new(&mut self.z_layer, 0..=max_z).show_value(false));
+                let slider_w = (ui.available_width() - step_sz.x - gap).max(60.0);
+                ui.scope(|ui| {
+                    ui.spacing_mut().slider_width = slider_w;
+                    ui.spacing_mut().interact_size.y = if is_mobile { 32.0 } else { 22.0 };
+                    ui.spacing_mut().slider_rail_height = if is_mobile { 10.0 } else { 7.0 };
+                    ui.add(egui::Slider::new(&mut self.z_layer, 0..=max_z).show_value(false));
+                });
                 if ui.add_sized(step_sz, egui::Button::new("+")).clicked() && self.z_layer < max_z {
                     self.z_layer += 1;
                 }
             });
+        });
+        ui.add_space(4.0);
+
+        if is_mobile && editable {
+            let gap = 6.0;
+            let bw = ((ui.available_width() - gap) / 2.0).floor().max(80.0);
+            let sz = Vec2::new(bw, 38.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                if toggle_button(
+                    ui,
+                    "Set block",
+                    sz,
+                    self.draw_mode == DrawMode::Set,
+                    true,
+                )
+                .clicked()
+                {
+                    self.draw_mode = DrawMode::Set;
+                }
+                if toggle_button(
+                    ui,
+                    "Clear block",
+                    sz,
+                    self.draw_mode == DrawMode::Clear,
+                    true,
+                )
+                .clicked()
+                {
+                    self.draw_mode = DrawMode::Clear;
+                }
+            });
+            ui.add_space(4.0);
         }
 
         // Interactive X×Y grid canvas
@@ -313,6 +351,13 @@ impl EditorState {
                 && ui.input(|i| i.pointer.primary_down());
             let secondary_down = response.is_pointer_button_down_on()
                 && ui.input(|i| i.pointer.secondary_down());
+
+            if let Some((hx, hy, hz)) = hovered_cell {
+                self.hovered_cells = self.compute_preview_cells(grid.max, hx, hy, hz);
+                self.hovered_layer = Some(hz);
+                self.hovered_is_erase =
+                    secondary_down || (is_mobile && self.draw_mode == DrawMode::Clear);
+            }
 
             if (primary_down || secondary_down) && hovered_cell.is_some() {
                 let (cx, cy, cz) = hovered_cell.unwrap();
@@ -411,7 +456,7 @@ impl EditorState {
         ui.separator();
 
         if !editable {
-            ui.weak("Read-only (clear solver results to edit).");
+            ui.weak("Editing is locked while solver results exist.");
             return false;
         }
 
@@ -424,50 +469,50 @@ impl EditorState {
             let max_d = MAX_DIM as i16;
             let mut changed = false;
 
-            if is_mobile {
-                let gap = 8.0;
-                let cell_w = ((ui.available_width() - gap * 2.0) / 3.0).floor().max(64.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
-                    ui.vertical(|ui| {
-                        ui.weak("X");
-                        changed |= ui
-                            .add_sized([cell_w, 34.0], egui::DragValue::new(&mut sx).range(1..=max_d))
-                            .changed();
-                    });
-                    ui.vertical(|ui| {
-                        ui.weak("Y");
-                        changed |= ui
-                            .add_sized([cell_w, 34.0], egui::DragValue::new(&mut sy).range(1..=max_d))
-                            .changed();
-                    });
-                    ui.vertical(|ui| {
-                        ui.weak("Z");
-                        changed |= ui
-                            .add_sized([cell_w, 34.0], egui::DragValue::new(&mut sz).range(1..=max_d))
-                            .changed();
-                    });
+            let gap = 6.0;
+            let crop_w = if is_mobile { 58.0 } else { 52.0 };
+            let input_h = if is_mobile { 34.0 } else { 26.0 };
+            let cell_w = ((ui.available_width() - crop_w - gap * 3.0) / 3.0)
+                .floor()
+                .max(48.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                ui.vertical(|ui| {
+                    ui.weak("X");
+                    changed |= ui
+                        .add_sized([cell_w, input_h], egui::DragValue::new(&mut sx).range(1..=max_d))
+                        .changed();
                 });
-            } else {
-                egui::Grid::new("editor_dims_grid")
-                    .num_columns(6)
-                    .spacing([6.0, 4.0])
-                    .show(ui, |ui| {
-                        ui.label("X:");
-                        changed |= ui
-                            .add_sized([46.0, 22.0], egui::DragValue::new(&mut sx).range(1..=max_d))
-                            .changed();
-                        ui.label("Y:");
-                        changed |= ui
-                            .add_sized([46.0, 22.0], egui::DragValue::new(&mut sy).range(1..=max_d))
-                            .changed();
-                        ui.label("Z:");
-                        changed |= ui
-                            .add_sized([46.0, 22.0], egui::DragValue::new(&mut sz).range(1..=max_d))
-                            .changed();
-                        ui.end_row();
-                    });
-            }
+                ui.vertical(|ui| {
+                    ui.weak("Y");
+                    changed |= ui
+                        .add_sized([cell_w, input_h], egui::DragValue::new(&mut sy).range(1..=max_d))
+                        .changed();
+                });
+                ui.vertical(|ui| {
+                    ui.weak("Z");
+                    changed |= ui
+                        .add_sized([cell_w, input_h], egui::DragValue::new(&mut sz).range(1..=max_d))
+                        .changed();
+                });
+                ui.vertical(|ui| {
+                    ui.weak(" ");
+                    if ui
+                        .add_sized([crop_w, input_h], egui::Button::new("Crop"))
+                        .on_hover_text("Remove empty outer layers around the shape")
+                        .clicked()
+                    {
+                        self.push_undo(owner_key, grid);
+                        if grid.trim() {
+                            self.z_layer = self.z_layer.min(grid.max.z - 1);
+                            sx = grid.max.x;
+                            sy = grid.max.y;
+                            sz = grid.max.z;
+                            modified = true;
+                        }
+                    }
+                });
+            });
 
             if changed {
                 self.push_undo(owner_key, grid);
@@ -535,18 +580,6 @@ impl EditorState {
                 }
                 ui.end_row();
             });
-
-        ui.add_space(if is_mobile { 6.0 } else { 2.0 });
-        if is_mobile {
-            mobile_checkbox_row(ui, &mut self.checkered, "Checkered");
-            ui.add_space(2.0);
-            mobile_checkbox_row(ui, &mut self.show_ghost, "Ghost Z+1 / Z+2");
-        } else {
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut self.checkered, "Checkered");
-                ui.checkbox(&mut self.show_ghost, "Ghost Z+1/Z+2");
-            });
-        }
 
         ui.add_space(if is_mobile { 8.0 } else { 4.0 });
 
@@ -824,24 +857,6 @@ impl EditorState {
             self.push_undo(owner_key, grid);
             *grid = grid.mirrored(axis);
             modified = true;
-        }
-
-        ui.add_space(if is_mobile { 6.0 } else { 4.0 });
-        let trim_sz = if is_mobile {
-            Vec2::new(ui.available_width(), 40.0)
-        } else {
-            Vec2::new(ui.available_width().min(120.0), 24.0)
-        };
-        if ui
-            .add_sized(trim_sz, egui::Button::new("Trim empty space"))
-            .on_hover_text("Remove empty outer layers around the shape")
-            .clicked()
-        {
-            self.push_undo(owner_key, grid);
-            if grid.trim() {
-                self.z_layer = self.z_layer.min(grid.max.z - 1);
-                modified = true;
-            }
         }
 
         modified

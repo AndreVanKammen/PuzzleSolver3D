@@ -175,6 +175,28 @@ pub fn toolbar_button(
     selected: bool,
     enabled: bool,
 ) -> Response {
+    toolbar_button_impl(ui, icon, label, selected, enabled, false)
+}
+
+/// Same as `toolbar_button`, but horizontally mirrors the icon (used for Redo from Undo icon).
+pub fn toolbar_button_flipped(
+    ui: &mut egui::Ui,
+    icon: Option<&TextureHandle>,
+    label: &str,
+    selected: bool,
+    enabled: bool,
+) -> Response {
+    toolbar_button_impl(ui, icon, label, selected, enabled, true)
+}
+
+fn toolbar_button_impl(
+    ui: &mut egui::Ui,
+    icon: Option<&TextureHandle>,
+    label: &str,
+    selected: bool,
+    enabled: bool,
+    flip_x: bool,
+) -> Response {
     let btn_h = 26.0;
     let icon_h = 16.0;
     let icon_w = icon.map_or(0.0, |t| {
@@ -245,12 +267,12 @@ pub fn toolbar_button(
         } else {
             Color32::from_rgba_unmultiplied(180, 180, 180, 120)
         };
-        p.image(
-            tex.id(),
-            img_rect,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            tint,
-        );
+        let uv = if flip_x {
+            Rect::from_min_max(Pos2::new(1.0, 0.0), Pos2::new(0.0, 1.0))
+        } else {
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0))
+        };
+        p.image(tex.id(), img_rect, uv, tint);
         x += icon_w + gap;
     }
 

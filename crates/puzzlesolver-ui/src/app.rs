@@ -10,7 +10,7 @@ use crate::file_dialog::{FileDialogBridge, FileEvent};
 use crate::icons::{
     camera_icon_button, checkbox_row, checkbox_tile, full_slider, icon_label_button, media_button,
     nav_icon_button, nav_icon_toggle_button, nav_tab_button, toggle_button, toolbar_button,
-    toolbar_dropdown_button, AppIcons, MediaIcon, NavIcon,
+    toolbar_button_flipped, toolbar_dropdown_button, AppIcons, MediaIcon, NavIcon,
 };
 use crate::palette::{contrast_text, piece_color};
 use crate::renderer_3d::{
@@ -21,6 +21,25 @@ use crate::samples::{SAMPLE_PUZZLES, WOOD_TEXTURES};
 use crate::solver_runner::SolverRunner;
 
 const MOBILE_BREAKPOINT: f32 = 750.0;
+const MAX_UNDO_STEPS: usize = 100;
+
+#[derive(Clone, Debug)]
+struct EditorSnapshot {
+    pieces: Vec<VoxelGrid>,
+    result: VoxelGrid,
+    edge: VoxelGrid,
+    edge_edited: bool,
+    selected_piece: usize,
+    mode: AppMode,
+    result_target: ResultEditTarget,
+}
+
+#[derive(Clone, Copy)]
+enum UndoSlot {
+    Piece(usize),
+    Result,
+    Edge { prev_edited: bool },
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AppMode {
@@ -70,6 +89,10 @@ pub struct PuzzleSolverApp {
     // Mobile navigation state
     mobile_design_submode: bool,
     mobile_show_view: bool,
+
+    // Multi-level editor undo/redo history
+    undo_stack: Vec<EditorSnapshot>,
+    redo_stack: Vec<EditorSnapshot>,
 
     // UI helpers
     icons: AppIcons,
@@ -122,6 +145,8 @@ impl PuzzleSolverApp {
             info_draft: String::new(),
             mobile_design_submode: false,
             mobile_show_view: false,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
             icons,
             editor: EditorState::default(),
             renderer,
@@ -157,7 +182,7 @@ impl PuzzleSolverApp {
                 self.render_options.exploded = 0.0;
                 self.info_draft = self.puzzle.info.join("\n");
                 self.editor.z_layer = 0;
-                self.editor.undo_snapshot = None;
+                self.clear_history();
                 self.mode = if has_solutions {
                     AppMode::Play
                 } else if self.puzzle.solve_analyzed {
@@ -203,7 +228,7 @@ impl PuzzleSolverApp {
         self.play_progress = 0.0;
         self.is_playing = false;
         self.info_draft.clear();
-        self.editor.undo_snapshot = None;
+        self.clear_history();
         self.editor.z_layer = 0;
         self.mode = AppMode::Pieces;
         self.render_options.piece_visible = [true; MAX_PIECES];
@@ -685,46 +710,116 @@ impl PuzzleSolverApp {
         }
     }
 
-    fn can_undo_active(&self) -> bool {
-        if self.puzzle.solve_analyzed {
-            return false;
+    fn capture_snapshot(&self) -> EditorSnapshot {
+        EditorSnapshot {
+            pieces: self.puzzle.pieces.clone(),
+            result: self.puzzle.result.clone(),
+            edge: self.puzzle.edge.clone(),
+            edge_edited: self.puzzle.edge_edited,
+            selected_piece: self.selected_piece,
+            mode: self.mode,
+            result_target: self.result_target,
         }
-        let key = match self.mode {
-            AppMode::Pieces => {
-                if self.selected_piece >= self.puzzle.pieces.len() {
-                    return false;
+    }
+
+    fn push_snapshot(&mut self, snap: EditorSnapshot) {
+        if self.undo_stack.len() >= MAX_UNDO_STEPS {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push(snap);
+        self.redo_stack.clear();
+    }
+
+    fn commit_editor_undo(&mut self, slot: UndoSlot) {
+        if let Some(old_grid) = self.editor.take_pending_undo() {
+            let mut snap = self.capture_snapshot();
+            match slot {
+                UndoSlot::Piece(idx) => {
+                    if let Some(g) = snap.pieces.get_mut(idx) {
+                        *g = old_grid;
+                    }
+                    snap.mode = AppMode::Pieces;
+                    snap.selected_piece = idx;
                 }
-                format!("piece:{}", self.selected_piece)
+                UndoSlot::Result => {
+                    snap.result = old_grid;
+                    snap.mode = AppMode::Result;
+                    snap.result_target = ResultEditTarget::Result;
+                }
+                UndoSlot::Edge { prev_edited } => {
+                    snap.edge = old_grid;
+                    snap.edge_edited = prev_edited;
+                    snap.mode = AppMode::Result;
+                    snap.result_target = ResultEditTarget::Edge;
+                }
             }
+            self.push_snapshot(snap);
+        }
+    }
+
+    fn restore_snapshot(&mut self, snap: EditorSnapshot) {
+        self.puzzle.pieces = snap.pieces;
+        self.puzzle.result = snap.result;
+        self.puzzle.edge = snap.edge;
+        self.puzzle.edge_edited = snap.edge_edited;
+        self.selected_piece = snap
+            .selected_piece
+            .min(self.puzzle.pieces.len().saturating_sub(1));
+        self.mode = snap.mode;
+        self.result_target = snap.result_target;
+        let max_z = match self.mode {
+            AppMode::Pieces => self
+                .puzzle
+                .pieces
+                .get(self.selected_piece)
+                .map_or(1, |g| g.max.z),
             AppMode::Result => match self.result_target {
-                ResultEditTarget::Result => "result".to_string(),
-                ResultEditTarget::Edge => "edge".to_string(),
+                ResultEditTarget::Result => self.puzzle.result.max.z,
+                ResultEditTarget::Edge => self.puzzle.edge.max.z,
             },
-            _ => return false,
+            _ => self.puzzle.result.max.z,
         };
-        self.editor.can_undo(&key)
+        if max_z > 0 {
+            self.editor.z_layer = self.editor.z_layer.min(max_z - 1);
+        }
+        self.editor.reset_stroke_state();
+    }
+
+    fn clear_history(&mut self) {
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.editor.reset_stroke_state();
+    }
+
+    fn can_undo_active(&self) -> bool {
+        !self.puzzle.solve_analyzed && !self.undo_stack.is_empty()
+    }
+
+    fn can_redo_active(&self) -> bool {
+        !self.puzzle.solve_analyzed && !self.redo_stack.is_empty()
     }
 
     fn apply_undo_active(&mut self) {
         if self.puzzle.solve_analyzed {
             return;
         }
-        match self.mode {
-            AppMode::Pieces => {
-                let idx = self.selected_piece;
-                if let Some(grid) = self.puzzle.pieces.get_mut(idx) {
-                    self.editor.apply_undo(&format!("piece:{idx}"), grid);
-                }
-            }
-            AppMode::Result => match self.result_target {
-                ResultEditTarget::Result => {
-                    self.editor.apply_undo("result", &mut self.puzzle.result);
-                }
-                ResultEditTarget::Edge => {
-                    self.editor.apply_undo("edge", &mut self.puzzle.edge);
-                }
-            },
-            _ => {}
+        if let Some(prev) = self.undo_stack.pop() {
+            let current = self.capture_snapshot();
+            self.redo_stack.push(current);
+            self.restore_snapshot(prev);
+            self.status_message = format!("Undo ({} remaining)", self.undo_stack.len());
+        }
+    }
+
+    fn apply_redo_active(&mut self) {
+        if self.puzzle.solve_analyzed {
+            return;
+        }
+        if let Some(next) = self.redo_stack.pop() {
+            let current = self.capture_snapshot();
+            self.undo_stack.push(current);
+            self.restore_snapshot(next);
+            self.status_message = format!("Redo ({} remaining)", self.redo_stack.len());
         }
     }
 
@@ -761,12 +856,21 @@ impl PuzzleSolverApp {
                 ui.menu_button("Edit", |ui| {
                     let can_undo = self.can_undo_active();
                     if ui
-                        .add_enabled(can_undo, egui::Button::new("Undo"))
+                        .add_enabled(can_undo, egui::Button::new("Undo  (Ctrl+Z)"))
                         .clicked()
                     {
                         self.apply_undo_active();
                         ui.close();
                     }
+                    let can_redo = self.can_redo_active();
+                    if ui
+                        .add_enabled(can_redo, egui::Button::new("Redo  (Ctrl+Y)"))
+                        .clicked()
+                    {
+                        self.apply_redo_active();
+                        ui.close();
+                    }
+                    ui.separator();
                     if ui.button("Puzzle Info…").clicked() {
                         self.info_draft = self.puzzle.info.join("\n");
                         self.show_info_window = true;
@@ -871,10 +975,20 @@ impl PuzzleSolverApp {
                 ui.separator();
 
                 let can_undo = self.can_undo_active();
+                let undo_tip = format!("Undo ({})  [Ctrl+Z]", self.undo_stack.len());
                 if toolbar_button(ui, self.icons.tb_undo.as_ref(), "Undo", false, can_undo)
+                    .on_hover_text(undo_tip)
                     .clicked()
                 {
                     self.apply_undo_active();
+                }
+                let can_redo = self.can_redo_active();
+                let redo_tip = format!("Redo ({})  [Ctrl+Shift+Z / Ctrl+Y]", self.redo_stack.len());
+                if toolbar_button_flipped(ui, self.icons.tb_undo.as_ref(), "Redo", false, can_redo)
+                    .on_hover_text(redo_tip)
+                    .clicked()
+                {
+                    self.apply_redo_active();
                 }
                 if toolbar_button(ui, self.icons.tb_info.as_ref(), "Info", false, true).clicked() {
                     self.info_draft = self.puzzle.info.join("\n");
@@ -917,6 +1031,7 @@ impl PuzzleSolverApp {
             .on_hover_text("Create a new piece")
             .clicked()
             {
+                self.push_snapshot(self.capture_snapshot());
                 let color = (self.puzzle.pieces.len() + 1) as u8;
                 let mut g = VoxelGrid::new(Int3D::new(6, 6, 6));
                 g.set(0, 0, 0, color);
@@ -935,6 +1050,7 @@ impl PuzzleSolverApp {
             .on_hover_text("Duplicate selected piece")
             .clicked()
             {
+                self.push_snapshot(self.capture_snapshot());
                 let mut clone = self.puzzle.pieces[self.selected_piece].clone();
                 let new_color = (self.puzzle.pieces.len() + 1) as u8;
                 clone.force_color(new_color);
@@ -951,6 +1067,7 @@ impl PuzzleSolverApp {
             .on_hover_text("Delete selected piece")
             .clicked()
             {
+                self.push_snapshot(self.capture_snapshot());
                 self.puzzle.pieces.remove(self.selected_piece);
                 for (i, p) in self.puzzle.pieces.iter_mut().enumerate() {
                     p.force_color((i + 1) as u8);
@@ -1039,11 +1156,12 @@ impl PuzzleSolverApp {
 
         ui.separator();
 
-        if let Some(piece) = self.puzzle.pieces.get_mut(self.selected_piece) {
-            let color = (self.selected_piece + 1) as u8;
-            let key = format!("piece:{}", self.selected_piece);
+        let idx = self.selected_piece;
+        if let Some(piece) = self.puzzle.pieces.get_mut(idx) {
+            let color = (idx + 1) as u8;
             self.editor
-                .show(ui, &self.icons, piece, color, &key, editable, true);
+                .show(ui, &self.icons, piece, color, editable, true);
+            self.commit_editor_undo(UndoSlot::Piece(idx));
             if !editable {
                 self.show_unlock_editor_button(ui, is_mobile);
             }
@@ -1114,23 +1232,24 @@ impl PuzzleSolverApp {
                     &self.icons,
                     &mut self.puzzle.result,
                     1,
-                    "result",
                     editable,
                     true,
                 );
+                self.commit_editor_undo(UndoSlot::Result);
             }
             ResultEditTarget::Edge => {
+                let prev_edited = self.puzzle.edge_edited;
                 if self.editor.show(
                     ui,
                     &self.icons,
                     &mut self.puzzle.edge,
                     2,
-                    "edge",
                     editable,
                     false,
                 ) {
                     self.puzzle.edge_edited = true;
                 }
+                self.commit_editor_undo(UndoSlot::Edge { prev_edited });
             }
         }
         if !editable {
@@ -1845,6 +1964,14 @@ impl PuzzleSolverApp {
                                         self.apply_undo_active();
                                         ui.close();
                                     }
+                                    let can_redo = self.can_redo_active();
+                                    if ui
+                                        .add_enabled(can_redo, egui::Button::new("Redo"))
+                                        .clicked()
+                                    {
+                                        self.apply_redo_active();
+                                        ui.close();
+                                    }
                                     let can_resize = !self.puzzle.solve_analyzed
                                         && (self.mode != AppMode::Pieces
                                             || self.selected_piece < self.puzzle.pieces.len());
@@ -2114,13 +2241,19 @@ impl PuzzleSolverApp {
                 );
                 if self.mode == AppMode::Pieces {
                     let idx = self.selected_piece;
-                    if let Some(piece) = self.puzzle.pieces.get_mut(idx) {
-                        self.editor.push_undo(&format!("piece:{idx}"), piece);
-                        *piece = piece.resized(new_max);
+                    let resized = self
+                        .puzzle
+                        .pieces
+                        .get(idx)
+                        .filter(|p| p.max != new_max)
+                        .map(|p| p.resized(new_max));
+                    if let Some(resized) = resized {
+                        self.push_snapshot(self.capture_snapshot());
+                        self.puzzle.pieces[idx] = resized;
                         self.editor.z_layer = self.editor.z_layer.min(new_max.z - 1);
                     }
-                } else {
-                    self.editor.push_undo("result", &self.puzzle.result);
+                } else if self.puzzle.result.max != new_max {
+                    self.push_snapshot(self.capture_snapshot());
                     self.puzzle.result = self.puzzle.result.resized(new_max);
                     self.editor.z_layer = self.editor.z_layer.min(new_max.z - 1);
                 }
@@ -2137,6 +2270,30 @@ impl eframe::App for PuzzleSolverApp {
         self.poll_background_events(&ctx);
         self.update_auto_camera(&ctx);
         self.update_playback(&ctx);
+
+        // Keyboard shortcuts: Ctrl/Cmd+Z (Undo), Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y (Redo).
+        if !ctx.egui_wants_keyboard_input() {
+            let (do_undo, do_redo) = ctx.input_mut(|i| {
+                let redo = i.consume_shortcut(&egui::KeyboardShortcut::new(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    egui::Key::Z,
+                )) || i.consume_shortcut(&egui::KeyboardShortcut::new(
+                    egui::Modifiers::COMMAND,
+                    egui::Key::Y,
+                ));
+                let undo = !redo
+                    && i.consume_shortcut(&egui::KeyboardShortcut::new(
+                        egui::Modifiers::COMMAND,
+                        egui::Key::Z,
+                    ));
+                (undo, redo)
+            });
+            if do_undo {
+                self.apply_undo_active();
+            } else if do_redo {
+                self.apply_redo_active();
+            }
+        }
 
         let content_rect = ctx.content_rect();
         let is_mobile = content_rect.width() < MOBILE_BREAKPOINT;

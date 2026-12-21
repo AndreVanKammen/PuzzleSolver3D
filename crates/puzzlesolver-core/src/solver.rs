@@ -1218,6 +1218,7 @@ impl Disassembler {
         shifts.push(ShiftEntry {
             delta: Int3D::ZERO,
             pieces: Vec::new(),
+            camera: None,
         });
         for t in 1..history.len() {
             let mut delta = Int3D::ZERO;
@@ -1229,7 +1230,11 @@ impl Disassembler {
                 }
             }
             if !pieces.is_empty() {
-                shifts.push(ShiftEntry { delta, pieces });
+                shifts.push(ShiftEntry {
+                    delta,
+                    pieces,
+                    camera: None,
+                });
             }
         }
 

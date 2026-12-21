@@ -514,10 +514,55 @@ pub struct PiecePlacement {
     pub rotation: u8,
 }
 
+/// Fixed-point saved camera viewpoint for a move-sequence step (exact to 0.001 units/radians).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SavedCameraPose {
+    pub yaw_mrad: i32,
+    pub pitch_mrad: i32,
+    pub dist_milli: i32,
+    pub target_milli: [i32; 3],
+}
+
+impl SavedCameraPose {
+    pub fn from_f32(yaw: f32, pitch: f32, distance: f32, target: [f32; 3]) -> Self {
+        Self {
+            yaw_mrad: (yaw * 1000.0).round() as i32,
+            pitch_mrad: (pitch * 1000.0).round() as i32,
+            dist_milli: (distance * 1000.0).round() as i32,
+            target_milli: [
+                (target[0] * 1000.0).round() as i32,
+                (target[1] * 1000.0).round() as i32,
+                (target[2] * 1000.0).round() as i32,
+            ],
+        }
+    }
+
+    pub fn yaw(&self) -> f32 {
+        self.yaw_mrad as f32 / 1000.0
+    }
+
+    pub fn pitch(&self) -> f32 {
+        self.pitch_mrad as f32 / 1000.0
+    }
+
+    pub fn distance(&self) -> f32 {
+        self.dist_milli as f32 / 1000.0
+    }
+
+    pub fn target(&self) -> [f32; 3] {
+        [
+            self.target_milli[0] as f32 / 1000.0,
+            self.target_milli[1] as f32 / 1000.0,
+            self.target_milli[2] as f32 / 1000.0,
+        ]
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ShiftEntry {
     pub delta: Int3D,
     pub pieces: Vec<u8>,
+    pub camera: Option<SavedCameraPose>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

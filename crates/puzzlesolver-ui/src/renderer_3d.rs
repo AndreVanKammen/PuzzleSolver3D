@@ -49,16 +49,16 @@ pub struct VoxelRenderOptions {
 impl Default for VoxelRenderOptions {
     fn default() -> Self {
         Self {
-            material: MaterialMode::Wood(1), // Mahogany
+            material: MaterialMode::WoodPerPiece, // Mixed Woods
             wood_tint_amount: 0.0,
             show_edges: false,
             solid_pieces: true,
             shadows: true,
             show_result_overlay: false,
-            open_amount: 0.0,
-            chamfer_amount: 0.06,
+            open_amount: 0.03,
+            chamfer_amount: 0.03,
             exploded: 0.0,
-            checkered: true,
+            checkered: false,
             piece_visible: [true; MAX_PIECES],
             highlight_piece: None,
         }
@@ -68,11 +68,13 @@ impl Default for VoxelRenderOptions {
 #[derive(Clone, Debug)]
 pub struct RenderSceneData {
     pub grid: VoxelGrid,
-    /// Optional target Result volume rendered as a subtle wireframe ghost using the exact same
+    /// Optional target Result volume rendered as a subtle outside-only raster using the exact same
     /// centering offset as `grid` (used only when the user enables "Show Target" in Solve/Play).
     pub result_overlay: Option<VoxelGrid>,
     /// Per-piece (0-based) world offset in voxel units (supports smooth animation interpolation).
     pub piece_offsets: [Vec3; MAX_PIECES],
+    /// Per-piece (0-based) opacity (`1.0` = opaque, `0.0` = hidden after exiting puzzle).
+    pub piece_opacity: [f32; MAX_PIECES],
     pub options: VoxelRenderOptions,
 }
 
@@ -82,6 +84,7 @@ impl Default for RenderSceneData {
             grid: VoxelGrid::default(),
             result_overlay: None,
             piece_offsets: [Vec3::new(0.0, 0.0, 0.0); MAX_PIECES],
+            piece_opacity: [1.0; MAX_PIECES],
             options: VoxelRenderOptions::default(),
         }
     }
@@ -441,6 +444,10 @@ impl ThreeDRenderer {
         self.rim_light.direction = rim_dir;
 
         // Update directional shadow map when geometry, visibility, positions, or light direction change.
+        let mut shadow_casters = [false; MAX_PIECES];
+        for i in 0..MAX_PIECES {
+            shadow_casters[i] = scene.options.piece_visible[i] && scene.piece_opacity[i] >= 0.5;
+        }
         if scene.options.shadows {
             let key_dir_mm = [
                 (key_dir.x * 1000.0).round() as i32,
@@ -449,14 +456,14 @@ impl ThreeDRenderer {
             ];
             let new_shadow_key = ShadowCacheKey {
                 cache_key,
-                piece_visible: scene.options.piece_visible,
+                piece_visible: shadow_casters,
                 translations_mm,
                 key_dir_mm,
             };
             if self.shadow_key.as_ref() != Some(&new_shadow_key) {
                 let casters: Vec<&Mesh> = cached_pieces
                     .iter()
-                    .filter(|cp| scene.options.piece_visible[cp.piece_idx])
+                    .filter(|cp| shadow_casters[cp.piece_idx])
                     .map(|cp| &cp.solid_mesh)
                     .collect();
                 if casters.is_empty() {
@@ -490,8 +497,17 @@ impl ThreeDRenderer {
         let mut phys = PhysicalMaterial::new_opaque(&self.context, &mat);
         phys.render_states = opaque_states;
 
-        for cp in cached_pieces.iter() {
-            if !scene.options.piece_visible[cp.piece_idx] {
+        let mut fading_indices: Vec<(usize, f32, f32)> = Vec::new();
+        let cam_pos = camera.position();
+
+        for (ci, cp) in cached_pieces.iter().enumerate() {
+            let opacity = scene.piece_opacity[cp.piece_idx].clamp(0.0, 1.0);
+            if !scene.options.piece_visible[cp.piece_idx] || opacity <= 0.01 {
+                continue;
+            }
+            if opacity < 0.99 {
+                let world_c = cp.centroid + piece_translations[cp.piece_idx];
+                fading_indices.push((ci, opacity, (world_c - cam_pos).magnitude2()));
                 continue;
             }
             phys.albedo_texture = match scene.options.material {
@@ -519,7 +535,7 @@ impl ThreeDRenderer {
             );
         }
 
-        // Pass 2: Opaque edge outlines on visible pieces (depth-tested LessOrEqual).
+        // Pass 2: Opaque edge outlines on visible non-faded pieces (depth-tested LessOrEqual).
         if scene.options.show_edges {
             let mut cmat = ColorMaterial::new_opaque(
                 &self.context,
@@ -535,7 +551,9 @@ impl ThreeDRenderer {
                 blend: Blend::Disabled,
             };
             for cp in cached_pieces.iter_mut() {
-                if !scene.options.piece_visible[cp.piece_idx] {
+                if !scene.options.piece_visible[cp.piece_idx]
+                    || scene.piece_opacity[cp.piece_idx] < 0.5
+                {
                     continue;
                 }
                 if let Some(ref mut edge_gpu) = cp.edge_mesh {
@@ -547,7 +565,55 @@ impl ThreeDRenderer {
             }
         }
 
-        // Pass 3: Translucent outside-only ghost rasters (hidden pieces + optional target volume).
+        // Pass 2b: Translucent fading pieces sliding out of the puzzle (sorted back-to-front).
+        if !fading_indices.is_empty() {
+            fading_indices.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+            let fade_states = RenderStates {
+                write_mask: WriteMask::COLOR,
+                depth_test: DepthTest::Less,
+                cull: Cull::Back,
+                blend: Blend::TRANSPARENCY,
+            };
+            for (ci, opacity, _) in fading_indices {
+                let cp = &cached_pieces[ci];
+                let alpha = (opacity * 255.0).round().clamp(0.0, 255.0) as u8;
+                let mut tmat = PhysicalMaterial::new_transparent(
+                    &self.context,
+                    &CpuMaterial {
+                        albedo: Srgba::new(255, 255, 255, alpha),
+                        roughness: 0.44,
+                        metallic: 0.06,
+                        ..Default::default()
+                    },
+                );
+                tmat.albedo_texture = match scene.options.material {
+                    MaterialMode::SolidColors => None,
+                    MaterialMode::Wood(idx) => self.wood_textures.get(idx).cloned(),
+                    MaterialMode::WoodPerPiece => {
+                        if self.wood_textures.is_empty() {
+                            None
+                        } else {
+                            Some(self.wood_textures[cp.piece_idx % self.wood_textures.len()].clone())
+                        }
+                    }
+                };
+                tmat.render_states = fade_states;
+                target.render_partially_with_material(
+                    scissor,
+                    &tmat,
+                    camera,
+                    [&cp.solid_mesh],
+                    &[
+                        &self.ambient_light,
+                        &self.key_light,
+                        &self.fill_light,
+                        &self.rim_light,
+                    ],
+                );
+            }
+        }
+
+        // Pass 3: Translucent outside-only ghost rasters (hidden pieces still inside + optional target).
         let ghost_render_states = RenderStates {
             write_mask: WriteMask::COLOR,
             depth_test: DepthTest::LessOrEqual,
@@ -556,17 +622,20 @@ impl ThreeDRenderer {
         };
 
         for cp in cached_pieces.iter_mut() {
-            if scene.options.piece_visible[cp.piece_idx] {
+            if scene.options.piece_visible[cp.piece_idx]
+                || scene.piece_opacity[cp.piece_idx] <= 0.01
+            {
                 continue;
             }
             if let Some(ref mut ghost_gpu) = cp.ghost_raster_mesh {
                 ghost_gpu.set_transformation(Mat4::from_translation(
                     piece_translations[cp.piece_idx],
                 ));
+                let alpha = (105.0 * scene.piece_opacity[cp.piece_idx].clamp(0.0, 1.0)).round() as u8;
                 let mut cmat = ColorMaterial::new_transparent(
                     &self.context,
                     &CpuMaterial {
-                        albedo: Srgba::new(cp.color.r, cp.color.g, cp.color.b, 105),
+                        albedo: Srgba::new(cp.color.r, cp.color.g, cp.color.b, alpha),
                         ..Default::default()
                     },
                 );
@@ -727,14 +796,16 @@ impl SharedRenderer {
     }
 }
 
+/// Render the 3D viewport and return `true` if the user actively dragged/zoomed the camera.
 pub fn show_3d_viewport(
     ui: &mut egui::Ui,
     renderer: &SharedRenderer,
     scene: RenderSceneData,
     camera: &mut OrbitCamera,
     desired_size: Vec2,
-) {
+) -> bool {
     let (rect, response) = ui.allocate_exact_size(desired_size, Sense::click_and_drag());
+    let mut user_interacted = false;
 
     // Multi-touch gestures (2-finger pinch to zoom + 2-finger pan)
     let multi_touch = ui.input(|i| i.multi_touch());
@@ -742,6 +813,7 @@ pub fn show_3d_viewport(
     if let Some(mt) = multi_touch {
         if rect.contains(mt.center_pos) || response.hovered() || response.dragged() {
             handled_multitouch = true;
+            user_interacted = true;
             if mt.zoom_delta.is_finite() && (mt.zoom_delta - 1.0).abs() > 0.001 {
                 let factor = (1.0 / mt.zoom_delta).clamp(0.7, 1.45);
                 camera.distance = (camera.distance * factor).clamp(1.5, 120.0);
@@ -756,6 +828,7 @@ pub fn show_3d_viewport(
     if !handled_multitouch {
         let drag = response.drag_delta();
         if response.dragged_by(egui::PointerButton::Primary) {
+            user_interacted = true;
             if ui.input(|i| i.modifiers.shift) {
                 pan_camera(camera, drag);
             } else {
@@ -765,6 +838,7 @@ pub fn show_3d_viewport(
         } else if response.dragged_by(egui::PointerButton::Middle)
             || response.dragged_by(egui::PointerButton::Secondary)
         {
+            user_interacted = true;
             pan_camera(camera, drag);
         }
     }
@@ -772,6 +846,7 @@ pub fn show_3d_viewport(
     if response.hovered() && !handled_multitouch {
         let scroll = ui.input(|i| i.smooth_scroll_delta.y);
         if scroll.abs() > 0.1 {
+            user_interacted = true;
             let factor = (1.0 - scroll * 0.002).clamp(0.75, 1.35);
             camera.distance = (camera.distance * factor).clamp(1.5, 120.0);
         }
@@ -787,6 +862,8 @@ pub fn show_3d_viewport(
         rect,
         callback: Arc::new(callback),
     });
+
+    user_interacted
 }
 
 fn pan_camera(camera: &mut OrbitCamera, drag: Vec2) {

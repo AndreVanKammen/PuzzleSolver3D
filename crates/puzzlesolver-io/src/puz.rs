@@ -4,8 +4,8 @@ use std::io;
 use std::path::Path;
 
 use puzzlesolver_core::{
-    Int3D, PiecePlacement, Puzzle, PuzzleSolution, ShiftEntry, VoxelGrid, MAX_PIECES,
-    MAX_PLACEMENTS, SOLVE_ENGINE_VERSION,
+    Int3D, PiecePlacement, Puzzle, PuzzleSolution, SavedCameraPose, ShiftEntry, VoxelGrid,
+    MAX_PIECES, MAX_PLACEMENTS, SOLVE_ENGINE_VERSION,
 };
 
 use crate::cp1252::{decode_cp1252, encode_cp1252};
@@ -333,7 +333,70 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
                     for p_tok in parts.iter().skip(4).take(count) {
                         pieces.push(parse_u8(shift_line_no, p_tok)?);
                     }
-                    shifts.push(ShiftEntry { delta, pieces });
+                    shifts.push(ShiftEntry {
+                        delta,
+                        pieces,
+                        camera: None,
+                    });
+                }
+
+                // Optional per-move saved camera poses (Rust-edition extension, backward compatible).
+                if cursor < lines.len() {
+                    let peek_tokens: Vec<&str> = lines[cursor]
+                        .split(|c: char| c == ' ' || c == '\t' || c == ',')
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    if peek_tokens
+                        .first()
+                        .is_some_and(|t| t.eq_ignore_ascii_case("CAMERAS"))
+                    {
+                        let cam_header_line = cursor + 1;
+                        cursor += 1;
+                        let cam_count = if peek_tokens.len() >= 2 {
+                            parse_usize(cam_header_line, peek_tokens[1])?
+                        } else {
+                            0
+                        };
+                        for _ in 0..cam_count {
+                            if cursor >= lines.len() {
+                                return Err(ParseError::UnexpectedEof {
+                                    line: cursor + 1,
+                                    context: "CAMERAS entry",
+                                });
+                            }
+                            let cline_no = cursor + 1;
+                            let cline = lines[cursor];
+                            cursor += 1;
+                            let parts: Vec<&str> = cline
+                                .split(',')
+                                .map(str::trim)
+                                .filter(|p| !p.is_empty())
+                                .collect();
+                            if parts.len() >= 7 {
+                                let step_idx = parse_usize(cline_no, parts[0])?;
+                                let parse_f = |s: &str| -> Result<f32, ParseError> {
+                                    s.parse::<f32>().map_err(|_| ParseError::InvalidNumber {
+                                        line: cline_no,
+                                        token: s.to_string(),
+                                    })
+                                };
+                                let yaw = parse_f(parts[1])?;
+                                let pitch = parse_f(parts[2])?;
+                                let distance = parse_f(parts[3])?;
+                                let tx = parse_f(parts[4])?;
+                                let ty = parse_f(parts[5])?;
+                                let tz = parse_f(parts[6])?;
+                                if let Some(sh) = shifts.get_mut(step_idx) {
+                                    sh.camera = Some(SavedCameraPose::from_f32(
+                                        yaw,
+                                        pitch,
+                                        distance,
+                                        [tx, ty, tz],
+                                    ));
+                                }
+                            }
+                        }
+                    }
                 }
 
                 let mut sol = PuzzleSolution::new(grid, placements, shifts);
@@ -590,6 +653,27 @@ pub fn serialize_puz(puzzle: &Puzzle) -> String {
                     out.push_str(&p.to_string());
                 }
                 out.push_str("\r\n");
+            }
+            let saved_cams: Vec<(usize, SavedCameraPose)> = sol
+                .shifts
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, sh)| sh.camera.map(|c| (idx, c)))
+                .collect();
+            if !saved_cams.is_empty() {
+                out.push_str(&format!("CAMERAS {}\r\n", saved_cams.len()));
+                for (idx, cam) in saved_cams {
+                    let t = cam.target();
+                    out.push_str(&format!(
+                        "{idx},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}\r\n",
+                        cam.yaw(),
+                        cam.pitch(),
+                        cam.distance(),
+                        t[0],
+                        t[1],
+                        t[2]
+                    ));
+                }
             }
         }
 

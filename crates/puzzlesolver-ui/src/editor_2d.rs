@@ -68,7 +68,33 @@ impl EditorState {
         self.resize_undo_pushed = false;
     }
 
-    fn apply_paint(&self, grid: &mut VoxelGrid, x: i16, y: i16, z: i16, val: u8) -> bool {
+    fn is_masked_out(mask: Option<&VoxelGrid>, x: i16, y: i16, z: i16) -> bool {
+        mask.is_some_and(|m| !m.in_bounds(x, y, z) || m.get(x, y, z) == 0)
+    }
+
+    fn apply_mask(grid: &mut VoxelGrid, mask: Option<&VoxelGrid>) {
+        if let Some(m) = mask {
+            for z in 0..grid.max.z {
+                for y in 0..grid.max.y {
+                    for x in 0..grid.max.x {
+                        if !m.in_bounds(x, y, z) || m.get(x, y, z) == 0 {
+                            grid.set(x, y, z, 0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn apply_paint(
+        &self,
+        grid: &mut VoxelGrid,
+        x: i16,
+        y: i16,
+        z: i16,
+        val: u8,
+        mask: Option<&VoxelGrid>,
+    ) -> bool {
         let mut changed = false;
         let max = grid.max;
 
@@ -79,7 +105,10 @@ impl EditorState {
             for &px in &xs {
                 for &py in &ys {
                     for &pz in &zs {
-                        if grid.in_bounds(px, py, pz) && grid.get(px, py, pz) != val {
+                        if grid.in_bounds(px, py, pz)
+                            && !Self::is_masked_out(mask, px, py, pz)
+                            && grid.get(px, py, pz) != val
+                        {
                             grid.set(px, py, pz, val);
                             changed = true;
                         }
@@ -139,7 +168,14 @@ impl EditorState {
         false
     }
 
-    fn compute_preview_cells(&self, max: Int3D, x: i16, y: i16, z: i16) -> Vec<Int3D> {
+    fn compute_preview_cells(
+        &self,
+        max: Int3D,
+        x: i16,
+        y: i16,
+        z: i16,
+        mask: Option<&VoxelGrid>,
+    ) -> Vec<Int3D> {
         let mut cells = Vec::new();
         let mut stamp = |gx: i16, gy: i16, gz: i16| {
             let xs = if self.sym_x { [gx, max.x - 1 - gx] } else { [gx, gx] };
@@ -148,7 +184,14 @@ impl EditorState {
             for &px in &xs {
                 for &py in &ys {
                     for &pz in &zs {
-                        if px >= 0 && px < max.x && py >= 0 && py < max.y && pz >= 0 && pz < max.z {
+                        if px >= 0
+                            && px < max.x
+                            && py >= 0
+                            && py < max.y
+                            && pz >= 0
+                            && pz < max.z
+                            && !Self::is_masked_out(mask, px, py, pz)
+                        {
                             let pt = Int3D::new(px, py, pz);
                             if !cells.contains(&pt) {
                                 cells.push(pt);
@@ -188,6 +231,7 @@ impl EditorState {
         draw_color: u8,
         editable: bool,
         allow_resize: bool,
+        mask: Option<&VoxelGrid>,
     ) -> bool {
         let mut modified = false;
         self.hovered_cells.clear();
@@ -331,28 +375,32 @@ impl EditorState {
                 && ui.input(|i| i.pointer.secondary_down());
 
             if let Some((hx, hy, hz)) = hovered_cell {
-                self.hovered_cells = self.compute_preview_cells(grid.max, hx, hy, hz);
-                self.hovered_layer = Some(hz);
-                self.hovered_is_erase =
-                    secondary_down || (is_mobile && self.draw_mode == DrawMode::Clear);
+                if !Self::is_masked_out(mask, hx, hy, hz) {
+                    self.hovered_cells = self.compute_preview_cells(grid.max, hx, hy, hz, mask);
+                    self.hovered_layer = Some(hz);
+                    self.hovered_is_erase =
+                        secondary_down || (is_mobile && self.draw_mode == DrawMode::Clear);
+                }
             }
 
             if (primary_down || secondary_down) && hovered_cell.is_some() {
                 let (cx, cy, cz) = hovered_cell.unwrap();
-                let val = if secondary_down {
-                    0
-                } else if is_mobile && self.draw_mode == DrawMode::Clear {
-                    0
-                } else {
-                    draw_color
-                };
-                let pre = (!self.stroke_undo_pushed).then(|| grid.clone());
-                if self.apply_paint(grid, cx, cy, cz, val) {
-                    if let Some(old) = pre {
-                        self.pending_undo_grid = Some(old);
-                        self.stroke_undo_pushed = true;
+                if !Self::is_masked_out(mask, cx, cy, cz) {
+                    let val = if secondary_down {
+                        0
+                    } else if is_mobile && self.draw_mode == DrawMode::Clear {
+                        0
+                    } else {
+                        draw_color
+                    };
+                    let pre = (!self.stroke_undo_pushed).then(|| grid.clone());
+                    if self.apply_paint(grid, cx, cy, cz, val, mask) {
+                        if let Some(old) = pre {
+                            self.pending_undo_grid = Some(old);
+                            self.stroke_undo_pushed = true;
+                        }
+                        modified = true;
                     }
-                    modified = true;
                 }
             } else if !primary_down && !secondary_down {
                 self.stroke_undo_pushed = false;
@@ -366,8 +414,11 @@ impl EditorState {
                     Pos2::new(origin.x + x as f32 * cell_size, origin.y + y as f32 * cell_size),
                     Vec2::splat(cell_size),
                 );
+                let masked_out = Self::is_masked_out(mask, x, y, self.z_layer);
                 let v = grid.get(x, y, self.z_layer);
-                let fill = if v != 0 {
+                let fill = if masked_out {
+                    Color32::BLACK
+                } else if v != 0 {
                     let base = piece_color(v);
                     if self.checkered && ((self.z_layer + x + y) & 1) == 1 {
                         darken_color(base, 2)
@@ -389,7 +440,9 @@ impl EditorState {
                 };
 
                 painter.rect_filled(rect, 0.0, fill);
-                let border = if v != 0 {
+                let border = if masked_out {
+                    Color32::from_rgb(24, 24, 28)
+                } else if v != 0 {
                     Color32::from_rgba_unmultiplied(0, 0, 0, 90)
                 } else {
                     Color32::from_rgb(65, 70, 82)
@@ -401,9 +454,11 @@ impl EditorState {
                     StrokeKind::Inside,
                 );
 
-                if editable {
+                if editable && !masked_out {
                     if let Some((hx, hy, hz)) = hovered_cell {
-                        if self.is_highlighted(grid.max, hx, hy, hz, x, y, self.z_layer) {
+                        if !Self::is_masked_out(mask, hx, hy, hz)
+                            && self.is_highlighted(grid.max, hx, hy, hz, x, y, self.z_layer)
+                        {
                             painter.rect_stroke(
                                 rect.shrink(1.0),
                                 0.0,
@@ -837,7 +892,8 @@ impl EditorState {
 
         if let Some((dx, dy, dz)) = move_delta {
             let before = grid.clone();
-            let next = grid.moved(dx, dy, dz);
+            let mut next = grid.moved(dx, dy, dz);
+            Self::apply_mask(&mut next, mask);
             if next != before {
                 self.pending_undo_grid = Some(before);
                 *grid = next;
@@ -846,7 +902,8 @@ impl EditorState {
         }
         if let Some(r) = rot_idx {
             let before = grid.clone();
-            let next = grid.rotated(r);
+            let mut next = grid.rotated(r);
+            Self::apply_mask(&mut next, mask);
             if next != before {
                 self.pending_undo_grid = Some(before);
                 *grid = next;
@@ -856,7 +913,8 @@ impl EditorState {
         }
         if let Some(axis) = mirror_axis {
             let before = grid.clone();
-            let next = grid.mirrored(axis);
+            let mut next = grid.mirrored(axis);
+            Self::apply_mask(&mut next, mask);
             if next != before {
                 self.pending_undo_grid = Some(before);
                 *grid = next;

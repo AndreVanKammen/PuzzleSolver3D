@@ -7,8 +7,65 @@ use crate::types::{
     ShiftEntry, SolveOptions, VoxelGrid, MAX_MOVES_PER_PIECE, MAX_PIECES, OUT_OF_PUZ_POS,
 };
 
-/// Default cap for retained solutions in interactive UI mode (keeps the fewest-move solutions).
-pub const DEFAULT_MAX_SAVED_SOLUTIONS: usize = 100;
+/// Default number of easiest (fewest-move) solutions retained in interactive UI mode.
+pub const DEFAULT_MAX_EASIEST_SOLUTIONS: usize = 50;
+/// Default number of hardest (most-move) solutions retained in interactive UI mode.
+pub const DEFAULT_MAX_HARDEST_SOLUTIONS: usize = 50;
+/// Default total cap for retained solutions in interactive UI mode (`50` easiest + `50` hardest).
+pub const DEFAULT_MAX_SAVED_SOLUTIONS: usize =
+    DEFAULT_MAX_EASIEST_SOLUTIONS + DEFAULT_MAX_HARDEST_SOLUTIONS;
+
+/// Retention limits for `SolutionCollector`: keeps up to `easiest` fewest-move solutions and up to
+/// `hardest` most-move solutions, without duplicating a solution across both buckets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SolutionLimits {
+    pub easiest: usize,
+    pub hardest: usize,
+}
+
+impl Default for SolutionLimits {
+    fn default() -> Self {
+        Self {
+            easiest: DEFAULT_MAX_EASIEST_SOLUTIONS,
+            hardest: DEFAULT_MAX_HARDEST_SOLUTIONS,
+        }
+    }
+}
+
+impl SolutionLimits {
+    pub const fn new(easiest: usize, hardest: usize) -> Self {
+        Self { easiest, hardest }
+    }
+
+    pub const fn total(self) -> usize {
+        self.easiest.saturating_add(self.hardest)
+    }
+}
+
+#[inline]
+fn shift_level_of_entries(shifts: &[ShiftEntry]) -> usize {
+    let mut level = 0usize;
+    for sh in shifts.iter().skip(1) {
+        level += 1;
+        if sh.pieces.len() == 1
+            && (sh.delta.x.abs() >= 20 || sh.delta.y.abs() >= 20 || sh.delta.z.abs() >= 20)
+        {
+            return level;
+        }
+    }
+    level
+}
+
+#[inline]
+fn shifts_difficulty_key(shifts: &[ShiftEntry]) -> (usize, usize) {
+    (shifts.len(), shift_level_of_entries(shifts))
+}
+
+/// Difficulty ordering key for a solution: total move count first, then first-piece shift level.
+#[inline]
+pub fn solution_difficulty_key(sol: &PuzzleSolution) -> (usize, usize) {
+    shifts_difficulty_key(&sol.shifts)
+}
 
 /// Fast non-cryptographic hasher (FxHash-style) for short integer BFS/dedup keys.
 #[derive(Clone, Copy, Default)]
@@ -143,12 +200,12 @@ impl DisassemblyWorker {
 }
 
 /// Deduplicates solutions (48 octahedral symmetries + relabeling via `O(1)` canonical hash set)
-/// and optionally retains only the top `N` solutions with the fewest moves.
+/// and optionally retains only the `easiest` fewest-move and `hardest` most-move solutions.
 pub struct SolutionCollector {
     allow_doubles: bool,
     save_solutions: bool,
     piece_count: usize,
-    max_saved: Option<usize>,
+    limits: Option<SolutionLimits>,
     seen_keys: HashSet<Box<[u8]>, FxBuildHasher>,
     pub solutions: Vec<PuzzleSolution>,
     pub newly_found: Vec<PuzzleSolution>,
@@ -161,11 +218,23 @@ impl SolutionCollector {
         piece_count: usize,
         max_saved: Option<usize>,
     ) -> Self {
+        Self::with_limits(
+            options,
+            piece_count,
+            max_saved.map(|n| SolutionLimits::new(n, 0)),
+        )
+    }
+
+    pub fn with_limits(
+        options: SolveOptions,
+        piece_count: usize,
+        limits: Option<SolutionLimits>,
+    ) -> Self {
         Self {
             allow_doubles: options.allow_doubles,
             save_solutions: options.save_solutions,
             piece_count,
-            max_saved,
+            limits,
             seen_keys: HashSet::with_hasher(FxBuildHasher),
             solutions: Vec::new(),
             newly_found: Vec::new(),
@@ -174,7 +243,11 @@ impl SolutionCollector {
     }
 
     pub fn set_max_saved(&mut self, max_saved: Option<usize>) {
-        self.max_saved = max_saved;
+        self.limits = max_saved.map(|n| SolutionLimits::new(n, 0));
+    }
+
+    pub fn set_limits(&mut self, limits: Option<SolutionLimits>) {
+        self.limits = limits;
     }
 
     pub fn record(
@@ -196,28 +269,38 @@ impl SolutionCollector {
         }
         stats.solutions_disassembled += 1;
 
-        if let Some(cap) = self.max_saved {
+        if let Some(limits) = self.limits {
+            let cap = limits.total();
             if cap == 0 {
                 return;
             }
-            let moves = shifts.len();
-            if self.solutions.len() >= cap
-                && self
+            let key = shifts_difficulty_key(&shifts);
+            if self.solutions.len() < cap {
+                let sol = PuzzleSolution::new(sol_grid, placements, shifts);
+                let insert_at = self
                     .solutions
-                    .last()
-                    .is_some_and(|worst| moves >= worst.shifts.len())
-            {
-                return;
+                    .partition_point(|existing| solution_difficulty_key(existing) <= key);
+                self.solutions.insert(insert_at, sol);
+                self.dirty = true;
+            } else {
+                let easiest = limits.easiest;
+                let hardest = limits.hardest;
+                if easiest > 0 && key < solution_difficulty_key(&self.solutions[easiest - 1]) {
+                    let sol = PuzzleSolution::new(sol_grid, placements, shifts);
+                    let insert_at = self.solutions[..easiest]
+                        .partition_point(|existing| solution_difficulty_key(existing) <= key);
+                    self.solutions.insert(insert_at, sol);
+                    self.solutions.remove(easiest);
+                    self.dirty = true;
+                } else if hardest > 0 && key > solution_difficulty_key(&self.solutions[easiest]) {
+                    let sol = PuzzleSolution::new(sol_grid, placements, shifts);
+                    let rel = self.solutions[easiest..]
+                        .partition_point(|existing| solution_difficulty_key(existing) < key);
+                    self.solutions.insert(easiest + rel, sol);
+                    self.solutions.remove(easiest);
+                    self.dirty = true;
+                }
             }
-            let sol = PuzzleSolution::new(sol_grid, placements, shifts);
-            let insert_at = self
-                .solutions
-                .partition_point(|existing| existing.shifts.len() <= moves);
-            self.solutions.insert(insert_at, sol);
-            if self.solutions.len() > cap {
-                self.solutions.pop();
-            }
-            self.dirty = true;
         } else {
             let sol = PuzzleSolution::new(sol_grid, placements, shifts);
             self.newly_found.push(sol.clone());
@@ -367,10 +450,17 @@ impl IncrementalSolver {
         Ok(solver)
     }
 
-    /// Cap how many solutions are kept in memory (always retaining the ones with fewest moves).
+    /// Cap how many solutions are kept in memory (retaining the fewest-move solutions).
     /// `stats.solutions_disassembled` continues counting all unique disassemblable solutions.
     pub fn with_max_saved_solutions(mut self, max_saved: Option<usize>) -> Self {
         self.collector.set_max_saved(max_saved);
+        self
+    }
+
+    /// Cap how many solutions are kept in memory using separate easiest and hardest buckets.
+    /// `stats.solutions_disassembled` continues counting all unique disassemblable solutions.
+    pub fn with_solution_limits(mut self, limits: Option<SolutionLimits>) -> Self {
+        self.collector.set_limits(limits);
         self
     }
 
@@ -524,7 +614,7 @@ impl IncrementalSolver {
                 self.stats.total_piece_checked += self.scan_count;
                 self.scan_count = 0;
                 self.stats.progress = 100_000;
-                self.collector.solutions.sort_by_key(|s| s.shifts.len());
+                self.collector.solutions.sort_by_key(solution_difficulty_key);
                 self.solutions = self.collector.solutions.clone();
                 self.finished = true;
                 return StepStatus::Finished;
@@ -583,7 +673,7 @@ impl IncrementalSolver {
         }
 
         self.update_progress();
-        if self.collector.max_saved.is_some() && self.collector.dirty {
+        if self.collector.limits.is_some() && self.collector.dirty {
             self.solutions = self.collector.solutions.clone();
         }
         StepStatus::Running
@@ -706,7 +796,7 @@ impl IncrementalSolver {
 
         self.collector
             .record(sol_grid, placements, shifts, &mut self.stats);
-        if self.collector.max_saved.is_none() {
+        if self.collector.limits.is_none() {
             if let Some(last) = self.collector.solutions.last() {
                 self.solutions.push(last.clone());
             }
@@ -1687,5 +1777,107 @@ mod tests {
             })
             .count();
         assert_eq!(with_outer_hole, 8);
+    }
+
+    fn make_dummy_shifts(total_moves: usize) -> Vec<ShiftEntry> {
+        let mut shifts = Vec::with_capacity(total_moves + 1);
+        shifts.push(ShiftEntry::default());
+        for i in 0..total_moves {
+            let delta = if i + 1 == total_moves {
+                Int3D::new(OUT_OF_PUZ_POS, 0, 0)
+            } else {
+                Int3D::new(1, 0, 0)
+            };
+            shifts.push(ShiftEntry {
+                delta,
+                pieces: vec![1],
+                camera: None,
+            });
+        }
+        shifts
+    }
+
+    #[test]
+    fn collector_keeps_easiest_and_hardest_without_duplication() {
+        let opts = SolveOptions {
+            allow_doubles: true,
+            save_solutions: true,
+            ..Default::default()
+        };
+        let mut collector =
+            SolutionCollector::with_limits(opts, 2, Some(SolutionLimits::new(2, 2)));
+        let mut stats = PuzzleStats::default();
+        let grid = VoxelGrid::new(Int3D::new(1, 1, 1));
+
+        // Fewer than total cap: keep all in sorted order without duplicating.
+        for moves in [10, 3, 7] {
+            collector.record(grid.clone(), Vec::new(), make_dummy_shifts(moves), &mut stats);
+        }
+        let counts: Vec<usize> = collector
+            .solutions
+            .iter()
+            .map(|s| s.shifts.len() - 1)
+            .collect();
+        assert_eq!(counts, vec![3, 7, 10]);
+
+        // Add more solutions across the difficulty range.
+        for moves in [15, 1, 8, 20, 2, 12, 6, 18] {
+            collector.record(grid.clone(), Vec::new(), make_dummy_shifts(moves), &mut stats);
+        }
+        assert_eq!(stats.solutions_disassembled, 11);
+        let counts: Vec<usize> = collector
+            .solutions
+            .iter()
+            .map(|s| s.shifts.len() - 1)
+            .collect();
+        assert_eq!(counts, vec![1, 2, 18, 20]);
+    }
+
+    #[test]
+    fn collector_handles_zero_easiest_zero_hardest_and_both_zero() {
+        let opts = SolveOptions {
+            allow_doubles: true,
+            save_solutions: true,
+            ..Default::default()
+        };
+        let grid = VoxelGrid::new(Int3D::new(1, 1, 1));
+
+        // Hardest only
+        let mut hard_only =
+            SolutionCollector::with_limits(opts, 2, Some(SolutionLimits::new(0, 3)));
+        let mut stats = PuzzleStats::default();
+        for moves in [5, 1, 9, 3, 12, 7] {
+            hard_only.record(grid.clone(), Vec::new(), make_dummy_shifts(moves), &mut stats);
+        }
+        let counts: Vec<usize> = hard_only
+            .solutions
+            .iter()
+            .map(|s| s.shifts.len() - 1)
+            .collect();
+        assert_eq!(counts, vec![7, 9, 12]);
+
+        // Easiest only
+        let mut easy_only =
+            SolutionCollector::with_limits(opts, 2, Some(SolutionLimits::new(3, 0)));
+        let mut stats2 = PuzzleStats::default();
+        for moves in [5, 1, 9, 3, 12, 7] {
+            easy_only.record(grid.clone(), Vec::new(), make_dummy_shifts(moves), &mut stats2);
+        }
+        let counts: Vec<usize> = easy_only
+            .solutions
+            .iter()
+            .map(|s| s.shifts.len() - 1)
+            .collect();
+        assert_eq!(counts, vec![1, 3, 5]);
+
+        // Both zero: counts solutions without storing any
+        let mut zero_cap =
+            SolutionCollector::with_limits(opts, 2, Some(SolutionLimits::new(0, 0)));
+        let mut stats3 = PuzzleStats::default();
+        for moves in [5, 1, 9] {
+            zero_cap.record(grid.clone(), Vec::new(), make_dummy_shifts(moves), &mut stats3);
+        }
+        assert_eq!(stats3.solutions_disassembled, 3);
+        assert!(zero_cap.solutions.is_empty());
     }
 }

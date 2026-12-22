@@ -3,15 +3,16 @@
 Location: `crates/puzzlesolver-core/src/generator.rs`, driven asynchronously by `crates/puzzlesolver-ui/src/generator_runner.rs`, UI in `crates/puzzlesolver-ui/src/app.rs` (`show_generate_panel`).
 
 ## Architecture & Key Structs
-- `GeneratorOptions`: `outer_limits`, `require_connected`, `disassemble_only`, `notchable_only`, `allow_empty`, `max_empty_voxels`, `min_piece_voxels`, `min_move_level`, `max_saved`, `deduplicate`, `randomized`, `seed`.
+- `GeneratorOptions`: `outer_limits`, `require_connected`, `disassemble_only`, `notchable_only`, `max_notchable_combinations` (default `DEFAULT_MAX_NOTCHABLE_COMBINATIONS = 262_144`), `max_non_notchable_voxels` (default `DEFAULT_MAX_NON_NOTCHABLE_VOXELS = 16`), `allow_empty`, `max_empty_voxels`, `min_piece_voxels`, `min_move_level`, `max_saved`, `deduplicate`, `randomized`, `seed`.
 - `GeneratorStats`: `checked`, `pruned`, `valid_connected`, `valid_disassemblable`, `unique_disassemblable`, `duplicates_skipped`, `best_level`, `best_moves`, `level_counts: [u64; 16]`, `hole_counts: [u64; 33]`, `progress` (`0..=100_000`), `elapsed_ms`.
-- `SlotPattern`: packed `u64` bitmask over overlap voxels (`bits`, `bit0`, `bit_count`) + `ro: Option<RotationOffsets>` (swapped in/out during disassembly for zero allocations).
+- `SlotPattern`: packed `u64` bitmask over overlap voxels (`bits`, `bit0`, `bit_count`) + `ro: Option<RotationOffsets>` (precomputed eagerly when `prod_est <= 4_096` and built lazily on demand with a bounded `MAX_CACHED_PATTERN_ROS = 16_384` cache for very large pattern sets so startup doesn't exhaust RAM; swapped in/out during disassembly for zero allocations once cached).
 - `FastRotTable`: exact subgroup of proper rotations (`rot ∈ 0..24`) preserving the placement frame (`rots`, `dir_perm`, `slot_perm`, `bit_perm`, `complete_for_dedup`). Classic 6-piece burr yields **12** tetrahedral rotations ($T \cong A_4$).
 - `FirstMoveTask`: independent exact-cover subproblem `(s_slots, ns_slots, s_target, ns_target)` produced by solid first-move closure decomposition.
 - `IncrementalGenerator`: step-budgeted generator (`step_budget(max_steps) -> StepStatus`). Dispatches to:
-  1. `step_budget_first_move` — solid disassemblable fast path (`disassemble_only && !allow_empty && single_word && slot_count ∈ 2..=12`).
-  2. `step_budget_u64` — single-word (`ov_count <= 64`) MRV forward-checked exact cover with optional zero-RAM canonical-min tree pruning.
-  3. `step_budget_multi` — multi-word fallback (`ov_count > 64`).
+  1. `step_budget_constructive` — low-RAM stochastic constructive search automatically activated when slots exceed exhaustive precomputation thresholds (`rem.len() > 16` non-notchable or `prod_est > 65_536` notchable) while staying within the user's configured limits (enables 12-piece `3×2×7` cages like `dd_generate.puz` without enumerating `2^30` masks or `1.89M` patterns/slot).
+  2. `step_budget_first_move` — solid disassemblable fast path (`disassemble_only && !allow_empty && single_word && slot_count ∈ 2..=12`).
+  3. `step_budget_u64` — single-word (`ov_count <= 64`) MRV forward-checked exact cover with optional zero-RAM canonical-min tree pruning.
+  4. `step_budget_multi` — multi-word fallback (`ov_count > 64`).
 - **Sharding API:** `root_pattern_count()`, `with_root_range(start, end)`, `root_child_count(root_idx)`, `restrict_to_root_child(root_idx, child_idx)`, `merge_from(other)`.
 - **Interface with solver:** Reuses `Disassembler::disassemble` directly (`pub(crate)`) with a prebuilt reusable `AnalysisResult` shell (`direct_analysis`, `direct_placements` with `offset = 0`, `rotation = 0`) and swaps each pattern's `RotationOffsets` in and out with zero heap clones. Does **not** run `IncrementalSolver` to check if the extracted 6 pieces have other/easier assemblies.
 - **Helpers:** `extract_pieces_from_solution(&PuzzleSolution)` (exports trimmed pieces for `Play`/`Solve`), `first_piece_shift_level(&PuzzleSolution)`.
@@ -20,9 +21,10 @@ Location: `crates/puzzlesolver-core/src/generator.rs`, driven asynchronously by 
 ## Algorithms & Heuristics
 - **Pattern precomputation (`build_slot_patterns`):**
   - Splits each slot into `fixed` (1-owner) and `rem` (≥2-owner overlap) voxels.
-  - `notchable_only = true`: enumerates transverse straight saw cuts along the slot's longest axis (`prod_est <= 65_536`). On the classic 6-piece burr this yields **147** oriented connected placements per rod (**59** unique physical notchable pieces, exact Cutler match).
-  - `notchable_only = false`: enumerates all `1 << rem.len()` bitmasks, capped at **`rem.len() <= 16`** (`65,536` masks; raised from 14 so 2×2×1 placement bumps work).
+  - `notchable_only = true`: enumerates transverse straight saw cuts along the slot's longest axis (`u128` slice masks up to 128 removable voxels/slice; drops empty middle slices between fixed ends when `require_connected` is true; capped by configurable `options.max_notchable_combinations`, default `262_144`). On the classic 6-piece burr this yields **147** oriented connected placements per rod (**59** unique physical notchable pieces, exact Cutler match).
+  - `notchable_only = false`: enumerates all `1 << rem.len()` bitmasks when `rem.len() <= 16`; when the user overrides `max_non_notchable_voxels > 16`, slots with `rem.len() > 16` automatically run `step_budget_constructive` (randomized BFS spanning-tree carving + greedy fill).
   - Filters by `min_piece_voxels` and 6-connectedness (`is_connected_offsets` with stamped `occ` array).
+  - **Pairwise conflict detection (`find_incompatible_slot_pairs_u64`):** Immediately after building `slot_patterns` (when `ov_count <= 64`), checks every pair of overlapping slots `(i, j)` to verify at least one disjoint pattern pair exists, returning an explicit error naming the conflicting pairs (e.g. two connected pieces forced to cross in a 1-voxel-thick plane as in `dd_generate.puz`) instead of failing silently with `checked == 0`.
 - **Solid First-Move Closure Decomposition (`build_first_move_tasks`):**
   - In any solid (`allow_empty = false`) disassemblable puzzle, the first 1-unit shift of a non-empty proper subset `S` along axis `d ∈ {±X, ±Y, ±Z}` satisfies `v ∈ S ∧ v + d ∈ U ⇒ v + d ∈ S`.
   - Collapses `(d, S)` and `(-d, U\S)` orbits under `FastRotTable` (on the 6-piece burr, all `6 × 62` directed subsets reduce to **3 canonical orbits**: `(+X,{2})`, `(+X,{0,2})`, `(+X,{0,1,2})`).

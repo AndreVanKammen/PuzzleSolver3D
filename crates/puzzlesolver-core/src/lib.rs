@@ -9,11 +9,13 @@ pub use analysis::{
 };
 pub use generator::{
     extract_pieces_from_solution, first_piece_shift_level, GeneratorOptions, GeneratorStats,
-    IncrementalGenerator,
+    IncrementalGenerator, DEFAULT_MAX_NON_NOTCHABLE_VOXELS, DEFAULT_MAX_NOTCHABLE_COMBINATIONS,
 };
 pub use solver::{
-    disassemble_solution, solve_puzzle, AssemblyCandidate, DisassemblyWorker, IncrementalSolver,
-    SolutionCollector, SolveReport, StepStatus, DEFAULT_MAX_SAVED_SOLUTIONS,
+    disassemble_solution, solution_difficulty_key, solve_puzzle, AssemblyCandidate,
+    DisassemblyWorker, IncrementalSolver, SolutionCollector, SolutionLimits, SolveReport,
+    StepStatus, DEFAULT_MAX_EASIEST_SOLUTIONS, DEFAULT_MAX_HARDEST_SOLUTIONS,
+    DEFAULT_MAX_SAVED_SOLUTIONS,
 };
 pub use types::{
     count_unique_rotations, do_rot, is_duplicate_solution, offset_for_max,

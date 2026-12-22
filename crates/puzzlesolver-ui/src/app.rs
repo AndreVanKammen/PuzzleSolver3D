@@ -1,8 +1,8 @@
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use puzzlesolver_core::{
     extract_pieces_from_solution, first_piece_shift_level, generate_placements_from_pieces,
-    GeneratorOptions, GeneratorStats, Int3D, Puzzle, PuzzleSolution, SavedCameraPose, VoxelGrid,
-    MAX_PIECES, OUT_OF_PUZ_POS,
+    solution_difficulty_key, GeneratorOptions, GeneratorStats, Int3D, Puzzle, PuzzleSolution,
+    SavedCameraPose, VoxelGrid, MAX_PIECES, OUT_OF_PUZ_POS,
 };
 use puzzlesolver_io::{parse_puz_bytes, serialize_puz_bytes};
 use three_d::{vec3, InnerSpace};
@@ -16,6 +16,11 @@ use crate::icons::{
     toolbar_button_flipped, toolbar_dropdown_button, AppIcons, MediaIcon, NavIcon,
 };
 use crate::palette::{contrast_text, piece_color};
+use crate::preferences::{
+    AppPreferences, GeneratingPreferences, SolvingPreferences, ViewPreferences,
+    MAX_EMPTY_VOXELS_LIMIT, MAX_GEN_SAVED_LIMIT, MAX_NON_NOTCHABLE_VOXELS_LIMIT,
+    MAX_NOTCHABLE_LIMIT, MAX_SOLUTION_LIMIT,
+};
 use crate::renderer_3d::{
     quat_from_yaw_pitch, show_3d_viewport, MaterialMode, OrbitCamera, RenderSceneData,
     SharedRenderer, VoxelRenderOptions,
@@ -63,6 +68,13 @@ enum ResultEditTarget {
     Edge,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PrefsTab {
+    Solving,
+    Generating,
+    View,
+}
+
 pub struct PuzzleSolverApp {
     puzzle: Puzzle,
     puzzle_name: String,
@@ -96,11 +108,15 @@ pub struct PuzzleSolverApp {
     gen_error: Option<String>,
     gen_finished_empty: bool,
 
-    // Dialogs
+    // Dialogs & Preferences
     show_info_window: bool,
     show_log_window: bool,
     show_about_window: bool,
     show_resize_window: bool,
+    show_preferences: bool,
+    prefs: AppPreferences,
+    prefs_draft: AppPreferences,
+    prefs_tab: PrefsTab,
     resize_draft: [i16; 3],
     info_draft: String,
 
@@ -136,9 +152,16 @@ impl PuzzleSolverApp {
 
         let icons = AppIcons::load(&cc.egui_ctx);
         let renderer = cc.gl.as_ref().map(SharedRenderer::new);
+        let prefs = AppPreferences::load();
+        let mut gen_options = GeneratorOptions::default();
+        prefs.generating.apply_to(&mut gen_options);
+        let mut render_options = VoxelRenderOptions::default();
+        prefs.view.apply_to(&mut render_options);
+        let mut initial_puzzle = Puzzle::new();
+        initial_puzzle.options = prefs.solving.default_options;
 
         let mut app = Self {
-            puzzle: Puzzle::new(),
+            puzzle: initial_puzzle,
             puzzle_name: "untitled.puz".to_string(),
             mode: AppMode::Pieces,
             result_target: ResultEditTarget::Result,
@@ -156,7 +179,7 @@ impl PuzzleSolverApp {
             auto_cam_settled_step: None,
             solver_runner: None,
             status_message: "Ready".to_string(),
-            gen_options: GeneratorOptions::default(),
+            gen_options,
             gen_stats: GeneratorStats::default(),
             gen_solutions: Vec::new(),
             selected_generated: 0,
@@ -167,6 +190,10 @@ impl PuzzleSolverApp {
             show_log_window: false,
             show_about_window: false,
             show_resize_window: false,
+            show_preferences: false,
+            prefs_draft: prefs.clone(),
+            prefs,
+            prefs_tab: PrefsTab::Solving,
             resize_draft: [6, 6, 6],
             info_draft: String::new(),
             mobile_design_submode: false,
@@ -177,7 +204,7 @@ impl PuzzleSolverApp {
             editor: EditorState::default(),
             renderer,
             camera: OrbitCamera::default(),
-            render_options: VoxelRenderOptions::default(),
+            render_options,
             files: FileDialogBridge::default(),
             last_mode_for_cam: AppMode::Pieces,
             last_cam_grid_max: Int3D::ZERO,
@@ -206,7 +233,7 @@ impl PuzzleSolverApp {
                 self.is_playing = false;
                 self.play_pause_timer = 0.0;
                 self.render_options.piece_visible = [true; MAX_PIECES];
-                self.render_options.exploded = 0.0;
+                self.render_options.exploded = self.prefs.view.exploded;
                 self.info_draft = self.puzzle.info.join("\n");
                 self.editor.z_layer = 0;
                 self.clear_history();
@@ -249,6 +276,7 @@ impl PuzzleSolverApp {
             runner.stop();
         }
         let mut p = Puzzle::new();
+        p.options = self.prefs.solving.default_options;
         p.pieces.push(VoxelGrid::new(Int3D::new(6, 6, 6)));
         p.result = VoxelGrid::new(Int3D::new(6, 6, 6));
         self.puzzle = p;
@@ -263,6 +291,7 @@ impl PuzzleSolverApp {
         self.editor.z_layer = 0;
         self.mode = AppMode::Pieces;
         self.render_options.piece_visible = [true; MAX_PIECES];
+        self.render_options.exploded = self.prefs.view.exploded;
         self.camera.reset_for_grid(&self.puzzle.result);
         self.status_message = "Created new puzzle".to_string();
     }
@@ -307,7 +336,7 @@ impl PuzzleSolverApp {
         }
         self.puzzle.result.force_color(1);
 
-        let runner = SolverRunner::start(self.puzzle.clone());
+        let runner = SolverRunner::start(self.puzzle.clone(), self.prefs.solving.limits());
         self.solver_runner = Some(runner);
         self.status_message = "Solving...".to_string();
     }
@@ -381,7 +410,7 @@ impl PuzzleSolverApp {
                     self.status_message = format!("Solver error: {err}");
                     solver_done = true;
                 } else if upd.finished {
-                    self.puzzle.solutions.sort_by_key(|s| s.shifts.len());
+                    self.puzzle.solutions.sort_by_key(solution_difficulty_key);
                     if upd.cancelled {
                         self.status_message = format!(
                             "Stopped ({} assembled, {} solutions)",
@@ -1054,6 +1083,11 @@ impl PuzzleSolverApp {
                     if ui.button("Puzzle Info…").clicked() {
                         self.info_draft = self.puzzle.info.join("\n");
                         self.show_info_window = true;
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("Preferences…").clicked() {
+                        self.open_preferences();
                         ui.close();
                     }
                 });
@@ -1828,10 +1862,13 @@ impl PuzzleSolverApp {
         );
         ui.add_space(4.0);
 
+        let limits = self.prefs.solving.limits();
         let saved_str = format!(
-            "{} / {} max",
+            "{} / {} ({} easy + {} hard)",
             self.puzzle.solutions.len(),
-            puzzlesolver_core::DEFAULT_MAX_SAVED_SOLUTIONS
+            limits.total(),
+            limits.easiest,
+            limits.hardest,
         );
         let rows: [(&str, String, bool); 7] = [
             (
@@ -2087,6 +2124,27 @@ impl PuzzleSolverApp {
                 "Notchable only (saw-cut)",
                 compact,
             );
+            if self.gen_options.notchable_only {
+                Self::show_pref_limit_control(
+                    ui,
+                    "Max notchable pieces",
+                    &mut self.gen_options.max_notchable_combinations,
+                    1,
+                    MAX_NOTCHABLE_LIMIT,
+                    1_000_000,
+                    compact,
+                );
+            } else {
+                Self::show_pref_limit_control(
+                    ui,
+                    "Max non-notchable voxels",
+                    &mut self.gen_options.max_non_notchable_voxels,
+                    1,
+                    MAX_NON_NOTCHABLE_VOXELS_LIMIT,
+                    64,
+                    compact,
+                );
+            }
             checkbox_row(
                 ui,
                 &mut self.gen_options.allow_empty,
@@ -2094,13 +2152,13 @@ impl PuzzleSolverApp {
                 compact,
             );
             if self.gen_options.allow_empty {
-                let txt = self.gen_options.max_empty_voxels.to_string();
-                full_slider(
+                Self::show_pref_limit_control(
                     ui,
                     "Max empty voxels",
-                    Some(&txt),
                     &mut self.gen_options.max_empty_voxels,
-                    0..=32,
+                    0,
+                    MAX_EMPTY_VOXELS_LIMIT,
+                    32,
                     compact,
                 );
             }
@@ -2126,13 +2184,13 @@ impl PuzzleSolverApp {
                 1..=10,
                 compact,
             );
-            let cap_txt = self.gen_options.max_saved.to_string();
-            full_slider(
+            Self::show_pref_limit_control(
                 ui,
                 "Max saved puzzles",
-                Some(&cap_txt),
                 &mut self.gen_options.max_saved,
-                10..=200,
+                1,
+                MAX_GEN_SAVED_LIMIT,
+                200,
                 compact,
             );
         });
@@ -2898,6 +2956,12 @@ impl PuzzleSolverApp {
                                         self.clear_solutions();
                                         ui.close();
                                     }
+                                    ui.separator();
+                                    if ui.button("Preferences…").clicked() {
+                                        self.open_preferences();
+                                        self.mobile_show_view = false;
+                                        ui.close();
+                                    }
                                 });
                                 ui.separator();
                                 if ui.button("Info…").clicked() {
@@ -3051,6 +3115,588 @@ impl PuzzleSolverApp {
             });
     }
 
+    fn open_preferences(&mut self) {
+        self.prefs_draft = self.prefs.clone();
+        self.show_preferences = true;
+    }
+
+    fn save_preferences(&mut self) {
+        self.prefs_draft.clamp_values();
+        let gen_changed = self.prefs_draft.generating != self.prefs.generating;
+        self.prefs = self.prefs_draft.clone();
+        if gen_changed && !self.gen_runner.as_ref().is_some_and(|r| r.is_running()) {
+            self.prefs.generating.apply_to(&mut self.gen_options);
+        }
+        match self.prefs.save() {
+            Ok(()) => {
+                self.status_message = "Saved preferences".to_string();
+            }
+            Err(err) => {
+                self.status_message = format!("Preferences updated (could not save locally: {err})");
+            }
+        }
+        self.show_preferences = false;
+    }
+
+    fn reset_current_prefs_tab(&mut self) {
+        match self.prefs_tab {
+            PrefsTab::Solving => self.prefs_draft.solving = SolvingPreferences::default(),
+            PrefsTab::Generating => self.prefs_draft.generating = GeneratingPreferences::default(),
+            PrefsTab::View => self.prefs_draft.view = ViewPreferences::default(),
+        }
+    }
+
+    fn show_preferences_tabs(&mut self, ui: &mut egui::Ui, is_mobile: bool) {
+        let gap = 6.0;
+        let avail = ui.available_width().max(220.0);
+        let tab_w = ((avail - gap * 2.0) / 3.0).floor().max(70.0);
+        let tab_h = if is_mobile { 38.0 } else { 28.0 };
+        let sz = Vec2::new(tab_w, tab_h);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            if toggle_button(ui, "Solving", sz, self.prefs_tab == PrefsTab::Solving, true).clicked()
+            {
+                self.prefs_tab = PrefsTab::Solving;
+            }
+            if toggle_button(
+                ui,
+                "Generating",
+                sz,
+                self.prefs_tab == PrefsTab::Generating,
+                true,
+            )
+            .clicked()
+            {
+                self.prefs_tab = PrefsTab::Generating;
+            }
+            if toggle_button(ui, "View", sz, self.prefs_tab == PrefsTab::View, true).clicked() {
+                self.prefs_tab = PrefsTab::View;
+            }
+        });
+    }
+
+    fn show_pref_limit_control(
+        ui: &mut egui::Ui,
+        label: &str,
+        value: &mut usize,
+        min_val: usize,
+        max_val: usize,
+        slider_default_max: usize,
+        compact: bool,
+    ) {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.horizontal(|ui| {
+                ui.label(label);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let speed = if max_val >= 100_000 { 1000.0 } else { 1.0 };
+                    ui.add(
+                        egui::DragValue::new(value)
+                            .range(min_val..=max_val)
+                            .speed(speed),
+                    )
+                    .on_hover_text("Click to type a custom value, or drag to adjust");
+                });
+            });
+            ui.scope(|ui| {
+                let w = ui.available_width().max(80.0);
+                ui.spacing_mut().slider_width = w;
+                ui.spacing_mut().interact_size.y = if compact { 22.0 } else { 32.0 };
+                ui.spacing_mut().slider_rail_height = if compact { 7.0 } else { 10.0 };
+                let slider_hi = slider_default_max.max(*value).min(max_val);
+                ui.add(egui::Slider::new(value, min_val..=slider_hi).show_value(false));
+            });
+        });
+    }
+
+    fn show_preferences_body(&mut self, ui: &mut egui::Ui, is_mobile: bool) {
+        let compact = !is_mobile;
+        let btn_h = if is_mobile { 36.0 } else { 24.0 };
+
+        match self.prefs_tab {
+            PrefsTab::Solving => {
+                ui.label(RichText::new("Solution retention limits").strong());
+                ui.weak("Keep both the easiest (fewest moves) and hardest (most moves) unique solutions during solving.");
+                ui.add_space(6.0);
+
+                Self::show_pref_limit_control(
+                    ui,
+                    "Keep easiest solutions",
+                    &mut self.prefs_draft.solving.keep_easiest_solutions,
+                    0,
+                    MAX_SOLUTION_LIMIT,
+                    500,
+                    compact,
+                );
+                ui.add_space(4.0);
+                Self::show_pref_limit_control(
+                    ui,
+                    "Keep hardest solutions",
+                    &mut self.prefs_draft.solving.keep_hardest_solutions,
+                    0,
+                    MAX_SOLUTION_LIMIT,
+                    500,
+                    compact,
+                );
+                ui.add_space(4.0);
+                let total = self.prefs_draft.solving.limits().total();
+                if total == 0 {
+                    ui.weak("0 retained: all solutions are counted without storing them.");
+                } else {
+                    ui.weak(format!(
+                        "Max retained per solve: {} ({} easiest + {} hardest)",
+                        total,
+                        self.prefs_draft.solving.keep_easiest_solutions,
+                        self.prefs_draft.solving.keep_hardest_solutions,
+                    ));
+                }
+
+                ui.separator();
+                ui.label(RichText::new("Default solve options (new puzzles)").strong());
+                ui.add_space(4.0);
+                ui.spacing_mut().item_spacing.y = 4.0;
+                checkbox_row(
+                    ui,
+                    &mut self.prefs_draft.solving.default_options.save_solutions,
+                    "Save solutions",
+                    compact,
+                );
+                checkbox_row(
+                    ui,
+                    &mut self.prefs_draft.solving.default_options.disassemble,
+                    "Solve disassembly",
+                    compact,
+                );
+                checkbox_row(
+                    ui,
+                    &mut self.prefs_draft.solving.default_options.outer_limits,
+                    "Outer limits of result must be filled",
+                    compact,
+                );
+                checkbox_row(
+                    ui,
+                    &mut self.prefs_draft.solving.default_options.allow_doubles,
+                    "Allow symmetric / mirrored solutions",
+                    compact,
+                );
+            }
+            PrefsTab::Generating => {
+                let gen_running = self.gen_runner.as_ref().is_some_and(|r| r.is_running());
+                if is_mobile {
+                    ui.label(RichText::new("Default generator settings").strong());
+                    ui.add_space(4.0);
+                    let gap = 6.0;
+                    let bw = ((ui.available_width() - gap) / 2.0).floor().max(80.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        if ui
+                            .add(egui::Button::new("Use current").min_size(Vec2::new(bw, btn_h)))
+                            .on_hover_text("Copy settings from the current Generator panel")
+                            .clicked()
+                        {
+                            self.prefs_draft.generating =
+                                GeneratingPreferences::from_options(&self.gen_options);
+                        }
+                        if ui
+                            .add_enabled(
+                                !gen_running,
+                                egui::Button::new("Apply now").min_size(Vec2::new(bw, btn_h)),
+                            )
+                            .on_hover_text("Apply these defaults to the current Generator panel")
+                            .clicked()
+                        {
+                            self.prefs_draft.generating.apply_to(&mut self.gen_options);
+                        }
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Default generator settings").strong());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if ui
+                                .add_enabled(
+                                    !gen_running,
+                                    egui::Button::new("Apply now").min_size(Vec2::new(82.0, btn_h)),
+                                )
+                                .on_hover_text("Apply these defaults to the current Generator panel")
+                                .clicked()
+                            {
+                                self.prefs_draft.generating.apply_to(&mut self.gen_options);
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new("Use current")
+                                        .min_size(Vec2::new(92.0, btn_h)),
+                                )
+                                .on_hover_text("Copy settings from the current Generator panel")
+                                .clicked()
+                            {
+                                self.prefs_draft.generating =
+                                    GeneratingPreferences::from_options(&self.gen_options);
+                            }
+                        });
+                    });
+                }
+                ui.add_space(6.0);
+
+                Self::show_pref_limit_control(
+                    ui,
+                    "Max saved puzzles",
+                    &mut self.prefs_draft.generating.max_saved,
+                    1,
+                    MAX_GEN_SAVED_LIMIT,
+                    500,
+                    compact,
+                );
+                ui.add_space(4.0);
+                Self::show_pref_limit_control(
+                    ui,
+                    "Max notchable pieces",
+                    &mut self.prefs_draft.generating.max_notchable_combinations,
+                    1,
+                    MAX_NOTCHABLE_LIMIT,
+                    1_000_000,
+                    compact,
+                );
+                ui.add_space(4.0);
+                Self::show_pref_limit_control(
+                    ui,
+                    "Max non-notchable voxels",
+                    &mut self.prefs_draft.generating.max_non_notchable_voxels,
+                    1,
+                    MAX_NON_NOTCHABLE_VOXELS_LIMIT,
+                    64,
+                    compact,
+                );
+                ui.add_space(4.0);
+                let lvl_txt = format!("≥ {}", self.prefs_draft.generating.min_move_level);
+                full_slider(
+                    ui,
+                    "Min first-piece level",
+                    Some(&lvl_txt),
+                    &mut self.prefs_draft.generating.min_move_level,
+                    1..=10,
+                    compact,
+                );
+
+                ui.add_space(6.0);
+                ui.spacing_mut().item_spacing.y = 4.0;
+                checkbox_row(
+                    ui,
+                    &mut self.prefs_draft.generating.outer_limits,
+                    "Outer limits must be filled",
+                    compact,
+                );
+                checkbox_row(
+                    ui,
+                    &mut self.prefs_draft.generating.require_connected,
+                    "Require connected pieces",
+                    compact,
+                );
+                checkbox_row(
+                    ui,
+                    &mut self.prefs_draft.generating.disassemble_only,
+                    "Disassemblable only",
+                    compact,
+                );
+                checkbox_row(
+                    ui,
+                    &mut self.prefs_draft.generating.notchable_only,
+                    "Notchable only (saw-cut)",
+                    compact,
+                );
+                checkbox_row(
+                    ui,
+                    &mut self.prefs_draft.generating.allow_empty,
+                    "Allow empty voxels (holey)",
+                    compact,
+                );
+                if self.prefs_draft.generating.allow_empty {
+                    Self::show_pref_limit_control(
+                        ui,
+                        "Max empty voxels",
+                        &mut self.prefs_draft.generating.max_empty_voxels,
+                        0,
+                        MAX_EMPTY_VOXELS_LIMIT,
+                        32,
+                        compact,
+                    );
+                }
+                checkbox_row(
+                    ui,
+                    &mut self.prefs_draft.generating.deduplicate,
+                    "Deduplicate piece sets",
+                    compact,
+                );
+                checkbox_row(
+                    ui,
+                    &mut self.prefs_draft.generating.randomized,
+                    "Random search order",
+                    compact,
+                );
+            }
+            PrefsTab::View => {
+                if is_mobile {
+                    ui.label(RichText::new("Default viewport settings").strong());
+                    ui.add_space(4.0);
+                    let gap = 6.0;
+                    let bw = ((ui.available_width() - gap) / 2.0).floor().max(80.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        if ui
+                            .add(egui::Button::new("Use current").min_size(Vec2::new(bw, btn_h)))
+                            .on_hover_text("Copy all settings from the current 3D viewport")
+                            .clicked()
+                        {
+                            self.prefs_draft.view =
+                                ViewPreferences::from_render_options(&self.render_options);
+                        }
+                        if ui
+                            .add(egui::Button::new("Apply now").min_size(Vec2::new(bw, btn_h)))
+                            .on_hover_text("Apply these settings to the current 3D viewport")
+                            .clicked()
+                        {
+                            self.prefs_draft.view.apply_to(&mut self.render_options);
+                        }
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Default viewport settings").strong());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if ui
+                                .add(
+                                    egui::Button::new("Apply now").min_size(Vec2::new(82.0, btn_h)),
+                                )
+                                .on_hover_text("Apply these settings to the current 3D viewport")
+                                .clicked()
+                            {
+                                self.prefs_draft.view.apply_to(&mut self.render_options);
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new("Use current")
+                                        .min_size(Vec2::new(92.0, btn_h)),
+                                )
+                                .on_hover_text("Copy all settings from the current 3D viewport")
+                                .clicked()
+                            {
+                                self.prefs_draft.view =
+                                    ViewPreferences::from_render_options(&self.render_options);
+                            }
+                        });
+                    });
+                }
+                ui.add_space(6.0);
+
+                let current_tex_name = match self.prefs_draft.view.material {
+                    MaterialMode::SolidColors => "Solid Colors",
+                    MaterialMode::WoodPerPiece => "Mixed Woods (per piece)",
+                    MaterialMode::Wood(i) => WOOD_TEXTURES.get(i).map_or("Solid Colors", |t| t.name),
+                };
+                ui.label("Material");
+                ui.scope(|ui| {
+                    if is_mobile {
+                        ui.spacing_mut().interact_size.y = 38.0;
+                        ui.spacing_mut().button_padding = Vec2::new(12.0, 8.0);
+                    }
+                    egui::ComboBox::from_id_salt("prefs_view_material_combo")
+                        .width(ui.available_width())
+                        .selected_text(current_tex_name)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.prefs_draft.view.material,
+                                MaterialMode::SolidColors,
+                                "Solid Colors",
+                            );
+                            ui.selectable_value(
+                                &mut self.prefs_draft.view.material,
+                                MaterialMode::WoodPerPiece,
+                                "Mixed Woods (per piece)",
+                            );
+                            ui.separator();
+                            for (i, tex) in WOOD_TEXTURES.iter().enumerate() {
+                                ui.selectable_value(
+                                    &mut self.prefs_draft.view.material,
+                                    MaterialMode::Wood(i),
+                                    tex.name,
+                                );
+                            }
+                        });
+                });
+
+                ui.add_space(6.0);
+                if !matches!(self.prefs_draft.view.material, MaterialMode::SolidColors) {
+                    let tint_txt = format!(
+                        "{}%",
+                        (self.prefs_draft.view.wood_tint_amount * 100.0).round() as i32
+                    );
+                    full_slider(
+                        ui,
+                        "Wood tint",
+                        Some(&tint_txt),
+                        &mut self.prefs_draft.view.wood_tint_amount,
+                        0.0..=1.0,
+                        compact,
+                    );
+                }
+                let exp_txt = format!("{:.2}", self.prefs_draft.view.exploded);
+                full_slider(
+                    ui,
+                    "Explode view",
+                    Some(&exp_txt),
+                    &mut self.prefs_draft.view.exploded,
+                    0.0..=3.0,
+                    compact,
+                );
+                let open_txt = format!(
+                    "{}%",
+                    (self.prefs_draft.view.open_amount * 100.0).round() as i32
+                );
+                full_slider(
+                    ui,
+                    "Open / gap",
+                    Some(&open_txt),
+                    &mut self.prefs_draft.view.open_amount,
+                    0.0..=1.0,
+                    compact,
+                );
+                let chamf_txt = format!("{:.3}", self.prefs_draft.view.chamfer_amount);
+                full_slider(
+                    ui,
+                    "Edge chamfer",
+                    Some(&chamf_txt),
+                    &mut self.prefs_draft.view.chamfer_amount,
+                    0.0..=0.16,
+                    compact,
+                );
+
+                ui.add_space(6.0);
+                ui.spacing_mut().item_spacing.y = 4.0;
+                checkbox_row(ui, &mut self.prefs_draft.view.show_edges, "Edges", compact);
+                checkbox_row(
+                    ui,
+                    &mut self.prefs_draft.view.solid_pieces,
+                    "Solid Pieces",
+                    compact,
+                );
+                checkbox_row(
+                    ui,
+                    &mut self.prefs_draft.view.checkered,
+                    "Checkered",
+                    compact,
+                );
+                checkbox_row(ui, &mut self.prefs_draft.view.shadows, "Shadows", compact);
+                checkbox_row(
+                    ui,
+                    &mut self.prefs_draft.view.show_result_overlay,
+                    "Show Target",
+                    compact,
+                );
+            }
+        }
+    }
+
+    fn show_preferences_footer(&mut self, ui: &mut egui::Ui, is_mobile: bool) {
+        let btn_h = if is_mobile { 40.0 } else { 28.0 };
+        let mut do_save = false;
+        let mut do_cancel = false;
+        let mut do_reset = false;
+
+        ui.horizontal(|ui| {
+            if ui
+                .add(
+                    egui::Button::new("Reset Defaults")
+                        .min_size(Vec2::new(if is_mobile { 112.0 } else { 104.0 }, btn_h)),
+                )
+                .on_hover_text("Reset the current section to built-in defaults")
+                .clicked()
+            {
+                do_reset = true;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let save_btn = egui::Button::new(RichText::new("Save").color(Color32::WHITE))
+                    .fill(Color32::from_rgb(24, 108, 152))
+                    .min_size(Vec2::new(if is_mobile { 88.0 } else { 76.0 }, btn_h));
+                if ui.add(save_btn).clicked() {
+                    do_save = true;
+                }
+                if ui
+                    .add(
+                        egui::Button::new("Cancel")
+                            .min_size(Vec2::new(if is_mobile { 84.0 } else { 72.0 }, btn_h)),
+                    )
+                    .clicked()
+                {
+                    do_cancel = true;
+                }
+            });
+        });
+
+        if do_reset {
+            self.reset_current_prefs_tab();
+        }
+        if do_cancel {
+            self.show_preferences = false;
+        }
+        if do_save {
+            self.save_preferences();
+        }
+    }
+
+    fn show_mobile_preferences_frame(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("mobile_prefs_header")
+            .frame(
+                egui::Frame::NONE
+                    .fill(Color32::from_rgb(28, 31, 38))
+                    .inner_margin(egui::Margin::symmetric(12, 10))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(52, 56, 66))),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading("Preferences");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(egui::Button::new("Close").min_size(Vec2::new(68.0, 34.0)))
+                            .clicked()
+                        {
+                            self.show_preferences = false;
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                self.show_preferences_tabs(ui, true);
+            });
+
+        egui::Panel::bottom("mobile_prefs_footer")
+            .frame(
+                egui::Frame::NONE
+                    .fill(Color32::from_rgb(28, 31, 38))
+                    .inner_margin(egui::Margin::symmetric(12, 8))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(52, 56, 66))),
+            )
+            .show(ui, |ui| {
+                self.show_preferences_footer(ui, true);
+            });
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::NONE
+                    .fill(Color32::from_rgb(24, 26, 32))
+                    .inner_margin(egui::Margin::symmetric(12, 10)),
+            )
+            .show(ui, |ui| {
+                ui.spacing_mut().interact_size.y = 32.0;
+                egui::ScrollArea::vertical()
+                    .id_salt("mobile_prefs_scroll")
+                    .show(ui, |ui| {
+                        self.show_preferences_body(ui, true);
+                        ui.add_space(12.0);
+                    });
+            });
+    }
+
     fn open_resize_dialog(&mut self) {
         let max = match self.mode {
             AppMode::Pieces => self
@@ -3064,7 +3710,31 @@ impl PuzzleSolverApp {
         self.show_resize_window = true;
     }
 
-    fn show_dialogs(&mut self, ctx: &egui::Context) {
+    fn show_dialogs(&mut self, ctx: &egui::Context, is_mobile: bool) {
+        if self.show_preferences && !is_mobile {
+            let mut open = self.show_preferences;
+            egui::Window::new("Preferences")
+                .open(&mut open)
+                .collapsible(false)
+                .default_size([460.0, 520.0])
+                .min_width(380.0)
+                .show(ctx, |ui| {
+                    self.show_preferences_tabs(ui, false);
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .id_salt("desktop_prefs_scroll")
+                        .max_height(390.0)
+                        .show(ui, |ui| {
+                            self.show_preferences_body(ui, false);
+                        });
+                    ui.separator();
+                    self.show_preferences_footer(ui, false);
+                });
+            if !open {
+                self.show_preferences = false;
+            }
+        }
+
         if self.show_info_window {
             let mut open = self.show_info_window;
             egui::Window::new("Puzzle Info")
@@ -3225,6 +3895,11 @@ impl eframe::App for PuzzleSolverApp {
         let is_mobile = content_rect.width() < MOBILE_BREAKPOINT;
 
         if is_mobile {
+            if self.show_preferences {
+                self.show_mobile_preferences_frame(ui);
+                self.show_dialogs(&ctx, is_mobile);
+                return;
+            }
             self.show_mobile_bottom_nav(ui, &ctx);
 
             let mut scene = self.build_scene();
@@ -3341,7 +4016,7 @@ impl eframe::App for PuzzleSolverApp {
                 });
         }
 
-        self.show_dialogs(&ctx);
+        self.show_dialogs(&ctx, is_mobile);
     }
 }
 

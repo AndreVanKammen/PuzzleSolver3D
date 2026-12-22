@@ -10,7 +10,7 @@ Location: `crates/puzzlesolver-core/src/{types.rs, analysis.rs, solver.rs}`, dri
   - `PieceBitInfo`: packed `u64`-word bitset representation (`TPieceBitInfo`).
   - `ScanFrame`: explicit iterative backtracking stack (no recursion overflow on wasm32 or deep searches).
 - `Disassembler` / `DisassemblyWorker` (`solver.rs`): reusable per-thread BFS disassembly solver holding cleared/reused frontier & visited buffers to eliminate repeated allocations.
-- `SolutionCollector` (`solver.rs`): deduplicates solutions across all **48 octahedral symmetries** (24 proper + 24 mirrored) and piece relabelings using an `O(1)` canonical `HashSet<Box<[u8]>, FxBuildHasher>`. Optionally caps saved solutions to the top `N` fewest-move results (`DEFAULT_MAX_SAVED_SOLUTIONS = 100`) while continuing to count all unique solutions in `stats.solutions_disassembled`.
+- `SolutionCollector` (`solver.rs`): deduplicates solutions across all **48 octahedral symmetries** (24 proper + 24 mirrored) and piece relabelings using an `O(1)` canonical `HashSet<Box<[u8]>, FxBuildHasher>`. Optionally caps saved solutions via `SolutionLimits` to the `easiest` fewest-move and `hardest` most-move results (default `DEFAULT_MAX_EASIEST_SOLUTIONS = 50` + `DEFAULT_MAX_HARDEST_SOLUTIONS = 50`, sorted ascending by `(shifts.len(), first_piece_shift_level)` with no duplicates across buckets) while continuing to count all unique solutions in `stats.solutions_disassembled`.
 - `SolverRunner` (`solver_runner.rs`):
   - Native: background assembly producer thread pushing `AssemblyCandidate`s into a bounded `VecDeque` (`DisasmQueue`) drained by a multi-thread `DisassemblyWorker` pool; results flow back via `mpsc` channel. Uses assembly-only fast path when `!options.disassemble`.
   - Web (`wasm32`): single-threaded incremental stepping per animation frame.
@@ -43,7 +43,7 @@ Location: `crates/puzzlesolver-core/src/{types.rs, analysis.rs, solver.rs}`, dri
 ## Key Optimizations & Threading
 - `FxBuildHasher`: non-cryptographic FxHash for short integer BFS keys and canonical solution keys.
 - `defer_disassembly(true)`: decouples fast bitboard assembly search from expensive BFS disassembly so the native thread pool saturates CPU cores without stalling assembly.
-- `DEFAULT_MAX_SAVED_SOLUTIONS = 100`: bounds memory on combinatorial puzzles like `dd 31.puz` while keeping the fewest-move solutions (`top_n_solution_cap_keeps_fewest_moves`).
+- `SolutionLimits` (default `50` easiest + `50` hardest, configurable in Preferences): bounds memory on combinatorial puzzles like `dd 31.puz` while retaining both the fewest-move and most-move solutions (`top_n_solution_cap_keeps_fewest_moves`, `solution_limits_keeps_easiest_and_hardest`).
 - Reusable `DisassemblyWorker` buffers avoid per-candidate BFS allocations.
 
 ## Invariants (Do Not Break)
@@ -58,4 +58,3 @@ Location: `crates/puzzlesolver-core/src/{types.rs, analysis.rs, solver.rs}`, dri
 - Assembly bitboard loop is currently single-threaded scalar `u64` words (SIMD/AVX2 acceleration not yet implemented).
 - `ray_masks` use `u32`, capping directional ray-mask acceleration at `dim <= 32` (safe for `MAX_DIM = 24`).
 - `Disassembler` is greedy after the first split; it does not exhaustively search all disassembly trees to guarantee global minimum total moves across multi-split puzzles.
-- Top-N saved cap keeps fewest *total* moves; optionally supporting "highest level" retention could help puzzle exploration.

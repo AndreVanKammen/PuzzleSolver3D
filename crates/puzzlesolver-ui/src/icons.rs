@@ -3,8 +3,40 @@ use eframe::egui::{
     TextureOptions, Vec2,
 };
 
+/// Embedded original Delphi 5 application icon (`MAINICON`, 64x64 RGBA PNG).
+pub const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icons/app_icon.png");
+
+/// Decode the embedded application icon into `egui::IconData` for the native window/taskbar.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_app_icon_data() -> Option<egui::IconData> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(APP_ICON_PNG));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0u8; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let raw = &buf[..info.buffer_size()];
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => raw.to_vec(),
+        png::ColorType::Rgb => {
+            let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
+            for &[r, g, b] in raw.as_chunks::<3>().0 {
+                out.extend_from_slice(&[r, g, b, 255]);
+            }
+            out
+        }
+        _ => return None,
+    };
+    Some(egui::IconData {
+        rgba,
+        width: info.width,
+        height: info.height,
+    })
+}
+
 /// Embedded original Delphi 5 icons decoded once into `egui::TextureHandle`s.
 pub struct AppIcons {
+    pub app: Option<TextureHandle>,
+
     pub tb_open: Option<TextureHandle>,
     pub tb_save: Option<TextureHandle>,
     pub tb_pieces: Option<TextureHandle>,
@@ -46,8 +78,12 @@ pub struct AppIcons {
 
 impl AppIcons {
     pub fn load(ctx: &egui::Context) -> Self {
-        let ld = |name: &str, bytes: &[u8]| load_png_texture(ctx, name, bytes);
+        let ld = |name: &str, bytes: &[u8]| {
+            load_png_texture(ctx, name, bytes, TextureOptions::NEAREST)
+        };
         Self {
+            app: load_png_texture(ctx, "app_icon", APP_ICON_PNG, TextureOptions::LINEAR),
+
             tb_open: ld("tb_open", include_bytes!("../assets/icons/toolbar_00.png")),
             tb_save: ld("tb_save", include_bytes!("../assets/icons/toolbar_01.png")),
             tb_pieces: ld("tb_pieces", include_bytes!("../assets/icons/toolbar_02.png")),
@@ -149,7 +185,12 @@ impl AppIcons {
     }
 }
 
-fn load_png_texture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<TextureHandle> {
+fn load_png_texture(
+    ctx: &egui::Context,
+    name: &str,
+    bytes: &[u8],
+    options: TextureOptions,
+) -> Option<TextureHandle> {
     let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     let mut reader = decoder.read_info().ok()?;
     let mut buf = vec![0u8; reader.output_buffer_size()?];
@@ -164,7 +205,7 @@ fn load_png_texture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<Tex
         }
         _ => return None,
     };
-    Some(ctx.load_texture(name, image, TextureOptions::NEAREST))
+    Some(ctx.load_texture(name, image, options))
 }
 
 /// Draw a fixed-size toolbar button containing an embedded Delphi icon and text label.
@@ -1154,4 +1195,20 @@ pub fn toggle_button(
     let galley = p.layout_no_wrap(label.to_string(), font, fg);
     p.galley(rect.center() - galley.size() * 0.5, galley, fg);
     response
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_icon_decodes_to_64x64_rgba() {
+        let icon = load_app_icon_data().expect("embedded app_icon.png should decode");
+        assert_eq!(icon.width, 64);
+        assert_eq!(icon.height, 64);
+        assert_eq!(icon.rgba.len(), 64 * 64 * 4);
+        // Top-left corner should be transparent background; icon should contain opaque pixels.
+        assert_eq!(icon.rgba[3], 0);
+        assert!(icon.rgba.as_chunks::<4>().0.iter().any(|px| px[3] == 255));
+    }
 }

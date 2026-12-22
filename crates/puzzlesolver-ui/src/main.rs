@@ -10,13 +10,27 @@ mod solver_runner;
 
 use app::PuzzleSolverApp;
 
+#[cfg(target_os = "linux")]
+const LINUX_APP_ID: &str = "puzzlesolver-3d";
+
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result<()> {
+    #[cfg(target_os = "linux")]
+    ensure_linux_desktop_icon();
+
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_title("PuzzleSolver 3D")
+        .with_inner_size([1280.0, 800.0])
+        .with_min_inner_size([360.0, 520.0]);
+    #[cfg(target_os = "linux")]
+    {
+        viewport = viewport.with_app_id(LINUX_APP_ID);
+    }
+    if let Some(icon) = icons::load_app_icon_data() {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("PuzzleSolver 3D")
-            .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([360.0, 520.0]),
+        viewport,
         renderer: eframe::Renderer::Glow,
         depth_buffer: 24,
         ..Default::default()
@@ -26,6 +40,90 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| Ok(Box::new(PuzzleSolverApp::new(cc)))),
     )
+}
+
+/// On Linux Wayland, `winit` does not transmit window icons over the protocol; compositors
+/// (KDE KWin, GNOME Mutter, etc.) look up the icon via `<app_id>.desktop` in `$XDG_DATA_HOME`.
+/// Best-effort install the embedded icon and a matching desktop entry before creating the window.
+#[cfg(target_os = "linux")]
+fn ensure_linux_desktop_icon() {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
+
+    const MANAGED_MARKER: &str = "# Managed by PuzzleSolver 3D";
+
+    let data_dir = std::env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
+    let Some(data_dir) = data_dir else {
+        return;
+    };
+
+    let icon_dir = data_dir.join("icons/hicolor/64x64/apps");
+    let icon_path = icon_dir.join(format!("{LINUX_APP_ID}.png"));
+    let mut changed = false;
+
+    let icon_needs_write = fs::read(&icon_path)
+        .map(|existing| existing != icons::APP_ICON_PNG)
+        .unwrap_or(true);
+    if icon_needs_write
+        && fs::create_dir_all(&icon_dir).is_ok()
+        && fs::write(&icon_path, icons::APP_ICON_PNG).is_ok()
+    {
+        changed = true;
+    }
+
+    let apps_dir = data_dir.join("applications");
+    let desktop_path = apps_dir.join(format!("{LINUX_APP_ID}.desktop"));
+    let exe_str = std::env::current_exe()
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "puzzlesolver-ui".to_string());
+    let exec_escaped = format!(
+        "\"{}\"",
+        exe_str.replace('\\', "\\\\").replace('"', "\\\"")
+    );
+    let desired_desktop = format!(
+        "[Desktop Entry]\n\
+         {MANAGED_MARKER}\n\
+         Type=Application\n\
+         Name=PuzzleSolver 3D\n\
+         Comment=3D interlocking and burr puzzle solver and generator\n\
+         Icon={}\n\
+         Exec={exec_escaped}\n\
+         Terminal=false\n\
+         Categories=Game;LogicGame;\n\
+         StartupWMClass={LINUX_APP_ID}\n",
+        icon_path.display()
+    );
+
+    let desktop_needs_write = match fs::read_to_string(&desktop_path) {
+        Ok(existing) => existing.contains(MANAGED_MARKER) && existing != desired_desktop,
+        Err(_) => true,
+    };
+    if desktop_needs_write
+        && fs::create_dir_all(&apps_dir).is_ok()
+        && fs::write(&desktop_path, &desired_desktop).is_ok()
+    {
+        changed = true;
+    }
+
+    if changed {
+        // Refresh KDE Plasma / Freedesktop caches so KWin resolves the icon on the very first run.
+        let _ = Command::new("kbuildsycoca6")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = Command::new("update-desktop-database")
+            .arg(&apps_dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

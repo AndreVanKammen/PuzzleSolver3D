@@ -27,9 +27,9 @@ Location: `crates/puzzlesolver-core/src/{types.rs, analysis.rs, solver.rs}`, dri
    - Tracks `piece_mask` (already placed pieces) and `empty_room` budget.
    - **Critical `outer_limits` leaf check:** at `p_left == 0`, required `edge_offsets` must still be verified — never skip the required-voxel check on the final piece placement (fixed bug from `8c2bd04`, tested by `outer_limits_rejects_leaf_placement_with_outer_hole` and `regression_altekube_outer_limits_has_no_outer_holes`).
 3. **Disassembly Search (`Disassembler::disassemble`):**
-   - Level-by-level BFS (`tree_depth += 1`) over relative piece positions (anchored at the first remaining piece `piece1_index`), checking subset moves of size `1..=(pieces_remaining / 2).max(1)`.
-   - Uses `ray_masks` for fast directional shift-distance checks (`update_distance_array`, with the legacy Delphi X/Y axis bug fixed).
-   - Uses `HashSet` with `FxBuildHasher` for visited BFS states (`make_key` over relative offsets of remaining pieces).
+   - Level-by-level BFS (`tree_depth += 1`) over relative piece positions (anchored at the first **active** piece `piece1_index` with `!out_of_puzzle && sub_move_level == 0`), checking subset moves of size `1..=(pieces_remaining / 2).max(1)`.
+   - Uses `ray_masks` for fast directional shift-distance checks (`update_distance_array`, with the legacy Delphi X/Y axis bug and sub-assembly anchor/collision bugs fixed). Inactive pieces (`out_of_puzzle[i] || sub_move_level[i] != 0`) are excluded from relative keys, distance checks, and move groups so detached sub-assemblies cannot inchworm past a frozen anchor or collide with already-separated halves (and removes the legacy `pos.abs() >= 100` collision cutoff).
+   - Uses `HashSet` with `FxBuildHasher` for visited BFS states (`make_key` over relative offsets of active pieces).
    - Greedily separates the first removable piece or split sub-assembly (`out_of_puzzle = true`, exit delta `OUT_OF_PUZ_POS = 41`), then repeats for remaining pieces.
    - **Caveat:** because BFS extracts splits greedily at minimum depth and `first_piece_shift_level` counts moves until a *single* piece exits, orientation/numbering tie-breaks can occasionally shift the reported level or move count by 1.
 

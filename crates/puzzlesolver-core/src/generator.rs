@@ -7,6 +7,9 @@ use crate::types::{
     do_rot, offset_for_max, xyz_from_offset, Int3D, PiecePlacement, Puzzle, PuzzleSolution,
     PuzzleStats, ShiftEntry, VoxelGrid, MAX_PIECES,
 };
+use crate::uniqueness::{
+    effective_edge_grid, verify_solution_uniqueness, DEFAULT_UNIQUENESS_MAX_STEPS,
+};
 
 #[derive(Clone, Copy, Default)]
 struct GenFxBuildHasher;
@@ -98,6 +101,14 @@ pub struct GeneratorOptions {
     pub max_saved: usize,
     /// Number of random attempts tested when large placements switch to constructive sampling.
     pub max_sample_attempts: u64,
+    /// Run the unrestricted assembly solver on high-level candidates (`level >= verify_unique_min_level`)
+    /// to check whether the assembly is unique or has easier alternative solutions.
+    pub verify_unique: bool,
+    /// Minimum first-piece level at which uniqueness verification runs when `verify_unique` is enabled.
+    pub verify_unique_min_level: usize,
+    /// When `verify_unique` is enabled, skip retaining candidates that have an easier assembly
+    /// (`min_level < target_level`). When false, keep them tagged with their uniqueness report.
+    pub reject_easier_solutions: bool,
     /// Deduplicate generated puzzles that have the same piece shapes up to rotation/relabeling.
     pub deduplicate: bool,
     /// Shuffle per-slot pattern order for diverse early discoveries.
@@ -121,6 +132,9 @@ impl Default for GeneratorOptions {
             min_move_level: 1,
             max_saved: 100,
             max_sample_attempts: DEFAULT_MAX_SAMPLE_ATTEMPTS,
+            verify_unique: false,
+            verify_unique_min_level: 4,
+            reject_easier_solutions: true,
             deduplicate: true,
             randomized: false,
             seed: 0x2026_1221_b001,
@@ -137,6 +151,12 @@ pub struct GeneratorStats {
     pub valid_disassemblable: u64,
     pub unique_disassemblable: u64,
     pub duplicates_skipped: u64,
+    /// Number of high-level candidates verified with the full assembly solver.
+    pub uniqueness_checked: u64,
+    /// Number of verified candidates rejected because an easier assembly existed.
+    pub uniqueness_rejected: u64,
+    /// Number of verified candidates confirmed to have no easier assembly.
+    pub unique_verified: u64,
     pub best_level: usize,
     pub best_moves: usize,
     /// Unique disassemblable count indexed by `level.min(15)`.
@@ -159,6 +179,9 @@ impl Default for GeneratorStats {
             valid_disassemblable: 0,
             unique_disassemblable: 0,
             duplicates_skipped: 0,
+            uniqueness_checked: 0,
+            uniqueness_rejected: 0,
+            unique_verified: 0,
             best_level: 0,
             best_moves: 0,
             level_counts: [0; 16],
@@ -383,6 +406,9 @@ pub struct IncrementalGenerator {
     /// Reusable `AnalysisResult` shell for zero-allocation disassembly checks.
     direct_analysis: AnalysisResult,
     direct_placements: Vec<PiecePlacement>,
+    /// Target `result` and `edge` grids used when `options.verify_unique` is enabled.
+    verify_result_grid: Option<VoxelGrid>,
+    verify_edge_grid: Option<VoxelGrid>,
     cached_ro_count: usize,
     constructive: Option<ConstructiveState>,
     pub stats: GeneratorStats,
@@ -494,6 +520,34 @@ impl IncrementalGenerator {
             slot_fixed.push(fixed);
             slot_rems.push(rem);
         }
+
+        // Precompute target Result & Edge grids for optional inline uniqueness verification.
+        let (verify_result_grid, verify_edge_grid) = if options.verify_unique {
+            let mut union_grid = VoxelGrid::new(max);
+            for pv in &active {
+                for (dst, &src) in union_grid.data.iter_mut().zip(pv.data.iter()) {
+                    if src != 0 {
+                        *dst = 1;
+                    }
+                }
+            }
+            let res_grid = if puzzle.result.max == max
+                && puzzle.result.count_nonzero() > 0
+                && union_grid
+                    .data
+                    .iter()
+                    .zip(puzzle.result.data.iter())
+                    .all(|(&u, &r)| u == 0 || r != 0)
+            {
+                puzzle.result.clone()
+            } else {
+                union_grid
+            };
+            let edge_grid = effective_edge_grid(puzzle, &res_grid);
+            (Some(res_grid), Some(edge_grid))
+        } else {
+            (None, None)
+        };
 
         // Validate configured limits and check whether any slot exceeds exhaustive precomputation.
         let mut use_constructive = false;
@@ -670,6 +724,8 @@ impl IncrementalGenerator {
                 min_retain_rank: (0, 0),
                 direct_analysis,
                 direct_placements,
+                verify_result_grid,
+                verify_edge_grid,
                 cached_ro_count: 0,
                 constructive: Some(state),
                 stats: GeneratorStats {
@@ -863,6 +919,8 @@ impl IncrementalGenerator {
             min_retain_rank: (0, 0),
             direct_analysis,
             direct_placements,
+            verify_result_grid,
+            verify_edge_grid,
             cached_ro_count,
             constructive: None,
             stats: GeneratorStats::default(),
@@ -969,6 +1027,8 @@ impl IncrementalGenerator {
             min_retain_rank: (0, 0),
             direct_analysis: self.direct_analysis.clone(),
             direct_placements: self.direct_placements.clone(),
+            verify_result_grid: self.verify_result_grid.clone(),
+            verify_edge_grid: self.verify_edge_grid.clone(),
             cached_ro_count: self.cached_ro_count,
             constructive: None,
             stats: GeneratorStats::default(),
@@ -1160,6 +1220,8 @@ impl IncrementalGenerator {
             min_retain_rank: (0, 0),
             direct_analysis: self.direct_analysis.clone(),
             direct_placements: self.direct_placements.clone(),
+            verify_result_grid: self.verify_result_grid.clone(),
+            verify_edge_grid: self.verify_edge_grid.clone(),
             cached_ro_count: self.cached_ro_count,
             constructive: None,
             stats: GeneratorStats::default(),
@@ -1268,6 +1330,9 @@ impl IncrementalGenerator {
         self.stats.valid_disassemblable += other.stats.valid_disassemblable;
         self.stats.unique_disassemblable += other.stats.unique_disassemblable;
         self.stats.duplicates_skipped += other.stats.duplicates_skipped;
+        self.stats.uniqueness_checked += other.stats.uniqueness_checked;
+        self.stats.uniqueness_rejected += other.stats.uniqueness_rejected;
+        self.stats.unique_verified += other.stats.unique_verified;
         self.stats.best_level = self.stats.best_level.max(other.stats.best_level);
         self.stats.best_moves = self.stats.best_moves.max(other.stats.best_moves);
         for i in 0..16 {
@@ -1470,7 +1535,10 @@ impl IncrementalGenerator {
             }
         }
 
-        let sol = PuzzleSolution::new(sol_grid, Vec::new(), shifts);
+        let mut sol = PuzzleSolution::new(sol_grid, Vec::new(), shifts);
+        if !self.maybe_verify_uniqueness(&mut sol, level) {
+            return;
+        }
         let insert_at = self.solutions.partition_point(|existing| {
             let erank = (first_piece_shift_level(existing), existing.shifts.len());
             erank >= rank
@@ -1483,6 +1551,39 @@ impl IncrementalGenerator {
             if let Some(last) = self.solutions.last() {
                 self.min_retain_rank = (first_piece_shift_level(last), last.shifts.len());
             }
+        }
+    }
+
+    /// Optional full-solver uniqueness check on top-N high-level candidates.
+    /// Returns `true` if `sol` should be retained, or `false` if rejected for having an easier assembly.
+    fn maybe_verify_uniqueness(&mut self, sol: &mut PuzzleSolution, level: usize) -> bool {
+        if !self.options.verify_unique
+            || !self.options.disassemble_only
+            || level < self.options.verify_unique_min_level
+        {
+            return true;
+        }
+        let Some(ref res_grid) = self.verify_result_grid else {
+            return true;
+        };
+        self.stats.uniqueness_checked += 1;
+        let report = verify_solution_uniqueness(
+            sol,
+            res_grid,
+            self.verify_edge_grid.as_ref(),
+            self.options.outer_limits,
+            self.options.reject_easier_solutions,
+            DEFAULT_UNIQUENESS_MAX_STEPS,
+        );
+        sol.uniqueness = Some(report);
+        if report.has_no_easier_solution {
+            self.stats.unique_verified += 1;
+            true
+        } else if self.options.reject_easier_solutions {
+            self.stats.uniqueness_rejected += 1;
+            false
+        } else {
+            true
         }
     }
 
@@ -2084,7 +2185,10 @@ impl IncrementalGenerator {
                 rotation: 0,
             })
             .collect();
-        let sol = PuzzleSolution::new(sol_grid, placements, shifts);
+        let mut sol = PuzzleSolution::new(sol_grid, placements, shifts);
+        if !self.maybe_verify_uniqueness(&mut sol, level) {
+            return;
+        }
 
         self.solutions.push(sol);
         self.solutions.sort_by(|a, b| {

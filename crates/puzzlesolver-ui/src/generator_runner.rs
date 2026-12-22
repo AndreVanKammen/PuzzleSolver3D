@@ -1,7 +1,9 @@
 #[cfg(not(target_arch = "wasm32"))]
-use puzzlesolver_core::first_piece_shift_level;
+use puzzlesolver_core::{first_piece_shift_level, DEFAULT_UNIQUENESS_MAX_STEPS};
 use puzzlesolver_core::{
-    GeneratorOptions, GeneratorStats, IncrementalGenerator, Puzzle, PuzzleSolution, StepStatus,
+    analyze_critical_path, effective_edge_grid, effective_result_grid, refine_to_unique,
+    verify_solution_uniqueness, GeneratorOptions, GeneratorStats, IncrementalGenerator, Puzzle,
+    PuzzleSolution, RefineOptions, StepStatus, UniquenessReport,
 };
 
 pub struct GeneratorUpdate {
@@ -46,6 +48,9 @@ fn merge_worker_stats(dst: &mut GeneratorStats, src: &GeneratorStats) {
     dst.valid_disassemblable += src.valid_disassemblable;
     dst.unique_disassemblable += src.unique_disassemblable;
     dst.duplicates_skipped += src.duplicates_skipped;
+    dst.uniqueness_checked += src.uniqueness_checked;
+    dst.uniqueness_rejected += src.uniqueness_rejected;
+    dst.unique_verified += src.unique_verified;
     dst.best_level = dst.best_level.max(src.best_level);
     dst.best_moves = dst.best_moves.max(src.best_moves);
     for i in 0..16 {
@@ -746,6 +751,352 @@ impl GeneratorRunner {
     }
 }
 
+/// Progress or completion message emitted by `RefineRunner` (Check unique / Make unique).
+pub struct RefineUpdate {
+    /// Index in `gen_solutions` that triggered this check/refinement.
+    pub target_index: usize,
+    pub message: String,
+    pub report: Option<UniquenessReport>,
+    pub refined_solution: Option<PuzzleSolution>,
+    pub improved: bool,
+    pub finished: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub struct RefineRunner {
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    rx: std::sync::mpsc::Receiver<RefineUpdate>,
+    running: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl RefineRunner {
+    pub fn start_check(
+        puzzle: Puzzle,
+        solution: PuzzleSolution,
+        target_index: usize,
+        outer_limits: bool,
+        require_connected: bool,
+    ) -> Self {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::{mpsc, Arc};
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+
+        std::thread::spawn(move || {
+            let res_grid = effective_result_grid(&puzzle, &solution);
+            let edge_grid = effective_edge_grid(&puzzle, &res_grid);
+            let report = verify_solution_uniqueness(
+                &solution,
+                &res_grid,
+                Some(&edge_grid),
+                outer_limits,
+                false,
+                DEFAULT_UNIQUENESS_MAX_STEPS,
+            );
+            let cp = analyze_critical_path(
+                &solution,
+                &res_grid,
+                &puzzle.placement_volumes,
+                require_connected,
+            );
+            let msg = if report.is_unique_assembly {
+                format!(
+                    "Unique assembly! L{} ({} moves, 1 disassemblable assembly; {} critical voxels).",
+                    report.target_level,
+                    solution.shifts.len().saturating_sub(1),
+                    cp.critical_count
+                )
+            } else if report.has_no_easier_solution {
+                format!(
+                    "No easier solutions! L{} ({} assemblies, min L{}; {} critical voxels).",
+                    report.target_level,
+                    report.disassemblable_count,
+                    report.min_level.unwrap_or(0),
+                    cp.critical_count
+                )
+            } else if report.disassemblable_count == 0 {
+                "Solver found 0 disassemblable assemblies for this target shape.".to_string()
+            } else {
+                format!(
+                    "Not unique: {} disassemblable assembl{} ({} easier, min L{}; {} critical / {} editable voxels). Click 'Make unique' to search small fixes.",
+                    report.disassemblable_count,
+                    if report.disassemblable_count == 1 { "y" } else { "ies" },
+                    report.easier_count,
+                    report.min_level.unwrap_or(0),
+                    cp.critical_count,
+                    cp.non_critical_count,
+                )
+            };
+            let _ = tx.send(RefineUpdate {
+                target_index,
+                message: msg,
+                report: Some(report),
+                refined_solution: None,
+                improved: false,
+                finished: true,
+            });
+        });
+
+        Self {
+            cancel,
+            rx,
+            running: true,
+        }
+    }
+
+    pub fn start_refine(
+        puzzle: Puzzle,
+        solution: PuzzleSolution,
+        target_index: usize,
+        options: RefineOptions,
+    ) -> Self {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::{mpsc, Arc};
+        use std::time::Instant;
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_bg = cancel.clone();
+        let (tx, rx) = mpsc::channel();
+
+        std::thread::spawn(move || {
+            let res_grid = effective_result_grid(&puzzle, &solution);
+            let edge_grid = effective_edge_grid(&puzzle, &res_grid);
+            let mut last_send = Instant::now();
+            let result = refine_to_unique(
+                &solution,
+                &res_grid,
+                Some(&edge_grid),
+                &puzzle.placement_volumes,
+                &options,
+                &cancel_bg,
+                |prog| {
+                    if last_send.elapsed().as_millis() >= 80 || prog.depth == 0 {
+                        let _ = tx.send(RefineUpdate {
+                            target_index,
+                            message: prog.message,
+                            report: None,
+                            refined_solution: None,
+                            improved: false,
+                            finished: false,
+                        });
+                        last_send = Instant::now();
+                    }
+                },
+            );
+            let _ = tx.send(RefineUpdate {
+                target_index,
+                message: result.summary,
+                report: Some(result.original_report),
+                refined_solution: result.refined_solution,
+                improved: result.improved,
+                finished: true,
+            });
+        });
+
+        Self {
+            cancel,
+            rx,
+            running: true,
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running
+    }
+
+    pub fn poll(&mut self) -> Vec<RefineUpdate> {
+        let mut out = Vec::new();
+        loop {
+            match self.rx.try_recv() {
+                Ok(upd) => {
+                    if upd.finished {
+                        self.running = false;
+                    }
+                    out.push(upd);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.running = false;
+                    break;
+                }
+            }
+        }
+        out
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+enum WasmRefineJob {
+    Check {
+        puzzle: Puzzle,
+        solution: PuzzleSolution,
+        target_index: usize,
+        outer_limits: bool,
+        require_connected: bool,
+    },
+    Refine {
+        puzzle: Puzzle,
+        solution: PuzzleSolution,
+        target_index: usize,
+        options: RefineOptions,
+    },
+}
+
+#[cfg(target_arch = "wasm32")]
+pub struct RefineRunner {
+    job: Option<WasmRefineJob>,
+    running: bool,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl RefineRunner {
+    pub fn start_check(
+        puzzle: Puzzle,
+        solution: PuzzleSolution,
+        target_index: usize,
+        outer_limits: bool,
+        require_connected: bool,
+    ) -> Self {
+        Self {
+            job: Some(WasmRefineJob::Check {
+                puzzle,
+                solution,
+                target_index,
+                outer_limits,
+                require_connected,
+            }),
+            running: true,
+        }
+    }
+
+    pub fn start_refine(
+        puzzle: Puzzle,
+        solution: PuzzleSolution,
+        target_index: usize,
+        mut options: RefineOptions,
+    ) -> Self {
+        options.max_candidates_per_depth = options.max_candidates_per_depth.min(24);
+        options.max_solver_steps = options.max_solver_steps.min(100_000);
+        Self {
+            job: Some(WasmRefineJob::Refine {
+                puzzle,
+                solution,
+                target_index,
+                options,
+            }),
+            running: true,
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.job = None;
+        self.running = false;
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running
+    }
+
+    pub fn poll(&mut self) -> Vec<RefineUpdate> {
+        let Some(job) = self.job.take() else {
+            self.running = false;
+            return Vec::new();
+        };
+        self.running = false;
+        match job {
+            WasmRefineJob::Check {
+                puzzle,
+                solution,
+                target_index,
+                outer_limits,
+                require_connected,
+            } => {
+                let res_grid = effective_result_grid(&puzzle, &solution);
+                let edge_grid = effective_edge_grid(&puzzle, &res_grid);
+                let report = verify_solution_uniqueness(
+                    &solution,
+                    &res_grid,
+                    Some(&edge_grid),
+                    outer_limits,
+                    false,
+                    150_000,
+                );
+                let cp = analyze_critical_path(
+                    &solution,
+                    &res_grid,
+                    &puzzle.placement_volumes,
+                    require_connected,
+                );
+                let msg = if report.is_unique_assembly {
+                    format!(
+                        "Unique assembly! L{} ({} moves; {} critical voxels).",
+                        report.target_level,
+                        solution.shifts.len().saturating_sub(1),
+                        cp.critical_count
+                    )
+                } else if report.has_no_easier_solution {
+                    format!(
+                        "No easier solutions! L{} ({} assemblies, min L{}).",
+                        report.target_level,
+                        report.disassemblable_count,
+                        report.min_level.unwrap_or(0)
+                    )
+                } else {
+                    format!(
+                        "Not unique: {} assemblies ({} easier, min L{}; {} critical voxels).",
+                        report.disassemblable_count,
+                        report.easier_count,
+                        report.min_level.unwrap_or(0),
+                        cp.critical_count
+                    )
+                };
+                vec![RefineUpdate {
+                    target_index,
+                    message: msg,
+                    report: Some(report),
+                    refined_solution: None,
+                    improved: false,
+                    finished: true,
+                }]
+            }
+            WasmRefineJob::Refine {
+                puzzle,
+                solution,
+                target_index,
+                options,
+            } => {
+                let res_grid = effective_result_grid(&puzzle, &solution);
+                let edge_grid = effective_edge_grid(&puzzle, &res_grid);
+                let cancel = std::sync::atomic::AtomicBool::new(false);
+                let result = refine_to_unique(
+                    &solution,
+                    &res_grid,
+                    Some(&edge_grid),
+                    &puzzle.placement_volumes,
+                    &options,
+                    &cancel,
+                    |_| {},
+                );
+                vec![RefineUpdate {
+                    target_index,
+                    message: result.summary,
+                    report: Some(result.original_report),
+                    refined_solution: result.refined_solution,
+                    improved: result.improved,
+                    finished: true,
+                }]
+            }
+        }
+    }
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
@@ -945,5 +1296,123 @@ mod tests {
             final_stats.checked + final_stats.pruned <= 600,
             "attempts should stay within configured max_sample_attempts"
         );
+    }
+
+    #[test]
+    fn uniqueness_filter_and_critical_path_refinement_work_on_6_piece_burr() {
+        let sample = SAMPLE_PUZZLES
+            .iter()
+            .find(|s| s.filename == "dnorty.puz")
+            .expect("dnorty sample");
+        let mut puzzle = parse_puz_bytes(sample.bytes).expect("parse dnorty");
+        puzzle.placement_volumes = puzzle.generate_placements_from_solution(0, true);
+
+        // 1. Generator with inline uniqueness verification from level >= 3 on max_empty = 1.
+        let opts = GeneratorOptions {
+            outer_limits: true,
+            require_connected: true,
+            disassemble_only: true,
+            notchable_only: true,
+            allow_empty: true,
+            max_empty_voxels: 1,
+            min_move_level: 3,
+            max_saved: 10,
+            verify_unique: true,
+            verify_unique_min_level: 3,
+            reject_easier_solutions: true,
+            deduplicate: true,
+            randomized: false,
+            ..Default::default()
+        };
+
+        let mut runner = GeneratorRunner::start(puzzle.clone(), opts, 8);
+        let mut final_stats = GeneratorStats::default();
+        let mut verified_sols = Vec::new();
+        while runner.is_running() {
+            for upd in runner.poll() {
+                assert!(upd.error.is_none(), "unexpected error: {:?}", upd.error);
+                final_stats = upd.stats;
+                if let Some(s) = upd.replace_solutions {
+                    verified_sols = s;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        eprintln!(
+            "dnorty max_empty=1 verify_unique>=L3: checked={}, unique_ok={}, rejected={}, saved={}",
+            final_stats.uniqueness_checked,
+            final_stats.unique_verified,
+            final_stats.uniqueness_rejected,
+            verified_sols.len(),
+        );
+        assert!(final_stats.uniqueness_checked > 0);
+        assert!(!verified_sols.is_empty());
+        for sol in &verified_sols {
+            let u = sol.uniqueness.expect("verified solution must carry UniquenessReport");
+            assert!(
+                u.has_no_easier_solution,
+                "rejected easier solutions should not be retained: {u:?}"
+            );
+        }
+
+        // 2. Find a holey L4+ assembly that HAS easier solutions and run critical-path refinement!
+        let opts_unfiltered = GeneratorOptions {
+            outer_limits: true,
+            require_connected: true,
+            disassemble_only: true,
+            notchable_only: true,
+            allow_empty: true,
+            max_empty_voxels: 2,
+            min_move_level: 4,
+            max_saved: 20,
+            verify_unique: true,
+            verify_unique_min_level: 4,
+            reject_easier_solutions: false,
+            deduplicate: true,
+            randomized: false,
+            ..Default::default()
+        };
+        let mut runner2 = GeneratorRunner::start(puzzle.clone(), opts_unfiltered, 8);
+        let mut sols2 = Vec::new();
+        while runner2.is_running() {
+            for upd in runner2.poll() {
+                assert!(upd.error.is_none());
+                if let Some(s) = upd.replace_solutions {
+                    sols2 = s;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if let Some(non_unique) = sols2
+            .iter()
+            .find(|s| s.uniqueness.is_some_and(|u| u.easier_count > 0))
+        {
+            let res_grid = effective_result_grid(&puzzle, non_unique);
+            let edge_grid = effective_edge_grid(&puzzle, &res_grid);
+            let cancel = std::sync::atomic::AtomicBool::new(false);
+            let ropts = RefineOptions {
+                outer_limits: true,
+                require_connected: true,
+                notchable_only: false,
+                allow_empty: true,
+                max_empty_voxels: 4,
+                max_edits: 2,
+                require_strictly_unique: true,
+                max_candidates_per_depth: 64,
+                ..Default::default()
+            };
+            let result = refine_to_unique(
+                non_unique,
+                &res_grid,
+                Some(&edge_grid),
+                &puzzle.placement_volumes,
+                &ropts,
+                &cancel,
+                |_| {},
+            );
+            eprintln!("Refine test on L4+ burr: {}", result.summary);
+            assert!(result.critical_path.critical_count > 0);
+            assert!(result.candidates_tested > 0 || result.improved);
+        }
     }
 }

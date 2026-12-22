@@ -51,6 +51,7 @@ fn merge_worker_stats(dst: &mut GeneratorStats, src: &GeneratorStats) {
     dst.uniqueness_checked += src.uniqueness_checked;
     dst.uniqueness_rejected += src.uniqueness_rejected;
     dst.unique_verified += src.unique_verified;
+    dst.uniqueness_refined += src.uniqueness_refined;
     dst.best_level = dst.best_level.max(src.best_level);
     dst.best_moves = dst.best_moves.max(src.best_moves);
     for i in 0..16 {
@@ -131,7 +132,7 @@ impl GeneratorRunner {
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
                 let start = Instant::now();
                 let mut probe = match IncrementalGenerator::new(&puzzle, options.clone()) {
-                    Ok(g) => g,
+                    Ok(g) => g.with_cancel(cancel_bg.clone()),
                     Err(err) => {
                         let _ = tx.send(GeneratorUpdate {
                             stats: GeneratorStats::default(),
@@ -325,7 +326,9 @@ impl GeneratorRunner {
                             let Ok(gen) = IncrementalGenerator::new(&p, (*o).clone()) else {
                                 return;
                             };
-                            let mut gen = gen.with_constructive_budget(seed, budget);
+                            let mut gen = gen
+                                .with_cancel(cancel_w.clone())
+                                .with_constructive_budget(seed, budget);
                             let mut prev_attempts = 0u64;
                             let mut last_flush = Instant::now();
                             loop {
@@ -1307,7 +1310,7 @@ mod tests {
         let mut puzzle = parse_puz_bytes(sample.bytes).expect("parse dnorty");
         puzzle.placement_volumes = puzzle.generate_placements_from_solution(0, true);
 
-        // 1. Generator with inline uniqueness verification from level >= 3 on max_empty = 1.
+        // 1. Generator with inline uniqueness verification + auto-refine from level >= 3 on max_empty = 1.
         let opts = GeneratorOptions {
             outer_limits: true,
             require_connected: true,
@@ -1320,6 +1323,7 @@ mod tests {
             verify_unique: true,
             verify_unique_min_level: 3,
             reject_easier_solutions: true,
+            auto_refine_unique: true,
             deduplicate: true,
             randomized: false,
             ..Default::default()
@@ -1339,9 +1343,10 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         eprintln!(
-            "dnorty max_empty=1 verify_unique>=L3: checked={}, unique_ok={}, rejected={}, saved={}",
+            "dnorty max_empty=1 verify_unique+auto_refine>=L3: checked={}, unique_ok={}, refined={}, rejected={}, saved={}",
             final_stats.uniqueness_checked,
             final_stats.unique_verified,
+            final_stats.uniqueness_refined,
             final_stats.uniqueness_rejected,
             verified_sols.len(),
         );

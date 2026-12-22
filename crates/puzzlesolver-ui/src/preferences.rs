@@ -8,7 +8,7 @@ use crate::samples::WOOD_TEXTURES;
 
 pub const MAX_SOLUTION_LIMIT: usize = 10_000;
 pub const MAX_GEN_SAVED_LIMIT: usize = 10_000;
-pub const MAX_SAMPLE_ATTEMPTS_LIMIT: usize = 10_000_000;
+pub const MAX_SAMPLE_ATTEMPTS_LIMIT: u64 = 10_000_000_000;
 pub const MAX_EMPTY_VOXELS_LIMIT: usize = 10_000;
 pub const MAX_NOTCHABLE_LIMIT: usize = 10_000_000;
 pub const MAX_NON_NOTCHABLE_VOXELS_LIMIT: usize = 256;
@@ -52,7 +52,10 @@ pub struct GeneratingPreferences {
     pub max_empty_voxels: usize,
     pub min_move_level: usize,
     pub max_saved: usize,
-    pub max_sample_attempts: usize,
+    pub max_sample_attempts: u64,
+    pub verify_unique: bool,
+    pub verify_unique_min_level: usize,
+    pub reject_easier_solutions: bool,
     pub max_threads: usize,
     pub deduplicate: bool,
     pub randomized: bool,
@@ -77,7 +80,10 @@ impl GeneratingPreferences {
             max_empty_voxels: opts.max_empty_voxels,
             min_move_level: opts.min_move_level,
             max_saved: opts.max_saved,
-            max_sample_attempts: opts.max_sample_attempts as usize,
+            max_sample_attempts: opts.max_sample_attempts,
+            verify_unique: opts.verify_unique,
+            verify_unique_min_level: opts.verify_unique_min_level,
+            reject_easier_solutions: opts.reject_easier_solutions,
             max_threads: DEFAULT_MAX_THREADS,
             deduplicate: opts.deduplicate,
             randomized: opts.randomized,
@@ -101,7 +107,10 @@ impl GeneratingPreferences {
         opts.max_saved = self.max_saved.clamp(1, MAX_GEN_SAVED_LIMIT);
         opts.max_sample_attempts = self
             .max_sample_attempts
-            .clamp(100, MAX_SAMPLE_ATTEMPTS_LIMIT) as u64;
+            .clamp(100, MAX_SAMPLE_ATTEMPTS_LIMIT);
+        opts.verify_unique = self.verify_unique;
+        opts.verify_unique_min_level = self.verify_unique_min_level.clamp(1, 20);
+        opts.reject_easier_solutions = self.reject_easier_solutions;
         opts.deduplicate = self.deduplicate;
         opts.randomized = self.randomized;
     }
@@ -188,6 +197,8 @@ impl AppPreferences {
             .generating
             .max_sample_attempts
             .clamp(100, MAX_SAMPLE_ATTEMPTS_LIMIT);
+        self.generating.verify_unique_min_level =
+            self.generating.verify_unique_min_level.clamp(1, 20);
         self.generating.max_threads = self.generating.max_threads.clamp(1, MAX_THREADS_LIMIT);
 
         if let MaterialMode::Wood(idx) = self.view.material {
@@ -270,6 +281,18 @@ impl AppPreferences {
         out.push_str(&format!(
             "max_sample_attempts = {}\n",
             self.generating.max_sample_attempts
+        ));
+        out.push_str(&format!(
+            "verify_unique = {}\n",
+            self.generating.verify_unique
+        ));
+        out.push_str(&format!(
+            "verify_unique_min_level = {}\n",
+            self.generating.verify_unique_min_level
+        ));
+        out.push_str(&format!(
+            "reject_easier_solutions = {}\n",
+            self.generating.reject_easier_solutions
         ));
         out.push_str(&format!("max_threads = {}\n", self.generating.max_threads));
         out.push_str(&format!("deduplicate = {}\n", self.generating.deduplicate));
@@ -411,8 +434,23 @@ impl AppPreferences {
                         }
                     }
                     "max_sample_attempts" => {
-                        if let Ok(n) = val.parse::<usize>() {
+                        if let Ok(n) = val.parse::<u64>() {
                             prefs.generating.max_sample_attempts = n;
+                        }
+                    }
+                    "verify_unique" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.generating.verify_unique = b;
+                        }
+                    }
+                    "verify_unique_min_level" => {
+                        if let Ok(n) = val.parse::<usize>() {
+                            prefs.generating.verify_unique_min_level = n;
+                        }
+                    }
+                    "reject_easier_solutions" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.generating.reject_easier_solutions = b;
                         }
                     }
                     "max_threads" => {
@@ -653,7 +691,10 @@ mod tests {
         prefs.generating.max_empty_voxels = 128;
         prefs.generating.min_move_level = 4;
         prefs.generating.max_saved = 250;
-        prefs.generating.max_sample_attempts = 250_000;
+        prefs.generating.max_sample_attempts = 2_500_000_000;
+        prefs.generating.verify_unique = true;
+        prefs.generating.verify_unique_min_level = 6;
+        prefs.generating.reject_easier_solutions = false;
         prefs.generating.max_threads = 8;
         prefs.generating.randomized = true;
 
@@ -698,6 +739,7 @@ mod tests {
             max_empty_voxels = 99999
             max_saved = 0
             max_sample_attempts = 10
+            verify_unique_min_level = 99
             max_threads = 9999
             [view]
             material = wood:UnknownWood
@@ -721,10 +763,11 @@ mod tests {
         assert_eq!(prefs.generating.max_empty_voxels, MAX_EMPTY_VOXELS_LIMIT);
         assert_eq!(prefs.generating.max_saved, 1);
         assert_eq!(prefs.generating.max_sample_attempts, 100);
+        assert_eq!(prefs.generating.verify_unique_min_level, 20);
         assert_eq!(prefs.generating.max_threads, MAX_THREADS_LIMIT);
         assert_eq!(
             GeneratingPreferences::default().max_sample_attempts,
-            DEFAULT_MAX_SAMPLE_ATTEMPTS as usize
+            DEFAULT_MAX_SAMPLE_ATTEMPTS
         );
         assert_eq!(prefs.view.material, MaterialMode::WoodPerPiece);
         assert_eq!(prefs.view.wood_tint_amount, 0.0);

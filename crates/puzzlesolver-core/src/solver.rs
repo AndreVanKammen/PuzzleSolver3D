@@ -1098,23 +1098,28 @@ impl Disassembler {
         history.push(current_pos);
 
         while pieces_remaining > 0 {
-            let piece1_index = (0..piece_count).find(|&i| !out_of_puzzle[i])?;
+            let mut inactive = [false; MAX_PIECES];
+            for i in 0..piece_count {
+                inactive[i] = out_of_puzzle[i] || sub_move_level[i] != 0;
+            }
+            let piece1_index = (0..piece_count).find(|&i| !inactive[i])?;
             let max_pieces_to_move = (pieces_remaining / 2).max(1);
+            self.reset_cache();
 
             self.prev_nodes.clear();
             self.visited.clear();
             self.cur_frontier.clear();
             self.next_frontier.clear();
 
-            // Seed BFS with current state.
-            let seed_key = Self::make_key(&current_pos, &out_of_puzzle, piece1_index, piece_count);
+            // Seed BFS with current state (relative to an active piece in this sub-assembly).
+            let seed_key = Self::make_key(&current_pos, &inactive, piece1_index, piece_count);
             self.visited.insert(seed_key);
             self.prev_nodes.push(PrevNode {
                 from_idx: usize::MAX,
                 piece1_ofs: current_pos[piece1_index],
                 rel_positions: Self::make_rel(
                     &current_pos,
-                    &out_of_puzzle,
+                    &inactive,
                     piece1_index,
                     piece_count,
                 ),
@@ -1141,14 +1146,14 @@ impl Disassembler {
                         analysis,
                         placements,
                         &node.positions,
-                        &out_of_puzzle,
+                        &inactive,
                         piece_count,
                         stats,
                     );
 
                     for angle in [-3i8, -2, -1, 1, 2, 3] {
                         for piece_nr in 0..piece_count {
-                            if out_of_puzzle[piece_nr] || sub_move_level[piece_nr] != 0 {
+                            if inactive[piece_nr] {
                                 continue;
                             }
                             if node.from_pieces[piece_nr]
@@ -1165,7 +1170,7 @@ impl Disassembler {
                                 angle,
                                 piece_count,
                                 max_pieces_to_move,
-                                &out_of_puzzle,
+                                &inactive,
                                 &mut move_piece,
                                 &mut move_count,
                                 &mut max_move_len,
@@ -1202,7 +1207,7 @@ impl Disassembler {
                                     piece1_ofs: new_pos[piece1_index],
                                     rel_positions: Self::make_rel(
                                         &new_pos,
-                                        &out_of_puzzle,
+                                        &inactive,
                                         piece1_index,
                                         piece_count,
                                     ),
@@ -1235,7 +1240,7 @@ impl Disassembler {
 
                                     let key = Self::make_key(
                                         &new_pos,
-                                        &out_of_puzzle,
+                                        &inactive,
                                         piece1_index,
                                         piece_count,
                                     );
@@ -1251,7 +1256,7 @@ impl Disassembler {
                                         piece1_ofs: new_pos[piece1_index],
                                         rel_positions: Self::make_rel(
                                             &new_pos,
-                                            &out_of_puzzle,
+                                            &inactive,
                                             piece1_index,
                                             piece_count,
                                         ),
@@ -1284,7 +1289,7 @@ impl Disassembler {
                 let mut pos = base_pos;
                 pos[piece1_index] = pnode.piece1_ofs;
                 for t in (piece1_index + 1)..piece_count {
-                    if !out_of_puzzle[t] {
+                    if !inactive[t] {
                         pos[t] = pnode.rel_positions[t].add(pnode.piece1_ofs);
                     }
                 }
@@ -1414,9 +1419,6 @@ impl Disassembler {
                 self.cache_pos[i] = current_pos[i];
             }
             let pos = current_pos[i];
-            if pos.x.abs() >= 100 || pos.y.abs() >= 100 || pos.z.abs() >= 100 {
-                continue;
-            }
             let Some(ro) = analysis.pieces[i].rotations[placements[i].rotation as usize].as_ref()
             else {
                 continue;
@@ -1687,12 +1689,12 @@ fn apply_move(
         }
         if dist == OUT_OF_PUZ_POS {
             match angle {
-                3 => next[p].z = -OUT_OF_PUZ_POS,
-                2 => next[p].y = -OUT_OF_PUZ_POS,
-                1 => next[p].x = -OUT_OF_PUZ_POS,
-                -1 => next[p].x = OUT_OF_PUZ_POS,
-                -2 => next[p].y = OUT_OF_PUZ_POS,
-                -3 => next[p].z = OUT_OF_PUZ_POS,
+                3 => next[p].z = next[p].z.min(0) - OUT_OF_PUZ_POS,
+                2 => next[p].y = next[p].y.min(0) - OUT_OF_PUZ_POS,
+                1 => next[p].x = next[p].x.min(0) - OUT_OF_PUZ_POS,
+                -1 => next[p].x = next[p].x.max(0) + OUT_OF_PUZ_POS,
+                -2 => next[p].y = next[p].y.max(0) + OUT_OF_PUZ_POS,
+                -3 => next[p].z = next[p].z.max(0) + OUT_OF_PUZ_POS,
                 _ => {}
             }
         } else {
@@ -1879,5 +1881,94 @@ mod tests {
         }
         assert_eq!(stats3.solutions_disassembled, 3);
         assert!(zero_cap.solutions.is_empty());
+    }
+
+    #[test]
+    fn sub_assembly_split_does_not_inchworm_loop_on_locked_group() {
+        // 5-piece puzzle (max_pieces_to_move = 2):
+        // - Pieces 0, 1, 2 at z=4..6: 3-link interlocked chain (cannot exit in <= 2 pieces).
+        // - Pieces 3, 4 at z=0..2: 2-link interlocked pair with 1-voxel free play in +Y.
+        // On move 1, {3, 4} splits off in -Z (sub_move_level[0..3] becomes 1).
+        // Previously, `piece1_index` stayed frozen on inactive Piece 0, so {3, 4} inchwormed
+        // +1 in Y 100 times until hitting the bogus `pos.abs() >= 100` collision cutoff!
+        let max = Int3D::new(7, 7, 8);
+        let mut pieces: Vec<VoxelGrid> = (0..5).map(|_| VoxelGrid::new(max)).collect();
+
+        fn paint_yz_ring(g: &mut VoxelGrid, val: u8, x: i16, y0: i16, y1: i16, z0: i16, z1: i16) {
+            for y in y0..=y1 {
+                for z in z0..=z1 {
+                    if y == y0 || y == y1 || z == z0 || z == z1 {
+                        g.set(x, y, z, val);
+                    }
+                }
+            }
+        }
+        fn paint_xy_ring(g: &mut VoxelGrid, val: u8, z: i16, x0: i16, x1: i16, y0: i16, y1: i16) {
+            for x in x0..=x1 {
+                for y in y0..=y1 {
+                    if x == x0 || x == x1 || y == y0 || y == y1 {
+                        g.set(x, y, z, val);
+                    }
+                }
+            }
+        }
+
+        // Locked 3-link chain (pieces 0, 1, 2) at z = 4..=6:
+        // Piece 0: YZ ring at x=1, y=2..=4, z=4..=6 (hole at (1,3,5))
+        paint_yz_ring(&mut pieces[0], 1, 1, 2, 4, 4, 6);
+        // Piece 1: XY ring at z=5, x=1..=5, y=1..=3 (passes through piece 0 at (1,3,5) and piece 2 at (5,3,5))
+        paint_xy_ring(&mut pieces[1], 2, 5, 1, 5, 1, 3);
+        // Piece 2: YZ ring at x=5, y=2..=4, z=4..=6 (hole at (5,3,5))
+        paint_yz_ring(&mut pieces[2], 3, 5, 2, 4, 4, 6);
+
+        // Locked 2-link pair with 1-voxel Y-slack (pieces 3, 4) at z = 0..=2:
+        // Piece 3: YZ ring at x=2, y=2..=5, z=0..=2 (2-tall hole at (2,3,1) and (2,4,1))
+        paint_yz_ring(&mut pieces[3], 4, 2, 2, 5, 0, 2);
+        // Piece 4: XY ring at z=1, x=1..=4, y=0..=3 (passes through (2,3,1), empty gap at (2,1,1) & (2,4,1))
+        paint_xy_ring(&mut pieces[4], 5, 1, 1, 4, 0, 3);
+
+        // Build direct analysis shell (placements at offset 0, rot 0) matching generator disassembly.
+        let mut analyzed = Vec::with_capacity(5);
+        let mut placements = Vec::with_capacity(5);
+        for (idx, g) in pieces.iter().enumerate() {
+            let ro = RotationOffsets::new(g, max, 0, 0);
+            let bc = ro.offsets.len();
+            let mut rotations: [Option<RotationOffsets>; 24] = std::array::from_fn(|_| None);
+            rotations[0] = Some(ro);
+            analyzed.push(crate::analysis::AnalyzedPiece {
+                rotations,
+                placements: Vec::new(),
+                block_count: bc,
+                color: (idx + 1) as u8,
+                canonical_index: idx,
+                group_count: 1,
+            });
+            placements.push(PiecePlacement {
+                offset: 0,
+                rotation: 0,
+            });
+        }
+        let analysis = AnalysisResult {
+            pieces: analyzed,
+            sorted_indices: (0..5).collect(),
+            result_offsets: Vec::new(),
+            edge_offsets: Vec::new(),
+            result_symmetry: [false; 24],
+            result_max: max,
+            empty_room: 0,
+        };
+
+        let mut disasm = Disassembler::new();
+        let mut stats = PuzzleStats::default();
+        let res = disasm.disassemble(&analysis, &placements, 5, &mut stats);
+        assert!(
+            res.is_none(),
+            "locked sub-assembly must not falsely disassemble via inchworm loop"
+        );
+        assert!(
+            stats.total_piece_moved < 100,
+            "expected immediate visited-state termination, got {} moves",
+            stats.total_piece_moved
+        );
     }
 }

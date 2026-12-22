@@ -2,14 +2,14 @@ use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use puzzlesolver_core::{
     extract_pieces_from_solution, first_piece_shift_level, generate_placements_from_pieces,
     solution_difficulty_key, GeneratorOptions, GeneratorStats, Int3D, Puzzle, PuzzleSolution,
-    SavedCameraPose, VoxelGrid, MAX_PIECES, OUT_OF_PUZ_POS,
+    RefineOptions, SavedCameraPose, VoxelGrid, MAX_PIECES, OUT_OF_PUZ_POS,
 };
 use puzzlesolver_io::{parse_puz_bytes, serialize_puz_bytes};
 use three_d::{vec3, InnerSpace};
 
 use crate::editor_2d::EditorState;
 use crate::file_dialog::{FileDialogBridge, FileEvent};
-use crate::generator_runner::GeneratorRunner;
+use crate::generator_runner::{GeneratorRunner, RefineRunner};
 use crate::icons::{
     camera_icon_button, checkbox_row, checkbox_row_info, checkbox_tile, full_slider,
     full_slider_info, icon_label_button, info_icon, media_button, nav_icon_button,
@@ -72,7 +72,17 @@ const INFO_GEN_MIN_LEVEL: &str =
 const INFO_GEN_MAX_SAVED: &str =
     "Maximum number of highest-level generated puzzles to keep in the results list.";
 const INFO_GEN_MAX_SAMPLE_ATTEMPTS: &str =
-    "Number of random constructive attempts used when a puzzle is too large for exhaustive enumeration and automatically runs in Sampled mode.";
+    "Number of random constructive attempts used when a puzzle is too large for exhaustive enumeration and automatically runs in Sampled mode. Click the number box to type values up to 10 billion.";
+const INFO_GEN_VERIFY_UNIQUE: &str =
+    "Run the unrestricted assembly solver on high-level discoveries (at or above 'Check from level') to check whether the assembly is unique or has easier alternative solutions.";
+const INFO_GEN_VERIFY_MIN_LEVEL: &str =
+    "Minimum first-piece level at which the full assembly solver runs to check uniqueness (keeps low-level generation fast).";
+const INFO_GEN_REJECT_EASIER: &str =
+    "Skip saving puzzles that have an easier alternative assembly. Turn off to keep them tagged with their lowest level so you can inspect or refine them with 'Make unique'.";
+const INFO_GEN_CHECK_UNIQUE_BTN: &str =
+    "Run the unrestricted assembly solver and critical-path analysis on the selected generated puzzle to see if its high-level assembly is unique or has easier solutions.";
+const INFO_GEN_MAKE_UNIQUE_BTN: &str =
+    "Analyze which voxels are critical to keeping the selected puzzle's high-level disassembly path intact, then search small 1–2 voxel edits on non-critical voxels to eliminate easier assemblies.";
 const INFO_GEN_MAX_THREADS: &str =
     "Maximum worker threads used for native parallel generation (clamped to available CPU cores; 1 = single-threaded).";
 const INFO_GEN_MODE: &str =
@@ -174,6 +184,8 @@ pub struct PuzzleSolverApp {
     gen_runner: Option<GeneratorRunner>,
     gen_error: Option<String>,
     gen_finished_empty: bool,
+    refine_runner: Option<RefineRunner>,
+    refine_status: Option<(String, bool)>,
 
     // Dialogs & Preferences
     show_info_window: bool,
@@ -253,6 +265,8 @@ impl PuzzleSolverApp {
             gen_runner: None,
             gen_error: None,
             gen_finished_empty: false,
+            refine_runner: None,
+            refine_status: None,
             show_info_window: false,
             show_log_window: false,
             show_about_window: false,
@@ -552,6 +566,38 @@ impl PuzzleSolverApp {
         }
         if gen_done {
             self.gen_runner = None;
+        }
+
+        // Background uniqueness check / critical-path refinement updates
+        let mut refine_done = false;
+        if let Some(ref mut rrunner) = self.refine_runner {
+            for upd in rrunner.poll() {
+                let good = upd.improved
+                    || upd
+                        .report
+                        .is_some_and(|r| r.is_unique_assembly || r.has_no_easier_solution);
+                self.refine_status = Some((upd.message.clone(), good));
+                self.status_message = upd.message;
+                if let Some(rep) = upd.report {
+                    if let Some(sol) = self.gen_solutions.get_mut(upd.target_index) {
+                        sol.uniqueness = Some(rep);
+                    }
+                }
+                if let Some(refined) = upd.refined_solution {
+                    let insert_pos = upd.target_index.min(self.gen_solutions.len());
+                    self.gen_solutions.insert(insert_pos, refined);
+                    self.selected_generated = insert_pos;
+                }
+                if upd.finished {
+                    refine_done = true;
+                }
+            }
+            if rrunner.is_running() {
+                ctx.request_repaint();
+            }
+        }
+        if refine_done {
+            self.refine_runner = None;
         }
     }
 
@@ -2092,6 +2138,11 @@ impl PuzzleSolverApp {
                 self.selected_generated = 0;
                 self.gen_error = None;
                 self.gen_finished_empty = false;
+                if let Some(ref mut rr) = self.refine_runner {
+                    rr.stop();
+                }
+                self.refine_runner = None;
+                self.refine_status = None;
                 // Advance seed slightly each run so repeated random runs explore fresh burrs.
                 if self.gen_options.randomized {
                     self.gen_options.seed = self.gen_options.seed.wrapping_add(1);
@@ -2115,6 +2166,11 @@ impl PuzzleSolverApp {
                 self.selected_generated = 0;
                 self.gen_error = None;
                 self.gen_finished_empty = false;
+                if let Some(ref mut rr) = self.refine_runner {
+                    rr.stop();
+                }
+                self.refine_runner = None;
+                self.refine_status = None;
             }
         });
 
@@ -2265,17 +2321,42 @@ impl PuzzleSolverApp {
                 200,
                 compact,
             );
-            let mut sample_attempts = self.gen_options.max_sample_attempts as usize;
             Self::show_pref_limit_control(
                 ui,
                 "Max sample attempts",
                 Some(INFO_GEN_MAX_SAMPLE_ATTEMPTS),
-                &mut sample_attempts,
+                &mut self.gen_options.max_sample_attempts,
                 100..=MAX_SAMPLE_ATTEMPTS_LIMIT,
-                500_000,
+                10_000_000,
                 compact,
             );
-            self.gen_options.max_sample_attempts = sample_attempts as u64;
+            ui.add_space(4.0);
+            checkbox_row_info(
+                ui,
+                &mut self.gen_options.verify_unique,
+                "Check uniqueness (solver)",
+                INFO_GEN_VERIFY_UNIQUE,
+                compact,
+            );
+            if self.gen_options.verify_unique {
+                let v_txt = format!("≥ L{}", self.gen_options.verify_unique_min_level);
+                full_slider_info(
+                    ui,
+                    "Check from level",
+                    Some(&v_txt),
+                    INFO_GEN_VERIFY_MIN_LEVEL,
+                    &mut self.gen_options.verify_unique_min_level,
+                    1..=20,
+                    compact,
+                );
+                checkbox_row_info(
+                    ui,
+                    &mut self.gen_options.reject_easier_solutions,
+                    "Only keep unique / no easier",
+                    INFO_GEN_REJECT_EASIER,
+                    compact,
+                );
+            }
         });
 
         ui.separator();
@@ -2296,7 +2377,7 @@ impl PuzzleSolverApp {
         } else {
             "—".to_string()
         };
-        let rows: [(&str, String, bool, Option<&str>); 7] = [
+        let mut rows: Vec<(&str, String, bool, Option<&str>)> = vec![
             ("Mode:", mode_str, self.gen_stats.is_sampled, Some(INFO_GEN_MODE)),
             ("Checked:", self.gen_stats.checked.to_string(), false, None),
             ("Connected:", self.gen_stats.valid_connected.to_string(), false, None),
@@ -2318,8 +2399,19 @@ impl PuzzleSolverApp {
                 false,
                 None,
             ),
-            ("Elapsed:", format!("{} ms", self.gen_stats.elapsed_ms), false, None),
         ];
+        if self.gen_options.verify_unique || self.gen_stats.uniqueness_checked > 0 {
+            rows.push((
+                "Verified unique:",
+                format!(
+                    "{} ok / {} checked",
+                    self.gen_stats.unique_verified, self.gen_stats.uniqueness_checked
+                ),
+                self.gen_stats.unique_verified > 0,
+                Some(INFO_GEN_VERIFY_UNIQUE),
+            ));
+        }
+        rows.push(("Elapsed:", format!("{} ms", self.gen_stats.elapsed_ms), false, None));
         let row_h = if is_mobile { 28.0 } else { 24.0 };
         for (idx, (label, val, bold, tip)) in rows.iter().enumerate() {
             let w = ui.available_width().max(120.0);
@@ -2359,6 +2451,120 @@ impl PuzzleSolverApp {
         if !self.gen_solutions.is_empty() {
             ui.separator();
             ui.label(RichText::new("Generated puzzles (highest first)").strong());
+
+            let refine_running = self.refine_runner.as_ref().is_some_and(|r| r.is_running());
+            let act_gap = 6.0;
+            let act_bw = ((ui.available_width() - act_gap) / 2.0).floor().max(90.0);
+            let act_bh = if is_mobile { 36.0 } else { 26.0 };
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = act_gap;
+                if refine_running {
+                    if media_button(
+                        ui,
+                        MediaIcon::Stop,
+                        Some("Stop check / refine"),
+                        ui.available_width().max(120.0),
+                        act_bh,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        if let Some(ref mut rr) = self.refine_runner {
+                            rr.stop();
+                        }
+                    }
+                } else {
+                    let can_act = !running && self.gen_solutions.get(self.selected_generated).is_some();
+                    if ui
+                        .add_enabled(
+                            can_act,
+                            egui::Button::new("Check unique").min_size(Vec2::new(act_bw, act_bh)),
+                        )
+                        .on_hover_text(INFO_GEN_CHECK_UNIQUE_BTN)
+                        .on_disabled_hover_text(INFO_GEN_CHECK_UNIQUE_BTN)
+                        .clicked()
+                    {
+                        if let Some(sol) = self.gen_solutions.get(self.selected_generated).cloned() {
+                            self.refine_status = Some((
+                                format!(
+                                    "Checking uniqueness of #{}…",
+                                    self.selected_generated + 1
+                                ),
+                                false,
+                            ));
+                            self.refine_runner = Some(RefineRunner::start_check(
+                                self.puzzle.clone(),
+                                sol,
+                                self.selected_generated,
+                                self.gen_options.outer_limits,
+                                self.gen_options.require_connected,
+                            ));
+                        }
+                    }
+                    if ui
+                        .add_enabled(
+                            can_act,
+                            egui::Button::new("Make unique").min_size(Vec2::new(act_bw, act_bh)),
+                        )
+                        .on_hover_text(INFO_GEN_MAKE_UNIQUE_BTN)
+                        .on_disabled_hover_text(INFO_GEN_MAKE_UNIQUE_BTN)
+                        .clicked()
+                    {
+                        if let Some(sol) = self.gen_solutions.get(self.selected_generated).cloned() {
+                            let ropts = RefineOptions {
+                                outer_limits: self.gen_options.outer_limits,
+                                require_connected: self.gen_options.require_connected,
+                                notchable_only: self.gen_options.notchable_only,
+                                allow_empty: self.gen_options.allow_empty,
+                                max_empty_voxels: self.gen_options.max_empty_voxels,
+                                max_edits: 3,
+                                require_strictly_unique: true,
+                                ..Default::default()
+                            };
+                            self.refine_status = Some((
+                                format!(
+                                    "Analyzing critical path & searching small fixes for #{}…",
+                                    self.selected_generated + 1
+                                ),
+                                false,
+                            ));
+                            self.refine_runner = Some(RefineRunner::start_refine(
+                                self.puzzle.clone(),
+                                sol,
+                                self.selected_generated,
+                                ropts,
+                            ));
+                        }
+                    }
+                }
+            });
+
+            if let Some((ref msg, is_good)) = self.refine_status {
+                ui.add_space(4.0);
+                let (fill, stroke, text_fg) = if is_good {
+                    (
+                        Color32::from_rgb(24, 58, 42),
+                        Color32::from_rgb(68, 168, 112),
+                        Color32::from_rgb(198, 248, 218),
+                    )
+                } else {
+                    (
+                        Color32::from_rgb(42, 48, 60),
+                        Color32::from_rgb(86, 102, 128),
+                        Color32::from_rgb(218, 226, 240),
+                    )
+                };
+                egui::Frame::NONE
+                    .fill(fill)
+                    .stroke(Stroke::new(1.0, stroke))
+                    .corner_radius(4.0)
+                    .inner_margin(egui::Margin::same(6))
+                    .show(ui, |ui| {
+                        ui.colored_label(text_fg, msg);
+                    });
+            }
+            ui.add_space(4.0);
+
             let mut select_idx = None;
             let mut play_idx = None;
             let mut load_idx = None;
@@ -2371,7 +2577,20 @@ impl PuzzleSolverApp {
             for (i, sol) in self.gen_solutions.iter().enumerate() {
                 let lvl = first_piece_shift_level(sol);
                 let moves = sol.shifts.len().saturating_sub(1);
-                let txt = format!("#{}: L{}  •  {} moves", i + 1, lvl, moves);
+                let badge: Option<(String, Color32)> = match sol.uniqueness {
+                    Some(u) if u.is_unique_assembly => {
+                        Some(("Unique".to_string(), Color32::from_rgb(112, 232, 162)))
+                    }
+                    Some(u) if u.has_no_easier_solution => {
+                        Some(("No easier".to_string(), Color32::from_rgb(140, 212, 248)))
+                    }
+                    Some(u) => Some((
+                        format!("min L{}", u.min_level.unwrap_or(0)),
+                        Color32::from_rgb(246, 198, 108),
+                    )),
+                    None => None,
+                };
+                let txt = format!("#{}: L{}  •  {}m", i + 1, lvl, moves);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     let label_w = (row_avail - btn_w * 2.0 - gap * 2.0 - 8.0).max(60.0);
@@ -2395,6 +2614,15 @@ impl PuzzleSolverApp {
                             Color32::from_rgb(220, 224, 232)
                         },
                     );
+                    if let Some((btxt, bcol)) = badge {
+                        p.text(
+                            egui::Pos2::new(rrect.right() - 6.0, rrect.center().y),
+                            egui::Align2::RIGHT_CENTER,
+                            btxt,
+                            egui::TextStyle::Small.resolve(ui.style()),
+                            if selected { Color32::WHITE } else { bcol },
+                        );
+                    }
                     if rresp.clicked() {
                         select_idx = Some(i);
                     }
@@ -3272,13 +3500,13 @@ impl PuzzleSolverApp {
         });
     }
 
-    fn show_pref_limit_control(
+    fn show_pref_limit_control<Num: egui::emath::Numeric + Ord + Copy>(
         ui: &mut egui::Ui,
         label: &str,
         info: Option<&str>,
-        value: &mut usize,
-        range: std::ops::RangeInclusive<usize>,
-        slider_default_max: usize,
+        value: &mut Num,
+        range: std::ops::RangeInclusive<Num>,
+        slider_default_max: Num,
         compact: bool,
     ) {
         let min_val = *range.start();
@@ -3292,7 +3520,14 @@ impl PuzzleSolverApp {
                     info_icon(ui, tip);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let speed = if max_val >= 100_000 { 1000.0 } else { 1.0 };
+                    let max_f = max_val.to_f64();
+                    let speed = if max_f >= 100_000_000.0 {
+                        100_000.0
+                    } else if max_f >= 100_000.0 {
+                        1_000.0
+                    } else {
+                        1.0
+                    };
                     ui.add(
                         egui::DragValue::new(value)
                             .range(min_val..=max_val)
@@ -3478,9 +3713,36 @@ impl PuzzleSolverApp {
                     Some(INFO_GEN_MAX_SAMPLE_ATTEMPTS),
                     &mut self.prefs_draft.generating.max_sample_attempts,
                     100..=MAX_SAMPLE_ATTEMPTS_LIMIT,
-                    500_000,
+                    10_000_000,
                     compact,
                 );
+                ui.add_space(4.0);
+                checkbox_row_info(
+                    ui,
+                    &mut self.prefs_draft.generating.verify_unique,
+                    "Check uniqueness (solver)",
+                    INFO_GEN_VERIFY_UNIQUE,
+                    compact,
+                );
+                if self.prefs_draft.generating.verify_unique {
+                    let v_txt = format!("≥ L{}", self.prefs_draft.generating.verify_unique_min_level);
+                    full_slider_info(
+                        ui,
+                        "Check from level",
+                        Some(&v_txt),
+                        INFO_GEN_VERIFY_MIN_LEVEL,
+                        &mut self.prefs_draft.generating.verify_unique_min_level,
+                        1..=20,
+                        compact,
+                    );
+                    checkbox_row_info(
+                        ui,
+                        &mut self.prefs_draft.generating.reject_easier_solutions,
+                        "Only keep unique / no easier",
+                        INFO_GEN_REJECT_EASIER,
+                        compact,
+                    );
+                }
                 ui.add_space(4.0);
                 Self::show_pref_limit_control(
                     ui,

@@ -565,6 +565,25 @@ pub struct ShiftEntry {
     pub camera: Option<SavedCameraPose>,
 }
 
+/// Summary of full-solver uniqueness verification for a generated or refined assembly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UniquenessReport {
+    /// Disassembly level (first-piece shift count) of the target assembly itself.
+    pub target_level: usize,
+    /// Total distinct disassemblable assemblies found by the unrestricted solver.
+    pub disassemblable_count: usize,
+    /// Distinct disassemblable assemblies with a lower level than `target_level`.
+    pub easier_count: usize,
+    /// Lowest first-piece shift level found across all disassemblable assemblies.
+    pub min_level: Option<usize>,
+    /// True if the unrestricted solver finished exhaustively without hitting step/early-stop caps.
+    pub exhaustive: bool,
+    /// True iff `exhaustive` and there is exactly 1 disassemblable assembly (at `>= target_level`).
+    pub is_unique_assembly: bool,
+    /// True iff `exhaustive` and no disassemblable assembly has level `< target_level`.
+    pub has_no_easier_solution: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PuzzleSolution {
     pub grid: VoxelGrid,
@@ -574,6 +593,8 @@ pub struct PuzzleSolution {
     pub shifts: Vec<ShiftEntry>,
     /// Cumulative piece positions derived from `shifts` (`positions[step][piece_idx]`).
     pub positions: Vec<[Int3D; MAX_PIECES]>,
+    /// Optional in-memory uniqueness verification summary (not serialized to `.puz`).
+    pub uniqueness: Option<UniquenessReport>,
 }
 
 impl PuzzleSolution {
@@ -583,6 +604,7 @@ impl PuzzleSolution {
             placements,
             shifts,
             positions: Vec::new(),
+            uniqueness: None,
         };
         sol.make_positions_from_shifts();
         sol

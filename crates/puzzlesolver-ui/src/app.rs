@@ -17,8 +17,8 @@ use crate::icons::{
 };
 use crate::palette::{contrast_text, piece_color};
 use crate::renderer_3d::{
-    show_3d_viewport, MaterialMode, OrbitCamera, RenderSceneData, SharedRenderer,
-    VoxelRenderOptions,
+    quat_from_yaw_pitch, show_3d_viewport, MaterialMode, OrbitCamera, RenderSceneData,
+    SharedRenderer, VoxelRenderOptions,
 };
 use crate::samples::{SAMPLE_PUZZLES, WOOD_TEXTURES};
 use crate::solver_runner::SolverRunner;
@@ -565,8 +565,7 @@ impl PuzzleSolverApp {
         let pose = sol.shifts[move_idx]
             .camera
             .unwrap_or_else(|| compute_auto_camera_pose(sol, move_idx, self.camera.distance));
-        let target_yaw = pose.yaw();
-        let target_pitch = pose.pitch();
+        let target_orient = quat_from_yaw_pitch(pose.yaw(), pose.pitch().clamp(-1.48, 1.48));
         let target_dist = pose.distance().clamp(1.5, 120.0);
         let t_arr = pose.target();
         let target_pt = vec3(t_arr[0], t_arr[1], t_arr[2]);
@@ -575,34 +574,33 @@ impl PuzzleSolverApp {
         // Gentle, slower camera glide so viewers can comfortably follow each perspective change.
         let k = 1.0 - (-dt * 2.0).exp();
 
-        let mut dyaw = target_yaw - self.camera.yaw;
-        while dyaw > std::f32::consts::PI {
-            dyaw -= std::f32::consts::TAU;
-        }
-        while dyaw < -std::f32::consts::PI {
-            dyaw += std::f32::consts::TAU;
-        }
-        let dpitch = target_pitch - self.camera.pitch;
+        let cur_q = self.camera.orientation;
+        let dot = cur_q.s * target_orient.s
+            + cur_q.v.x * target_orient.v.x
+            + cur_q.v.y * target_orient.v.y
+            + cur_q.v.z * target_orient.v.z;
+        let aligned_target_q = if dot < 0.0 {
+            -target_orient
+        } else {
+            target_orient
+        };
+        let ang_diff = 2.0 * dot.abs().clamp(0.0, 1.0).acos();
         let ddist = target_dist - self.camera.distance;
         let dtgt = target_pt - self.camera.target;
 
-        let needs_move = dyaw.abs() > 0.008
-            || dpitch.abs() > 0.008
-            || ddist.abs() > 0.05
-            || dtgt.magnitude2() > 0.0009;
+        let needs_move = ang_diff > 0.008 || ddist.abs() > 0.05 || dtgt.magnitude2() > 0.0009;
 
         if self.auto_cam_settled_step != Some(move_idx) {
+            self.camera.pivot = None;
             if needs_move {
-                self.camera.yaw += dyaw * k;
-                self.camera.pitch = (self.camera.pitch + dpitch * k).clamp(-1.48, 1.48);
+                self.camera.orientation = cur_q.slerp(aligned_target_q, k).normalize();
                 self.camera.distance = (self.camera.distance + ddist * k).clamp(1.5, 120.0);
                 self.camera.target += dtgt * k;
                 self.auto_cam_moving = true;
                 ctx.request_repaint();
             } else {
                 // Snap cleanly on arrival so zero residual drift occurs while the piece slides.
-                self.camera.yaw = target_yaw;
-                self.camera.pitch = target_pitch.clamp(-1.48, 1.48);
+                self.camera.orientation = target_orient;
                 self.camera.distance = target_dist;
                 self.camera.target = target_pt;
                 self.auto_cam_settled_step = Some(move_idx);
@@ -2575,9 +2573,10 @@ impl PuzzleSolverApp {
             self.auto_cam_settled_step = None;
         }
         if let Some(step) = save_cam_step {
+            let (yaw, pitch) = self.camera.yaw_pitch();
             let pose = SavedCameraPose::from_f32(
-                self.camera.yaw,
-                self.camera.pitch,
+                yaw,
+                pitch,
                 self.camera.distance,
                 [
                     self.camera.target.x,

@@ -9,8 +9,8 @@ use puzzlesolver_core::{Int3D, VoxelGrid, MAX_PIECES};
 use three_d::{
     degrees, vec2, vec3, AmbientLight, Blend, Camera, ClearState, ColorMaterial, Context,
     CpuMaterial, CpuMesh, CpuTexture, Cull, DepthTest, DirectionalLight, InnerSpace, Mat4, Mesh,
-    PhysicalMaterial, RenderStates, RenderTarget, ScissorBox, Srgba, Texture2DRef, TextureData,
-    Vec2 as TdVec2, Vec3, Viewport, WriteMask,
+    PhysicalMaterial, Quat, Rad, RenderStates, RenderTarget, Rotation3, ScissorBox, Srgba,
+    Texture2DRef, TextureData, Vec2 as TdVec2, Vec3, Viewport, WriteMask,
 };
 
 use crate::palette::piece_color;
@@ -99,21 +99,35 @@ impl Default for RenderSceneData {
     }
 }
 
+const CAMERA_FOV_DEG: f32 = 42.0;
+
+#[inline]
+pub fn quat_from_yaw_pitch(yaw: f32, pitch: f32) -> Quat {
+    let qy = Quat::from_axis_angle(vec3(0.0, 1.0, 0.0), Rad(yaw));
+    let qx = Quat::from_axis_angle(vec3(1.0, 0.0, 0.0), Rad(-pitch));
+    (qy * qx).normalize()
+}
+
 #[derive(Clone, Debug)]
 pub struct OrbitCamera {
-    pub yaw: f32,
-    pub pitch: f32,
+    /// Camera-to-world orientation (+X = right, +Y = up, +Z = back toward the viewer).
+    pub orientation: Quat,
     pub distance: f32,
     pub target: Vec3,
+    /// Active world-space pivot point picked under the cursor on drag start.
+    pub pivot: Option<Vec3>,
+    /// True when the active drag started on empty space rather than on geometry.
+    drag_active: bool,
 }
 
 impl Default for OrbitCamera {
     fn default() -> Self {
         Self {
-            yaw: 0.65,
-            pitch: 0.45,
+            orientation: quat_from_yaw_pitch(0.65, 0.45),
             distance: 14.0,
             target: vec3(0.0, 0.0, 0.0),
+            pivot: None,
+            drag_active: false,
         }
     }
 }
@@ -121,18 +135,71 @@ impl Default for OrbitCamera {
 impl OrbitCamera {
     pub fn reset_for_grid(&mut self, grid: &VoxelGrid) {
         let m = grid.max.x.max(grid.max.y).max(grid.max.z).max(2) as f32;
-        self.yaw = 0.65;
-        self.pitch = 0.45;
+        self.orientation = quat_from_yaw_pitch(0.65, 0.45);
         self.distance = m * 2.3 + 2.0;
         self.target = vec3(0.0, 0.0, 0.0);
+        self.pivot = None;
+        self.drag_active = false;
     }
 
+    #[inline]
+    pub fn right(&self) -> Vec3 {
+        self.orientation * vec3(1.0, 0.0, 0.0)
+    }
+
+    #[inline]
+    pub fn up(&self) -> Vec3 {
+        self.orientation * vec3(0.0, 1.0, 0.0)
+    }
+
+    #[inline]
+    pub fn back(&self) -> Vec3 {
+        self.orientation * vec3(0.0, 0.0, 1.0)
+    }
+
+    #[inline]
+    pub fn forward(&self) -> Vec3 {
+        -self.back()
+    }
+
+    #[inline]
     pub fn position(&self) -> Vec3 {
-        let cp = self.pitch.cos();
-        let sp = self.pitch.sin();
-        let cy = self.yaw.cos();
-        let sy = self.yaw.sin();
-        self.target + vec3(cp * sy, sp, cp * cy) * self.distance
+        self.target + self.back() * self.distance
+    }
+
+    /// Extract equivalent `(yaw, pitch)` angles for backward-compatible `.puz` camera storage.
+    pub fn yaw_pitch(&self) -> (f32, f32) {
+        let b = self.back();
+        let yaw = b.x.atan2(b.z);
+        let pitch = b.y.clamp(-1.0, 1.0).asin();
+        (yaw, pitch)
+    }
+
+    /// Rotate relative to the current camera view axes around `pivot` (or `self.target` if `None`).
+    pub fn orbit_relative(&mut self, drag: Vec2, pivot: Vec3) {
+        let sensitivity = 0.008;
+        let rot_h = Quat::from_axis_angle(self.up(), Rad(-drag.x * sensitivity));
+        let rot_v = Quat::from_axis_angle(self.right(), Rad(-drag.y * sensitivity));
+        let delta_q = (rot_h * rot_v).normalize();
+
+        let new_target = pivot + delta_q * (self.target - pivot);
+        self.orientation = (delta_q * self.orientation).normalize();
+        self.target = new_target;
+    }
+
+    /// Translate in the current view plane so `pivot` tracks the pointer 1:1.
+    pub fn pan_in_view_plane(&mut self, drag: Vec2, viewport_h: f32) {
+        let fov_y = CAMERA_FOV_DEG.to_radians();
+        let depth = self
+            .pivot
+            .map(|p| (p - self.position()).dot(self.forward()).max(0.5))
+            .unwrap_or(self.distance);
+        let units_per_px = 2.0 * depth * (fov_y * 0.5).tan() / viewport_h.max(1.0);
+        let delta = -self.right() * (drag.x * units_per_px) + self.up() * (drag.y * units_per_px);
+        self.target += delta;
+        if let Some(ref mut p) = self.pivot {
+            *p += delta;
+        }
     }
 }
 
@@ -306,8 +373,8 @@ impl ThreeDRenderer {
             viewport,
             cam_state.position(),
             cam_state.target,
-            vec3(0.0, 1.0, 0.0),
-            degrees(42.0),
+            cam_state.up(),
+            degrees(CAMERA_FOV_DEG),
             0.1,
             500.0,
         );
@@ -450,10 +517,10 @@ impl ThreeDRenderer {
         }
 
         // Update studio three-point lighting rig in viewer/camera space so rotating the puzzle
-        // makes lights and shadows sweep dynamically across its faces and notches.
+        // makes lights and shadows sweep dynamically across its faces and notches without flipping.
         let view_fwd = (camera.target() - camera.position()).normalize();
-        let world_up = vec3(0.0, 1.0, 0.0);
-        let right_raw = view_fwd.cross(world_up);
+        let cam_up = camera.up().normalize();
+        let right_raw = view_fwd.cross(cam_up);
         let view_right = if right_raw.magnitude2() > 1e-6 {
             right_raw.normalize()
         } else {
@@ -925,32 +992,55 @@ pub fn show_3d_viewport(
         if rect.contains(mt.center_pos) || response.hovered() || response.dragged() {
             handled_multitouch = true;
             user_interacted = true;
+            if !camera.drag_active {
+                camera.pivot = pick_voxel_pivot(&scene, camera, rect, mt.center_pos);
+                camera.drag_active = true;
+            }
             if mt.zoom_delta.is_finite() && (mt.zoom_delta - 1.0).abs() > 0.001 {
                 let factor = (1.0 / mt.zoom_delta).clamp(0.7, 1.45);
                 camera.distance = (camera.distance * factor).clamp(1.5, 120.0);
             }
             if mt.translation_delta.length_sq() > 0.001 {
-                pan_camera(camera, mt.translation_delta);
+                camera.pan_in_view_plane(mt.translation_delta, rect.height());
             }
         }
     }
 
     // Orbit (1-finger touch / LMB), pan (Shift+LMB / MMB / RMB), zoom (wheel)
     if !handled_multitouch {
+        let is_dragging = response.dragged_by(egui::PointerButton::Primary)
+            || response.dragged_by(egui::PointerButton::Middle)
+            || response.dragged_by(egui::PointerButton::Secondary);
+
+        if is_dragging && !camera.drag_active {
+            let press_pos = ui
+                .input(|i| i.pointer.press_origin().or_else(|| i.pointer.interact_pos()))
+                .unwrap_or_else(|| rect.center());
+            camera.pivot = pick_voxel_pivot(&scene, camera, rect, press_pos);
+            camera.drag_active = true;
+        }
+
         let drag = response.drag_delta();
         if response.dragged_by(egui::PointerButton::Primary) {
             user_interacted = true;
-            if ui.input(|i| i.modifiers.shift) {
-                pan_camera(camera, drag);
-            } else {
-                camera.yaw -= drag.x * 0.008;
-                camera.pitch = (camera.pitch + drag.y * 0.008).clamp(-1.48, 1.48);
+            if drag.length_sq() > 0.0 {
+                if ui.input(|i| i.modifiers.shift) {
+                    camera.pan_in_view_plane(drag, rect.height());
+                } else {
+                    let pivot = camera.pivot.unwrap_or(camera.target);
+                    camera.orbit_relative(drag, pivot);
+                }
             }
         } else if response.dragged_by(egui::PointerButton::Middle)
             || response.dragged_by(egui::PointerButton::Secondary)
         {
             user_interacted = true;
-            pan_camera(camera, drag);
+            if drag.length_sq() > 0.0 {
+                camera.pan_in_view_plane(drag, rect.height());
+            }
+        } else if !is_dragging {
+            camera.drag_active = false;
+            camera.pivot = None;
         }
     }
 
@@ -977,12 +1067,139 @@ pub fn show_3d_viewport(
     user_interacted
 }
 
-fn pan_camera(camera: &mut OrbitCamera, drag: Vec2) {
-    let scale = camera.distance * 0.0018;
-    let right = vec3(camera.yaw.cos(), 0.0, -camera.yaw.sin());
-    let up = vec3(0.0, 1.0, 0.0);
-    camera.target -= right * (drag.x * scale);
-    camera.target += up * (drag.y * scale);
+/// Raycast from `screen_pos` through the perspective camera onto all currently visible voxels.
+/// If a piece is hit, returns the world-space center of that piece's bounding box; otherwise
+/// returns `None` so orbiting falls back to the viewport center (`camera.target`).
+fn pick_voxel_pivot(
+    scene: &RenderSceneData,
+    camera: &OrbitCamera,
+    rect: egui::Rect,
+    screen_pos: egui::Pos2,
+) -> Option<Vec3> {
+    let w = rect.width().max(1.0);
+    let h = rect.height().max(1.0);
+    let ndc_x = ((screen_pos.x - rect.center().x) / (w * 0.5)).clamp(-2.0, 2.0);
+    let ndc_y = -((screen_pos.y - rect.center().y) / (h * 0.5)).clamp(-2.0, 2.0);
+    let tan_half_fov = (CAMERA_FOV_DEG.to_radians() * 0.5).tan();
+    let aspect = w / h;
+
+    let ray_origin = camera.position();
+    let ray_dir = (camera.forward()
+        + camera.right() * (ndc_x * aspect * tan_half_fov)
+        + camera.up() * (ndc_y * tan_half_fov))
+        .normalize();
+
+    let center_max = match scene.result_overlay {
+        Some(ref res) if res.max.x > 0 && res.max.y > 0 && res.max.z > 0 => res.max,
+        _ => scene.grid.max,
+    };
+    if scene.grid.max.x <= 0 || scene.grid.max.y <= 0 || scene.grid.max.z <= 0 {
+        return None;
+    }
+
+    let half_x = (center_max.x as f32 - 1.0) * 0.5;
+    let half_y = (center_max.y as f32 - 1.0) * 0.5;
+    let half_z = (center_max.z as f32 - 1.0) * 0.5;
+    let max_dim = center_max.x.max(center_max.y).max(center_max.z) as f32;
+
+    // Compute per-piece centroid, bounding box, & translation matching `render_scene`.
+    let mut sum_wp = [vec3(0.0, 0.0, 0.0); MAX_PIECES];
+    let mut bbox_min = [vec3(f32::INFINITY, f32::INFINITY, f32::INFINITY); MAX_PIECES];
+    let mut bbox_max = [vec3(f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY); MAX_PIECES];
+    let mut counts = [0u32; MAX_PIECES];
+    let g = &scene.grid;
+    for z in 0..g.max.z {
+        for y in 0..g.max.y {
+            for x in 0..g.max.x {
+                let v = g.get(x, y, z);
+                if v >= 1 && (v as usize) <= MAX_PIECES {
+                    let i = (v - 1) as usize;
+                    let wp = vec3(x as f32 - half_x, -(y as f32 - half_y), -(z as f32 - half_z));
+                    sum_wp[i] += wp;
+                    bbox_min[i].x = bbox_min[i].x.min(wp.x);
+                    bbox_min[i].y = bbox_min[i].y.min(wp.y);
+                    bbox_min[i].z = bbox_min[i].z.min(wp.z);
+                    bbox_max[i].x = bbox_max[i].x.max(wp.x);
+                    bbox_max[i].y = bbox_max[i].y.max(wp.y);
+                    bbox_max[i].z = bbox_max[i].z.max(wp.z);
+                    counts[i] += 1;
+                }
+            }
+        }
+    }
+
+    let mut translations = [vec3(0.0, 0.0, 0.0); MAX_PIECES];
+    let mut pickable = [false; MAX_PIECES];
+    for i in 0..MAX_PIECES {
+        if counts[i] == 0 || !scene.options.piece_visible[i] || scene.piece_opacity[i] < 0.1 {
+            continue;
+        }
+        let o = scene.piece_offsets[i];
+        let exited = o.x.abs() >= 30.0 || o.y.abs() >= 30.0 || o.z.abs() >= 30.0;
+        if exited {
+            continue;
+        }
+        let anim = vec3(o.x, -o.y, -o.z);
+        let exp = if scene.options.exploded > 0.001 {
+            (sum_wp[i] / counts[i] as f32) * (scene.options.exploded * (0.6 + max_dim * 0.06))
+        } else {
+            vec3(0.0, 0.0, 0.0)
+        };
+        translations[i] = anim + exp;
+        pickable[i] = true;
+    }
+
+    let inv_dir = vec3(
+        if ray_dir.x.abs() > 1e-6 { 1.0 / ray_dir.x } else { f32::INFINITY },
+        if ray_dir.y.abs() > 1e-6 { 1.0 / ray_dir.y } else { f32::INFINITY },
+        if ray_dir.z.abs() > 1e-6 { 1.0 / ray_dir.z } else { f32::INFINITY },
+    );
+
+    let mut best_t = f32::INFINITY;
+    let mut best_piece: Option<usize> = None;
+    for z in 0..g.max.z {
+        for y in 0..g.max.y {
+            for x in 0..g.max.x {
+                let v = g.get(x, y, z);
+                if v == 0 || (v as usize) > MAX_PIECES {
+                    continue;
+                }
+                let i = (v - 1) as usize;
+                if !pickable[i] {
+                    continue;
+                }
+                let c = vec3(x as f32 - half_x, -(y as f32 - half_y), -(z as f32 - half_z))
+                    + translations[i];
+                let min_b = c - vec3(0.5, 0.5, 0.5);
+                let max_b = c + vec3(0.5, 0.5, 0.5);
+
+                let tx1 = (min_b.x - ray_origin.x) * inv_dir.x;
+                let tx2 = (max_b.x - ray_origin.x) * inv_dir.x;
+                let mut tmin = tx1.min(tx2);
+                let mut tmax = tx1.max(tx2);
+
+                let ty1 = (min_b.y - ray_origin.y) * inv_dir.y;
+                let ty2 = (max_b.y - ray_origin.y) * inv_dir.y;
+                tmin = tmin.max(ty1.min(ty2));
+                tmax = tmax.min(ty1.max(ty2));
+
+                let tz1 = (min_b.z - ray_origin.z) * inv_dir.z;
+                let tz2 = (max_b.z - ray_origin.z) * inv_dir.z;
+                tmin = tmin.max(tz1.min(tz2));
+                tmax = tmax.min(tz1.max(tz2));
+
+                if tmax >= tmin.max(0.05) {
+                    let t = if tmin >= 0.05 { tmin } else { tmax };
+                    if t < best_t {
+                        best_t = t;
+                        best_piece = Some(i);
+                    }
+                }
+            }
+        }
+    }
+
+    best_piece.map(|i| (bbox_min[i] + bbox_max[i]) * 0.5 + translations[i])
 }
 
 fn decode_png_to_texture(context: &Context, png_bytes: &[u8]) -> Option<Texture2DRef> {

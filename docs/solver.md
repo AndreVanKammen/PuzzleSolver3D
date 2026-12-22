@@ -1,0 +1,61 @@
+# Solver Engine Technical Reference
+
+Location: `crates/puzzlesolver-core/src/{types.rs, analysis.rs, solver.rs}`, driven asynchronously by `crates/puzzlesolver-ui/src/solver_runner.rs`.
+
+## Architecture & Delphi 5 Mapping
+- `VoxelGrid` / `Int3D` (`types.rs`): replaces legacy fixed-size byte arrays. Linear X-fastest layout: `offset(x, y, z) = max.x * (max.y * z + y) + x`.
+- `RotationOffsets` (`analysis.rs`): port of `TRotationOffsets`; stores sorted `u16` destination-stride voxel offsets, `rot_grid`, and precomputed `u32` `ray_masks: [Vec<u32>; 3]` (X/Y/Z axis lines, bit = coordinate `< 32`).
+- `AnalyzedPiece` / `AnalysisResult` (`analysis.rs`): precomputes valid rotations/placements per piece, canonical identical-piece grouping (`canonical_index`, `group_count`), `sorted_indices`, `result_offsets`, `edge_offsets`, and `result_symmetry: [bool; 24]`.
+- `IncrementalSolver` (`solver.rs`): non-blocking, step-budgeted assembly solver (`step_budget(max_steps) -> StepStatus`).
+  - `PieceBitInfo`: packed `u64`-word bitset representation (`TPieceBitInfo`).
+  - `ScanFrame`: explicit iterative backtracking stack (no recursion overflow on wasm32 or deep searches).
+- `Disassembler` / `DisassemblyWorker` (`solver.rs`): reusable per-thread BFS disassembly solver holding cleared/reused frontier & visited buffers to eliminate repeated allocations.
+- `SolutionCollector` (`solver.rs`): deduplicates solutions across all **48 octahedral symmetries** (24 proper + 24 mirrored) and piece relabelings using an `O(1)` canonical `HashSet<Box<[u8]>, FxBuildHasher>`. Optionally caps saved solutions to the top `N` fewest-move results (`DEFAULT_MAX_SAVED_SOLUTIONS = 100`) while continuing to count all unique solutions in `stats.solutions_disassembled`.
+- `SolverRunner` (`solver_runner.rs`):
+  - Native: background assembly producer thread pushing `AssemblyCandidate`s into a bounded `VecDeque` (`DisasmQueue`) drained by a multi-thread `DisassemblyWorker` pool; results flow back via `mpsc` channel. Uses assembly-only fast path when `!options.disassemble`.
+  - Web (`wasm32`): single-threaded incremental stepping per animation frame.
+
+## Solving Algorithms
+1. **Piece Analysis (`analyze_puzzle_inner`):**
+   - Generates up to 24 unique rotations per piece (deduplicated by `RotationOffsets::check_equal`).
+   - Scans legal grid translations against `result` and optional `placement_volumes` restriction (`puzzle.placement_volumes`).
+   - Enforces `outer_limits` (populates `edge_offsets` for voxels that must be covered) and tracks `empty_room = result_blocks - piece_blocks`.
+   - Groups identical pieces and sorts by ascending placement count (most-constrained first).
+2. **Assembly Search (`IncrementalSolver`):**
+   - Iterative DFS backtracking over packed `u64` bitboards (`PieceBitInfo.bits`).
+   - Checks overlap with bitwise AND and places with bitwise OR.
+   - Tracks `piece_mask` (already placed pieces) and `empty_room` budget.
+   - **Critical `outer_limits` leaf check:** at `p_left == 0`, required `edge_offsets` must still be verified — never skip the required-voxel check on the final piece placement (fixed bug from `8c2bd04`, tested by `outer_limits_rejects_leaf_placement_with_outer_hole` and `regression_altekube_outer_limits_has_no_outer_holes`).
+3. **Disassembly Search (`Disassembler::disassemble`):**
+   - Level-by-level BFS (`tree_depth += 1`) over relative piece positions (anchored at the first remaining piece `piece1_index`), checking subset moves of size `1..=(pieces_remaining / 2).max(1)`.
+   - Uses `ray_masks` for fast directional shift-distance checks (`update_distance_array`, with the legacy Delphi X/Y axis bug fixed).
+   - Uses `HashSet` with `FxBuildHasher` for visited BFS states (`make_key` over relative offsets of remaining pieces).
+   - Greedily separates the first removable piece or split sub-assembly (`out_of_puzzle = true`, exit delta `OUT_OF_PUZ_POS = 41`), then repeats for remaining pieces.
+   - **Caveat:** because BFS extracts splits greedily at minimum depth and `first_piece_shift_level` counts moves until a *single* piece exits, orientation/numbering tie-breaks can occasionally shift the reported level or move count by 1.
+
+## Symmetry-Breaking & Pruning Rules
+- **Rule 1–3:** Deduplicate identical rotations per piece; group identical pieces into ordered canonical chains (prevents permuting identical pieces).
+- **Rule 4:** Restrict the first piece's rotations using `result_symmetry` — **only** for rotations where `placements_invariant_under_rot` holds when `placement_volumes` are active (preserves soundness for chiral placement frames such as `dnorty.puz`'s 6 rods).
+- **Exact-cover / empty-room pruning:** Prunes branches when remaining pieces cannot fill required `edge_offsets` or exceed `empty_room`.
+- **Duplicate-group fast-path:** Tested by `regression_dd_31_duplicate_groups_and_progress` (fixes slowness/hang on `dd 31.puz`).
+- **48-symmetry dedup:** `SolutionCollector` checks all proper rotations + mirrors and piece relabelings when `allow_doubles` is false.
+
+## Key Optimizations & Threading
+- `FxBuildHasher`: non-cryptographic FxHash for short integer BFS keys and canonical solution keys.
+- `defer_disassembly(true)`: decouples fast bitboard assembly search from expensive BFS disassembly so the native thread pool saturates CPU cores without stalling assembly.
+- `DEFAULT_MAX_SAVED_SOLUTIONS = 100`: bounds memory on combinatorial puzzles like `dd 31.puz` while keeping the fewest-move solutions (`top_n_solution_cap_keeps_fewest_moves`).
+- Reusable `DisassemblyWorker` buffers avoid per-candidate BFS allocations.
+
+## Invariants (Do Not Break)
+- `offset(x, y, z) = max.x * (max.y * z + y) + x` across `types.rs`, `analysis.rs`, and `solver.rs`.
+- `do_rot(rot, p, max)` expects **`max`** (not `max - 1`).
+- `outer_limits` must be checked on leaf placement (`p_left == 0`) as well as internal nodes.
+- Rule 4 symmetry pruning must verify `placements_invariant_under_rot` when placements are defined.
+- `SolverRunner` must stay non-blocking on both native and `wasm32` (`step_budget` yields regularly).
+- `generate_placements_from_pieces` runs unrestricted analysis, groups placements by bounding box, and OR's occupied voxels together (does not OR literal pieces).
+
+## Known Limitations & Planned Improvements
+- Assembly bitboard loop is currently single-threaded scalar `u64` words (SIMD/AVX2 acceleration not yet implemented).
+- `ray_masks` use `u32`, capping directional ray-mask acceleration at `dim <= 32` (safe for `MAX_DIM = 24`).
+- `Disassembler` is greedy after the first split; it does not exhaustively search all disassembly trees to guarantee global minimum total moves across multi-split puzzles.
+- Top-N saved cap keeps fewest *total* moves; optionally supporting "highest level" retention could help puzzle exploration.

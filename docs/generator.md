@@ -1,0 +1,70 @@
+# 3D Burr Puzzle Generator Technical Reference
+
+Location: `crates/puzzlesolver-core/src/generator.rs`, driven asynchronously by `crates/puzzlesolver-ui/src/generator_runner.rs`, UI in `crates/puzzlesolver-ui/src/app.rs` (`show_generate_panel`).
+
+## Architecture & Key Structs
+- `GeneratorOptions`: `outer_limits`, `require_connected`, `disassemble_only`, `notchable_only`, `allow_empty`, `max_empty_voxels`, `min_piece_voxels`, `min_move_level`, `max_saved`, `deduplicate`, `randomized`, `seed`.
+- `GeneratorStats`: `checked`, `pruned`, `valid_connected`, `valid_disassemblable`, `unique_disassemblable`, `duplicates_skipped`, `best_level`, `best_moves`, `level_counts: [u64; 16]`, `hole_counts: [u64; 33]`, `progress` (`0..=100_000`), `elapsed_ms`.
+- `SlotPattern`: packed `u64` bitmask over overlap voxels (`bits`, `bit0`, `bit_count`) + `ro: Option<RotationOffsets>` (swapped in/out during disassembly for zero allocations).
+- `FastRotTable`: exact subgroup of proper rotations (`rot ∈ 0..24`) preserving the placement frame (`rots`, `dir_perm`, `slot_perm`, `bit_perm`, `complete_for_dedup`). Classic 6-piece burr yields **12** tetrahedral rotations ($T \cong A_4$).
+- `FirstMoveTask`: independent exact-cover subproblem `(s_slots, ns_slots, s_target, ns_target)` produced by solid first-move closure decomposition.
+- `IncrementalGenerator`: step-budgeted generator (`step_budget(max_steps) -> StepStatus`). Dispatches to:
+  1. `step_budget_first_move` — solid disassemblable fast path (`disassemble_only && !allow_empty && single_word && slot_count ∈ 2..=12`).
+  2. `step_budget_u64` — single-word (`ov_count <= 64`) MRV forward-checked exact cover with optional zero-RAM canonical-min tree pruning.
+  3. `step_budget_multi` — multi-word fallback (`ov_count > 64`).
+- **Sharding API:** `root_pattern_count()`, `with_root_range(start, end)`, `root_child_count(root_idx)`, `restrict_to_root_child(root_idx, child_idx)`, `merge_from(other)`.
+- **Interface with solver:** Reuses `Disassembler::disassemble` directly (`pub(crate)`) with a prebuilt reusable `AnalysisResult` shell (`direct_analysis`, `direct_placements` with `offset = 0`, `rotation = 0`) and swaps each pattern's `RotationOffsets` in and out with zero heap clones. Does **not** run `IncrementalSolver` to check if the extracted 6 pieces have other/easier assemblies.
+- **Helpers:** `extract_pieces_from_solution(&PuzzleSolution)` (exports trimmed pieces for `Play`/`Solve`), `first_piece_shift_level(&PuzzleSolution)`.
+- **Runner (`generator_runner.rs`):** Background thread on native (single thread currently in UI) and per-frame `step_budget` on `wasm32`. Sends `GeneratorUpdate` including `error: Option<String>`.
+
+## Algorithms & Heuristics
+- **Pattern precomputation (`build_slot_patterns`):**
+  - Splits each slot into `fixed` (1-owner) and `rem` (≥2-owner overlap) voxels.
+  - `notchable_only = true`: enumerates transverse straight saw cuts along the slot's longest axis (`prod_est <= 65_536`). On the classic 6-piece burr this yields **147** oriented connected placements per rod (**59** unique physical notchable pieces, exact Cutler match).
+  - `notchable_only = false`: enumerates all `1 << rem.len()` bitmasks, capped at **`rem.len() <= 16`** (`65,536` masks; raised from 14 so 2×2×1 placement bumps work).
+  - Filters by `min_piece_voxels` and 6-connectedness (`is_connected_offsets` with stamped `occ` array).
+- **Solid First-Move Closure Decomposition (`build_first_move_tasks`):**
+  - In any solid (`allow_empty = false`) disassemblable puzzle, the first 1-unit shift of a non-empty proper subset `S` along axis `d ∈ {±X, ±Y, ±Z}` satisfies `v ∈ S ∧ v + d ∈ U ⇒ v + d ∈ S`.
+  - Collapses `(d, S)` and `(-d, U\S)` orbits under `FastRotTable` (on the 6-piece burr, all `6 × 62` directed subsets reduce to **3 canonical orbits**: `(+X,{2})`, `(+X,{0,2})`, `(+X,{0,1,2})`).
+  - Propagates `must_s` / `must_ns` from fixed voxels and ownability, then enumerates closure-consistent splits of `free_bits` (`<= 16`).
+  - Each split decomposes into two tiny independent exact-cover subproblems (`enumerate_exact_cover_u64`). Collapses ~110B solid partitions to **189,703** leaves with zero approximations.
+- **Zero-RAM Exact Canonical-Min Tree Pruning (`canonical_tree_pruning`):**
+  - Active when `first_move_tasks.is_none() && deduplicate && use_fast_dedup` and verified that every `r ∈ G` preserves `required_bit0` and `slot_patterns`.
+  - Sets `root_slot = 0` and prunes any subtree where a rotation sending `slot_idx -> 0` maps `pat_bit0` strictly below `chosen[0]`.
+  - At leaves, accepts iff `cur` is lexicographically smallest in its `G`-orbit — eliminates `seen_fast` completely (0 bytes HashSet RAM, lock-free exact cross-thread deduplication).
+- **Top-N fast reject:** Caches `worst_saved_rank = (level, shifts.len())` once `solutions.len() >= max_saved`, skipping `VoxelGrid` allocation and sorting for worse candidates.
+- **Difficulty metric:** Ranked by `(first_piece_shift_level, total_moves)` descending. First-piece level is the count of moves before a single piece exits (`delta >= 20`).
+
+## Verified Bill Cutler 6-Piece Burr Benchmarks (`--release`)
+| Benchmark | Cutler Target | Our Result | Checked | Time | Best |
+|---|---:|---:|---:|---:|---|
+| Notchable solid (`25` pieces) | `314` | **`314`** | 605 | **9–14 ms** | L2 (8m) |
+| General solid (`369` pieces) | `119,979` | **`119,979`** | 189,703 | **1.14–1.23 s** (1 thread) | L3 (9m) |
+| Holey notchable (`max_empty = 1`) | — | **`3,056`** | 14,482 | **114 ms** (1 thread) | L3 (8m) |
+| Holey notchable (`max_empty = 2`) | — | **`17,925`** | 88,562 | **520 ms** (1 thread) | L4 (10m) |
+| Holey notchable (`max_empty = 3`) | — | **`76,661`** | 367,556 | **1,902 ms** (1 thread) | L5 (13m) |
+| Holey notchable (`max_empty = 4`) | — | **`253,797`** | 1,147,171 | **5,746 ms** (1 thread) | L8 (14m) |
+| Holey notchable (`max_empty = 32`) | max L10 (*NOTC*) | **`13,741,334`** | 36,750,869 | **30.3 s** (28 threads) | **L10 (16m)** |
+
+- Full holey notchable level distribution: `L1=3,147,388`, `L2=6,849,267`, `L3=2,372,018`, `L4=1,032,370`, `L5=247,739`, `L6=86,866`, `L7=5,358`, `L8=272`, `L9=52`, **`L10=4`**.
+- Peak hole counts: `h9=2,190,638`, `h10=2,183,530`; range `h0=314` to `h20=8`.
+- **Important:** `unique_disassemblable` counts unique *assemblies*, not unique *piece sets*. High-level notchable assemblies (like the 4 `L10`s) can have multiple/easier assemblies; Cutler showed unique-solution notchable burrs max out at **L5**.
+
+## Dead Ends & Bugs Avoided (Do Not Repeat)
+- **Naive slot-by-slot backtracking for general solid burrs:** `110B` unconstrained partitions (99.6% locked) — timed out with `0.01%` progress in 30 s. Fixed by first-move closure decomposition (`1,000×–50,000×` speedup).
+- **Requiring all 24 rotations in `try_build_fast_rot_table`:** The classic 6-piece burr frame is chiral (only **12** proper rotations), so requiring 24 disabled `fast_rot`. Fixed by collecting the exact symmetry subgroup `G`.
+- **`do_rot` off-by-one (`max - 1` vs `max`):** Passing `max - 1` shifted flipped axes out of bounds, dropping 9 of 12 rotations and inflating counts by **4×** (`1,238` vs `314`, `479,878` vs `119,979`).
+- **Double-offset bug in `direct_analysis`:** `RotationOffsets::new(&g, max, 0, 0)` does not trim `g`; setting `pl.offset = min_p` double-shifted pieces apart and falsely reported `12,597/12,597` `L1`. Must keep `pl.offset = 0`.
+- **Root-only (`depth == 0`) sharding for holey parallel runs:** Canonical pruning eliminates ~140 of 147 root patterns immediately, leaving only ~7 heavy hollow roots active on 7 of 28 threads. Sharding at `depth == 1` (`2,151` tasks via `root_child_count`/`restrict_to_root_child`) fixes skew.
+- **Unrestricted `seen_fast` on millions of holey assemblies:** Wastes RAM and adds cross-thread merge overhead; `canonical_tree_pruning` replaces it with 0 bytes.
+- **`rem.len() <= 14` cap + hidden UI error:** Adding a 2×2×1 bump onto a 6-piece burr rod hits 15–16 removable voxels; previously failed silently because `status_message` wasn't shown in `show_generate_panel`. Fixed by raising cap to `16` and adding red/amber banners (`gen_error`, `gen_finished_empty`).
+- **Count semantics (`duplicates_skipped` vs `unique_disassemblable`):** When dedup runs *before* disassembly, `duplicates_skipped` includes locked duplicates — always use `stats.unique_disassemblable`, never `valid_disassemblable - duplicates_skipped`.
+
+## Current Status & Next Steps
+- Core generator is fast, exact, and verified against Bill Cutler's `314`, `119,979`, and full `13,741,334` holey notchable (`L10`) benchmarks.
+- Prioritized next steps:
+  1. **Uniqueness / easiest-solution filter:** Optional post-filter calling `IncrementalSolver` on generated piece sets to find true highest-level *unique* burrs (e.g., reproducing Cutler's unique `L5` notchable burr).
+  2. **Parallel execution in native UI (`generator_runner.rs`):** Wire `depth == 1` sharding across CPU threads so desktop Generate mode runs as fast as the benchmark tests.
+  3. **Export / save generated `.puz`:** Let users inspect or export top discoveries (such as the 4 `L10` notchable burrs) directly as `.puz` files.
+  4. **Holey first-move pruning:** Extend closure constraints to allow up to `max_empty_voxels` gaps so `max_empty = 1..4` and general holey searches prune even harder.
+  5. **Mirror-image option:** Optional improper-rotation (48-symmetry) deduplication toggle when users want chiral pairs collapsed.

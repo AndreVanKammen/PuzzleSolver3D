@@ -4,11 +4,14 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
   <title>PuzzleSolver 3D</title>
+  <link rel="icon" href="./app_icon-5981e9349e2ffa71.png" integrity="sha384-pN4sqlYFQJfhLcvYXKdFCSXW65cZLm4aQI22uQQ/u7fiWt8HZCNMQ8uyUoSv96nR"/>
+  
+  <link rel="apple-touch-icon" href="./app_icon.png" />
   
 <script type="module">
-import init, * as bindings from './puzzlesolver-ui-fb5ca1ab1c5d4fa8.js';
+import init, * as bindings from './puzzlesolver-ui-329b55ff71dde700.js';
 
-const wasm = await init({ module_or_path: './puzzlesolver-ui-20712395e7e3a660_bg.wasm' });
+const wasm = await init({ module_or_path: './puzzlesolver-ui-987678f486676d9d_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -49,10 +52,11 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       pointer-events: none;
     }
   </style>
-<link rel="modulepreload" href="./puzzlesolver-ui-fb5ca1ab1c5d4fa8.js" crossorigin="anonymous" integrity="sha384-E955+MQndioO1lBnYQTdZolY9YRLCsdz/41jNmcsEloA+P9xu49YL3eAilH0nw97"><link rel="preload" href="./puzzlesolver-ui-20712395e7e3a660_bg.wasm" crossorigin="anonymous" integrity="sha384-0sIPCons92odyQwiVtBFhNopO+Ozb5j/qaWIOWb7qO1brLzb1i3xdy1NXSGjBBaQ" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="./puzzlesolver-ui-329b55ff71dde700.js" crossorigin="anonymous" integrity="sha384-gItbSG0K6scUfOf++eMJT1X4MnEo7743pkqcdYM0TTTZ7LE7VeXDAoOJ3cTCky9e"><link rel="preload" href="./puzzlesolver-ui-987678f486676d9d_bg.wasm" crossorigin="anonymous" integrity="sha384-9G3MkS4g4tWETL1QkQnn9T8CNC9I2od0PLCy3UIYw9bCz4dkl19wEUbCA/33z4ol" as="fetch" type="application/wasm"></head>
 <body>
   <canvas id="the_canvas_id"></canvas>
   <div id="loading">
+    <img src="./app_icon.png" alt="PuzzleSolver 3D" width="64" height="64" />
     <strong>Loading PuzzleSolver 3D…</strong>
     <span style="opacity: 0.7; font-size: 0.9rem;">WebGL2 + WebAssembly</span>
   </div>

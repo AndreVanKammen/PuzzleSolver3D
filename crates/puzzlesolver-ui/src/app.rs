@@ -3109,8 +3109,18 @@ impl PuzzleSolverApp {
                 .open(&mut open)
                 .resizable(false)
                 .show(ctx, |ui| {
-                    ui.heading("PuzzleSolver 3D (Rust Edition)");
-                    ui.label("Cross-platform rewrite of the original Delphi 5 v0.97 solver.");
+                    ui.horizontal(|ui| {
+                        if let Some(tex) = self.icons.app.as_ref() {
+                            ui.image((tex.id(), egui::vec2(48.0, 48.0)));
+                        }
+                        ui.vertical(|ui| {
+                            ui.heading("PuzzleSolver 3D (Rust Edition)");
+                            ui.label(
+                                "Cross-platform rewrite of the original Delphi 5 v0.97 solver.",
+                            );
+                        });
+                    });
+                    ui.add_space(4.0);
                     ui.label("Built with eframe/egui, three-d (OpenGL / WebGL2), and rfd.");
                     ui.separator();
                     ui.weak("Original © 2000 KMN software / A. van Kammen");

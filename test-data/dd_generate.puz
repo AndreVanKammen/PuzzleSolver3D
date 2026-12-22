@@ -1,0 +1,113 @@
+RESULT 7,7,7
+       , AAAAA , AAAAA , AA AA , AAAAA , AAAAA ,       
+ AAAAA ,AAAAAAA,AAAAAAA,AAAAAAA,AAAAAAA,AAAAAAA, AAAAA 
+ AAAAA ,AAAAAAA,AAAAAAA,AAAAAAA,AAAAAAA,AAAAAAA, AAAAA 
+ AA AA ,AAAAAAA,AAAAAAA, AAAAA ,AAAAAAA,AAAAAAA, AA AA 
+ AAAAA ,AAAAAAA,AAAAAAA,AAAAAAA,AAAAAAA,AAAAAAA, AAAAA 
+ AAAAA ,AAAAAAA,AAAAAAA,AAAAAAA,AAAAAAA,AAAAAAA, AAAAA 
+       , AAAAA , AAAAA , AA AA , AAAAA , AAAAA ,       
+EDGE 7,7,7
+       , BBBBB , BBBBB , BB BB , BBBBB , BBBBB ,       
+ BBBBB ,B     B,B     B,B     B,B     B,B     B, BBBBB 
+ BBBBB ,B     B,B     B,B     B,B     B,B     B, BBBBB 
+ BB BB ,B     B,B     B,       ,B     B,B     B, BB BB 
+ BBBBB ,B     B,B     B,B     B,B     B,B     B, BBBBB 
+ BBBBB ,B     B,B     B,B     B,B     B,B     B, BBBBB 
+       , BBBBB , BBBBB , BB BB , BBBBB , BBBBB ,       
+PLACEMENT 7,7,7
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,AAAAAAA,AAAAAAA,AAAAAAA,       
+       ,       ,       ,AAAAAAA,AAAAAAA,AAAAAAA,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+PLACEMENT 7,7,7
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+    BB ,    BB ,    BB ,    BB ,    BB ,    BB ,    BB 
+    BB ,    BB ,    BB ,    BB ,    BB ,    BB ,    BB 
+    BB ,    BB ,    BB ,    BB ,    BB ,    BB ,    BB 
+       ,       ,       ,       ,       ,       ,       
+PLACEMENT 7,7,7
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+ CCC   , CCC   , CCC   , CCC   , CCC   , CCC   , CCC   
+ CCC   , CCC   , CCC   , CCC   , CCC   , CCC   , CCC   
+       ,       ,       ,       ,       ,       ,       
+PLACEMENT 7,7,7
+       ,       ,       ,       ,       ,       ,       
+ DD    , DD    , DD    , DD    , DD    , DD    , DD    
+ DD    , DD    , DD    , DD    , DD    , DD    , DD    
+ DD    , DD    , DD    , DD    , DD    , DD    , DD    
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+PLACEMENT 7,7,7
+       , EEE   , EEE   ,       ,       ,       ,       
+       , EEE   , EEE   ,       ,       ,       ,       
+       , EEE   , EEE   ,       ,       ,       ,       
+       , EEE   , EEE   ,       ,       ,       ,       
+       , EEE   , EEE   ,       ,       ,       ,       
+       , EEE   , EEE   ,       ,       ,       ,       
+       , EEE   , EEE   ,       ,       ,       ,       
+PLACEMENT 7,7,7
+       ,       ,       ,       ,   FFF ,   FFF ,       
+       ,       ,       ,       ,   FFF ,   FFF ,       
+       ,       ,       ,       ,   FFF ,   FFF ,       
+       ,       ,       ,       ,   FFF ,   FFF ,       
+       ,       ,       ,       ,   FFF ,   FFF ,       
+       ,       ,       ,       ,   FFF ,   FFF ,       
+       ,       ,       ,       ,   FFF ,   FFF ,       
+PLACEMENT 7,7,7
+       ,       ,       ,       ,       ,       ,       
+       ,GGGGGGG,GGGGGGG,       ,       ,       ,       
+       ,GGGGGGG,GGGGGGG,       ,       ,       ,       
+       ,GGGGGGG,GGGGGGG,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+PLACEMENT 7,7,7
+       ,    HH ,    HH ,    HH ,       ,       ,       
+       ,    HH ,    HH ,    HH ,       ,       ,       
+       ,    HH ,    HH ,    HH ,       ,       ,       
+       ,    HH ,    HH ,    HH ,       ,       ,       
+       ,    HH ,    HH ,    HH ,       ,       ,       
+       ,    HH ,    HH ,    HH ,       ,       ,       
+       ,    HH ,    HH ,    HH ,       ,       ,       
+PLACEMENT 7,7,7
+       ,       ,       , II    , II    , II    ,       
+       ,       ,       , II    , II    , II    ,       
+       ,       ,       , II    , II    , II    ,       
+       ,       ,       , II    , II    , II    ,       
+       ,       ,       , II    , II    , II    ,       
+       ,       ,       , II    , II    , II    ,       
+       ,       ,       , II    , II    , II    ,       
+PLACEMENT 7,7,7
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,JJJJJJJ,JJJJJJJ,       
+       ,       ,       ,       ,JJJJJJJ,JJJJJJJ,       
+       ,       ,       ,       ,JJJJJJJ,JJJJJJJ,       
+       ,       ,       ,       ,       ,       ,       
+PLACEMENT 7,7,7
+       ,       ,       ,       ,       ,       ,       
+   KKK ,   KKK ,   KKK ,   KKK ,   KKK ,   KKK ,   KKK 
+   KKK ,   KKK ,   KKK ,   KKK ,   KKK ,   KKK ,   KKK 
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+PLACEMENT 7,7,7
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,LLLLLLL,LLLLLLL,LLLLLLL,       ,       ,       
+       ,LLLLLLL,LLLLLLL,LLLLLLL,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+OPTIONS 1,1,1,0

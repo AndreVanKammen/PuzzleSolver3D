@@ -144,6 +144,42 @@ fn top_n_solution_cap_keeps_fewest_moves() {
 }
 
 #[test]
+fn solution_limits_keeps_easiest_and_hardest() {
+    use puzzlesolver_core::{IncrementalSolver, SolutionLimits, StepStatus};
+
+    let puzzle = parse_puz_file(test_data_path("dd 31.puz")).expect("parse dd 31.puz");
+    let mut uncapped = IncrementalSolver::new(&puzzle).expect("init uncapped dd 31.puz solver");
+    let mut capped = IncrementalSolver::new(&puzzle)
+        .expect("init capped dd 31.puz solver")
+        .with_solution_limits(Some(SolutionLimits::new(5, 5)));
+
+    for _ in 0..12 {
+        let s1 = uncapped.step_budget(2048);
+        let s2 = capped.step_budget(2048);
+        if s1 == StepStatus::Finished || s2 == StepStatus::Finished {
+            break;
+        }
+    }
+    assert!(
+        uncapped.solutions.len() > 10,
+        "expected more than 10 unique solutions, got {}",
+        uncapped.solutions.len()
+    );
+    assert_eq!(capped.solutions.len(), 10);
+
+    let mut all_moves: Vec<usize> = uncapped.solutions.iter().map(|s| s.shifts.len()).collect();
+    all_moves.sort_unstable();
+    let expected: Vec<usize> = all_moves
+        .iter()
+        .take(5)
+        .chain(all_moves.iter().rev().take(5).rev())
+        .copied()
+        .collect();
+    let actual: Vec<usize> = capped.solutions.iter().map(|s| s.shifts.len()).collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn regression_altekube_outer_limits_has_no_outer_holes() {
     use puzzlesolver_core::{IncrementalSolver, StepStatus};
 
@@ -269,6 +305,7 @@ fn generator_produces_valid_disassemblable_notchable_6_piece_burrs() {
         deduplicate: true,
         randomized: false,
         seed: 42,
+        ..Default::default()
     };
     let t0 = std::time::Instant::now();
     let mut gen = IncrementalGenerator::new(&puzzle, opts).expect("init generator");
@@ -328,6 +365,7 @@ fn cutler_general_solid_6_piece_burr() {
         deduplicate: true,
         randomized: false,
         seed: 1,
+        ..Default::default()
     };
     let t0 = std::time::Instant::now();
     let mut gen = IncrementalGenerator::new(&puzzle, opts).expect("init general generator");
@@ -391,6 +429,7 @@ fn cutler_holey_notchable_6_piece_burr() {
             deduplicate: true,
             randomized: false,
             seed: 1,
+            ..Default::default()
         };
         let t0 = std::time::Instant::now();
         let mut gen = IncrementalGenerator::new(&puzzle, opts).expect("init holey notchable gen");
@@ -450,6 +489,7 @@ fn cutler_holey_notchable_full_parallel() {
         deduplicate: true,
         randomized: false,
         seed: 1,
+        ..Default::default()
     };
 
     let t0 = std::time::Instant::now();
@@ -572,8 +612,132 @@ fn bumped_placement_accepts_16_overlap_voxels() {
         deduplicate: true,
         randomized: false,
         seed: 1,
+        ..Default::default()
     };
     let mut gen = IncrementalGenerator::new(&p, opts).expect("16 overlap voxels should now work");
     let _ = gen.step_budget(5_000);
     assert!(gen.stats.checked > 0);
+}
+
+#[test]
+fn planar_crossing_placements_report_conflict_and_dd_generate_produces_puzzles() {
+    use puzzlesolver_core::{
+        first_piece_shift_level, GeneratorOptions, IncrementalGenerator, Int3D, Puzzle, VoxelGrid,
+    };
+
+    // 1. Synthetic 1-voxel-thick planar crossing: two perpendicular 5x3x1 bars crossing on y=0.
+    let max = Int3D::new(5, 1, 5);
+    let mut bar_x = VoxelGrid::new(max);
+    let mut bar_z = VoxelGrid::new(max);
+    let mut res = VoxelGrid::new(max);
+    for x in 0..5 {
+        for z in 1..4 {
+            bar_x.set(x, 0, z, 1);
+            res.set(x, 0, z, 1);
+        }
+    }
+    for z in 0..5 {
+        for x in 1..4 {
+            bar_z.set(x, 0, z, 2);
+            res.set(x, 0, z, 1);
+        }
+    }
+    let mut planar = Puzzle::new();
+    planar.result = res;
+    planar.placement_volumes = vec![bar_x, bar_z];
+    let err = match IncrementalGenerator::new(&planar, GeneratorOptions::default()) {
+        Ok(_) => panic!("expected planar-crossing placements to be rejected"),
+        Err(e) => e,
+    };
+    assert!(
+        err.contains("P1 & P2"),
+        "expected error to name conflicting pair P1 & P2, got: {err}"
+    );
+
+    // 2. Updated test-data/dd_generate.puz (12 full 3x2x7 placements, 30 removable voxels/slot).
+    let puzzle = parse_puz_file(test_data_path("dd_generate.puz")).expect("parse dd_generate.puz");
+
+    // Verify default non-notchable limit (16) rejects cleanly when Notchable only is off.
+    let tight_non_notch = GeneratorOptions {
+        notchable_only: false,
+        ..Default::default()
+    };
+    let err_nn = match IncrementalGenerator::new(&puzzle, tight_non_notch) {
+        Ok(_) => panic!("expected 30 removable voxels to exceed default limit 16"),
+        Err(e) => e,
+    };
+    assert!(
+        err_nn.contains("30 removable overlap voxels"),
+        "unexpected non-notchable error: {err_nn}"
+    );
+
+    // Non-notchable generation with overridden limit (30) and empty voxels (60) produces valid
+    // disassemblable 12-piece puzzles via constructive large-puzzle mode.
+    let opts_general = GeneratorOptions {
+        notchable_only: false,
+        max_non_notchable_voxels: 30,
+        allow_empty: true,
+        max_empty_voxels: 60,
+        disassemble_only: true,
+        max_saved: 10,
+        seed: 42,
+        ..Default::default()
+    };
+    let mut gen_general = IncrementalGenerator::new(&puzzle, opts_general)
+        .expect("dd_generate.puz non-notchable should initialize");
+    for _ in 0..10 {
+        gen_general.step_budget(64);
+        if gen_general.solutions.len() >= 5 {
+            break;
+        }
+    }
+    eprintln!(
+        "dd_generate.puz (Notchable OFF, max_empty=60): checked={}, disasm={}, unique={}, saved={}, best=L{} ({}m)",
+        gen_general.stats.checked,
+        gen_general.stats.valid_disassemblable,
+        gen_general.stats.unique_disassemblable,
+        gen_general.solutions.len(),
+        gen_general.stats.best_level,
+        gen_general.stats.best_moves
+    );
+    assert!(
+        !gen_general.solutions.is_empty(),
+        "expected dd_generate.puz (Notchable OFF) to generate disassemblable puzzles"
+    );
+    assert!(first_piece_shift_level(&gen_general.solutions[0]) >= 1);
+
+    // Notchable generation with raised max_notchable_combinations (2,000,000) and max_empty=60
+    // also produces valid disassemblable 12-piece notchable puzzles!
+    let opts_notchable = GeneratorOptions {
+        notchable_only: true,
+        max_notchable_combinations: 2_000_000,
+        allow_empty: true,
+        max_empty_voxels: 60,
+        disassemble_only: true,
+        max_saved: 10,
+        seed: 42,
+        ..Default::default()
+    };
+    let mut gen_notchable = IncrementalGenerator::new(&puzzle, opts_notchable)
+        .expect("dd_generate.puz notchable should initialize");
+    for _ in 0..20 {
+        gen_notchable.step_budget(64);
+        if gen_notchable.solutions.len() >= 5 {
+            break;
+        }
+    }
+    eprintln!(
+        "dd_generate.puz (Notchable ON, max_empty=60): checked={}, disasm={}, unique={}, saved={}, best=L{} ({}m)",
+        gen_notchable.stats.checked,
+        gen_notchable.stats.valid_disassemblable,
+        gen_notchable.stats.unique_disassemblable,
+        gen_notchable.solutions.len(),
+        gen_notchable.stats.best_level,
+        gen_notchable.stats.best_moves
+    );
+    assert!(
+        !gen_notchable.solutions.is_empty(),
+        "expected dd_generate.puz (Notchable ON) to generate disassemblable puzzles"
+    );
+    assert!(first_piece_shift_level(&gen_notchable.solutions[0]) >= 1);
 }

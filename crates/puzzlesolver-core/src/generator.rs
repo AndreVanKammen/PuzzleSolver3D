@@ -50,6 +50,23 @@ impl Hasher for GenFxHasher {
     }
 }
 
+/// Default maximum number of raw saw-cut notchable slice combinations enumerated per placement slot.
+pub const DEFAULT_MAX_NOTCHABLE_COMBINATIONS: usize = 262_144;
+/// Default maximum removable overlap voxels per placement slot when `notchable_only` is disabled.
+pub const DEFAULT_MAX_NON_NOTCHABLE_VOXELS: usize = 16;
+
+/// Exhaustive precomputation thresholds. Slots within the user's configured limits that exceed
+/// these thresholds automatically switch to low-RAM constructive search so large puzzles (e.g.
+/// 30-overlap-voxel 12-piece cages) can be generated without exhausting memory.
+const EXHAUSTIVE_NON_NOTCHABLE_MAX_REM: usize = 16;
+const EXHAUSTIVE_NOTCHABLE_MAX_COMBOS: usize = 65_536;
+/// Attempt budget for constructive large-puzzle generation before finishing cleanly.
+const CONSTRUCTIVE_MAX_ATTEMPTS: u64 = 100_000;
+
+/// Maximum number of precomputed/cached `RotationOffsets` kept in memory across slots so very
+/// large notchable pattern sets do not exhaust RAM during generator startup or search.
+const MAX_CACHED_PATTERN_ROS: usize = 16_384;
+
 /// Options controlling burr puzzle generation from `Puzzle.placement_volumes`.
 #[derive(Debug, Clone)]
 pub struct GeneratorOptions {
@@ -63,6 +80,12 @@ pub struct GeneratorOptions {
     /// Restrict carved-out notches to straight full-width transverse saw cuts (Bill Cutler's
     /// notchable burr definition).
     pub notchable_only: bool,
+    /// Maximum number of notchable slice combinations allowed per placement slot when
+    /// `notchable_only` is enabled.
+    pub max_notchable_combinations: usize,
+    /// Maximum removable overlap voxels allowed per placement slot when `notchable_only` is off.
+    /// Values above 16 automatically use low-RAM constructive generation instead of 2^N enumeration.
+    pub max_non_notchable_voxels: usize,
     /// Allow empty (holey) voxels inside overlapping/non-required placement regions.
     pub allow_empty: bool,
     /// Maximum number of empty voxels allowed inside the placement union when `allow_empty` is on.
@@ -88,6 +111,8 @@ impl Default for GeneratorOptions {
             require_connected: true,
             disassemble_only: true,
             notchable_only: true,
+            max_notchable_combinations: DEFAULT_MAX_NOTCHABLE_COMBINATIONS,
+            max_non_notchable_voxels: DEFAULT_MAX_NON_NOTCHABLE_VOXELS,
             allow_empty: false,
             max_empty_voxels: 0,
             min_piece_voxels: 1,
@@ -257,6 +282,38 @@ struct FirstMoveTask {
     initialized: bool,
 }
 
+/// Low-RAM constructive stochastic search state used automatically when a large puzzle exceeds
+/// exhaustive per-slot pattern precomputation thresholds (`rem.len() > 16` non-notchable or
+/// `prod_est > 65,536` notchable) while staying within the user's configured limits.
+struct ConstructiveState {
+    /// Bitmask of slot indices (`0..slot_count`) covering each linear voxel offset.
+    slot_membership: Vec<u32>,
+    slot_voxels: Vec<Vec<usize>>,
+    /// Precomputed 6-connected components of each slot's fixed voxels.
+    fixed_comps: Vec<Vec<Vec<usize>>>,
+    /// Per-overlap-voxel requirement flag (`true` = must be filled by some piece).
+    ov_required: Vec<bool>,
+    /// Per-slot saw-cut slice options when `options.notchable_only` is enabled.
+    notchable_slices: Option<Vec<Vec<Vec<Vec<usize>>>>>,
+    /// For each slot and overlap voxel offset, which slice index owns it (`u16::MAX` if none).
+    notchable_slice_of: Option<Vec<Vec<u16>>>,
+    rng: Rng,
+    attempts: u64,
+    max_attempts: u64,
+    // Reusable scratch buffers
+    occ: Vec<u8>,
+    parent: Vec<u32>,
+    bfs_queue: Vec<usize>,
+    in_cur: Vec<u32>,
+    in_tgt: Vec<u32>,
+    mark_stamp: u32,
+    piece_voxels: Vec<Vec<usize>>,
+    order: Vec<usize>,
+    occ_buf: Vec<u32>,
+    conn_queue: Vec<usize>,
+    conn_stamp: u32,
+}
+
 const DIRS_6: [(i16, i16, i16); 6] = [
     (1, 0, 0),
     (-1, 0, 0),
@@ -316,6 +373,8 @@ pub struct IncrementalGenerator {
     /// Reusable `AnalysisResult` shell for zero-allocation disassembly checks.
     direct_analysis: AnalysisResult,
     direct_placements: Vec<PiecePlacement>,
+    cached_ro_count: usize,
+    constructive: Option<ConstructiveState>,
     pub stats: GeneratorStats,
     /// Generated puzzles stored as playable `PuzzleSolution`s, ranked by highest `(shift_level, shifts.len())`.
     pub solutions: Vec<PuzzleSolution>,
@@ -407,10 +466,8 @@ impl IncrementalGenerator {
         let required_bit0 = required_mask[0];
 
         let mut slot_fixed: Vec<Vec<usize>> = Vec::with_capacity(slot_count);
-        let mut slot_patterns: Vec<Vec<SlotPattern>> = Vec::with_capacity(slot_count);
+        let mut slot_rems: Vec<Vec<usize>> = Vec::with_capacity(slot_count);
         let mut slot_ov_mask0 = vec![0u64; slot_count];
-        let mut rng = Rng::new(options.seed);
-
         for si in 0..slot_count {
             let mut fixed = Vec::new();
             let mut rem = Vec::new();
@@ -424,42 +481,50 @@ impl IncrementalGenerator {
                     }
                 }
             }
-
-            let mut pats = build_slot_patterns(
-                max,
-                &slot_voxels[si],
-                &fixed,
-                &rem,
-                &ov_index,
-                ov_words,
-                &options,
-            )?;
-
-            if pats.is_empty() {
-                return Err(format!(
-                    "Placement P{} has no valid piece patterns with the selected constraints.",
-                    si + 1
-                ));
-            }
-            if options.randomized {
-                rng.shuffle(&mut pats);
-            }
             slot_fixed.push(fixed);
-            slot_patterns.push(pats);
+            slot_rems.push(rem);
         }
 
-        let root_slot = (0..slot_count)
-            .min_by_key(|&si| slot_patterns[si].len())
-            .unwrap_or(0);
-
-        let fast_rot = if single_word && ov_count > 0 {
-            try_build_fast_rot_table(&active, &slot_fixed, &ov_offsets, &ov_index, max)
+        // Validate configured limits and check whether any slot exceeds exhaustive precomputation.
+        let mut use_constructive = false;
+        let mut precomputed_slices: Vec<Vec<Vec<Vec<usize>>>> = Vec::new();
+        if options.notchable_only {
+            let max_notchable = options.max_notchable_combinations.max(1);
+            precomputed_slices.reserve(slot_count);
+            for si in 0..slot_count {
+                let (slice_choices, prod_est) = build_notchable_slice_choices(
+                    max,
+                    &slot_voxels[si],
+                    &slot_fixed[si],
+                    &slot_rems[si],
+                    &options,
+                )?;
+                if prod_est > max_notchable {
+                    return Err(format!(
+                        "Placement P{} has {prod_est} notchable combinations (limit {max_notchable}). Increase 'Max notchable pieces' or shrink/split the placement.",
+                        si + 1
+                    ));
+                }
+                if prod_est > EXHAUSTIVE_NOTCHABLE_MAX_COMBOS {
+                    use_constructive = true;
+                }
+                precomputed_slices.push(slice_choices);
+            }
         } else {
-            None
-        };
-        let use_fast_dedup = single_word
-            && slot_count <= 8
-            && fast_rot.as_ref().is_some_and(|rt| rt.complete_for_dedup);
+            let max_non_notch = options.max_non_notchable_voxels.max(1);
+            for si in 0..slot_count {
+                let rem_len = slot_rems[si].len();
+                if rem_len > max_non_notch {
+                    return Err(format!(
+                        "Placement P{} has {rem_len} removable overlap voxels (limit {max_non_notch} with Notchable off). Increase 'Max non-notchable voxels', turn on 'Notchable only', or shrink the overlap.",
+                        si + 1
+                    ));
+                }
+                if rem_len > EXHAUSTIVE_NON_NOTCHABLE_MAX_REM {
+                    use_constructive = true;
+                }
+            }
+        }
 
         // Pre-build reusable AnalysisResult shell (rotation slots swapped in place per leaf).
         let mut result_offsets = Vec::new();
@@ -495,15 +560,174 @@ impl IncrementalGenerator {
             result_symmetry: [false; 24],
         };
 
-        let all_cands: Vec<Vec<usize>> = (0..slot_count)
-            .map(|si| (0..slot_patterns[si].len()).collect())
-            .collect();
-
         let max_empty_ov = if options.allow_empty {
             options.max_empty_voxels
         } else {
             0
         };
+
+        if use_constructive {
+            let mut slot_membership = vec![0u32; total];
+            for (si, vs) in slot_voxels.iter().enumerate() {
+                let bit = 1u32 << si;
+                for &off in vs {
+                    slot_membership[off] |= bit;
+                }
+            }
+            let fixed_comps: Vec<Vec<Vec<usize>>> = slot_fixed
+                .iter()
+                .map(|fvs| split_connected_components(max, fvs, total))
+                .collect();
+            let ov_required: Vec<bool> = ov_offsets
+                .iter()
+                .map(|&off| !options.allow_empty || (options.outer_limits && edge_grid.data[off] != 0))
+                .collect();
+
+            let (notchable_slices, notchable_slice_of) = if options.notchable_only {
+                let mut slice_of_all = Vec::with_capacity(slot_count);
+                for slices in &precomputed_slices {
+                    let mut map = vec![u16::MAX; total];
+                    for (si_idx, opts) in slices.iter().enumerate() {
+                        for opt in opts {
+                            for &off in opt {
+                                map[off] = si_idx as u16;
+                            }
+                        }
+                    }
+                    slice_of_all.push(map);
+                }
+                (Some(precomputed_slices), Some(slice_of_all))
+            } else {
+                (None, None)
+            };
+
+            let state = ConstructiveState {
+                slot_membership,
+                slot_voxels,
+                fixed_comps,
+                ov_required,
+                notchable_slices,
+                notchable_slice_of,
+                rng: Rng::new(options.seed),
+                attempts: 0,
+                max_attempts: CONSTRUCTIVE_MAX_ATTEMPTS,
+                occ: vec![0u8; total],
+                parent: vec![u32::MAX; total],
+                bfs_queue: Vec::with_capacity(total.min(256)),
+                in_cur: vec![0u32; total],
+                in_tgt: vec![0u32; total],
+                mark_stamp: 0,
+                piece_voxels: vec![Vec::new(); slot_count],
+                order: (0..slot_count).collect(),
+                occ_buf: vec![0u32; total],
+                conn_queue: Vec::with_capacity(total.min(256)),
+                conn_stamp: 0,
+            };
+
+            return Ok(Self {
+                options,
+                max,
+                slot_count,
+                ov_offsets,
+                ov_words: ov_words.max(1),
+                single_word,
+                required_mask,
+                required_bit0,
+                slot_fixed,
+                slot_patterns: Vec::new(),
+                slot_ov_mask0,
+                root_slot: 0,
+                root_range: (0, 0),
+                first_move_tasks: None,
+                fm_task_idx: 0,
+                fm_task_end: 0,
+                used: vec![0u64; ov_words.max(1)],
+                used0: 0,
+                chosen: vec![0usize; slot_count],
+                used_ov_count: 0,
+                max_empty_ov,
+                stack: Vec::new(),
+                disasm: Disassembler::new(),
+                seen_fast: HashSet::with_hasher(GenFxBuildHasher),
+                seen_keys: HashSet::with_hasher(GenFxBuildHasher),
+                fast_rot: None,
+                use_fast_dedup: false,
+                canonical_tree_pruning: false,
+                rot_to_root: Vec::new(),
+                worst_saved_rank: (0, 0),
+                direct_analysis,
+                direct_placements,
+                cached_ro_count: 0,
+                constructive: Some(state),
+                stats: GeneratorStats::default(),
+                solutions: Vec::new(),
+                finished: false,
+            });
+        }
+
+        let mut slot_patterns: Vec<Vec<SlotPattern>> = Vec::with_capacity(slot_count);
+        let mut rng = Rng::new(options.seed);
+        for si in 0..slot_count {
+            let mut pats = if options.notchable_only {
+                build_notchable_slot_patterns(
+                    max,
+                    &slot_voxels[si],
+                    &slot_fixed[si],
+                    &precomputed_slices[si],
+                    &ov_index,
+                    ov_words,
+                    &options,
+                )
+            } else {
+                build_general_slot_patterns(
+                    max,
+                    &slot_voxels[si],
+                    &slot_fixed[si],
+                    &slot_rems[si],
+                    &ov_index,
+                    ov_words,
+                    &options,
+                )
+            };
+
+            if pats.is_empty() {
+                return Err(format!(
+                    "Placement P{} has no valid piece patterns with the selected constraints.",
+                    si + 1
+                ));
+            }
+            if options.randomized {
+                rng.shuffle(&mut pats);
+            }
+            slot_patterns.push(pats);
+        }
+
+        if single_word {
+            if let Some(err) = find_incompatible_slot_pairs_u64(
+                &slot_patterns,
+                &slot_ov_mask0,
+                options.require_connected,
+            ) {
+                return Err(err);
+            }
+        }
+
+        let root_slot = (0..slot_count)
+            .min_by_key(|&si| slot_patterns[si].len())
+            .unwrap_or(0);
+
+        let fast_rot = if single_word && ov_count > 0 {
+            try_build_fast_rot_table(&active, &slot_fixed, &ov_offsets, &ov_index, max)
+        } else {
+            None
+        };
+        let use_fast_dedup = single_word
+            && slot_count <= 8
+            && fast_rot.as_ref().is_some_and(|rt| rt.complete_for_dedup);
+
+        let all_cands: Vec<Vec<usize>> = (0..slot_count)
+            .map(|si| (0..slot_patterns[si].len()).collect())
+            .collect();
 
         let first_move_tasks = if options.disassemble_only
             && !options.allow_empty
@@ -581,6 +805,12 @@ impl IncrementalGenerator {
             Vec::new()
         };
 
+        let cached_ro_count: usize = slot_patterns
+            .iter()
+            .flat_map(|pats| pats.iter())
+            .filter(|p| p.ro.is_some())
+            .count();
+
         let mut gen = Self {
             options,
             max,
@@ -614,6 +844,8 @@ impl IncrementalGenerator {
             worst_saved_rank: (0, 0),
             direct_analysis,
             direct_placements,
+            cached_ro_count,
+            constructive: None,
             stats: GeneratorStats::default(),
             solutions: Vec::new(),
             finished: false,
@@ -712,6 +944,8 @@ impl IncrementalGenerator {
             worst_saved_rank: (0, 0),
             direct_analysis: self.direct_analysis.clone(),
             direct_placements: self.direct_placements.clone(),
+            cached_ro_count: self.cached_ro_count,
+            constructive: None,
             stats: GeneratorStats::default(),
             solutions: Vec::new(),
             finished: false,
@@ -801,17 +1035,176 @@ impl IncrementalGenerator {
         self.finished
     }
 
-    /// Execute up to `max_steps` exact-cover search iterations.
+    /// Execute up to `max_steps` exact-cover (or constructive) search iterations.
     pub fn step_budget(&mut self, max_steps: usize) -> StepStatus {
         if self.finished {
             return StepStatus::Finished;
         }
-        if self.first_move_tasks.is_some() {
+        if self.constructive.is_some() {
+            self.step_budget_constructive(max_steps)
+        } else if self.first_move_tasks.is_some() {
             self.step_budget_first_move(max_steps)
         } else if self.single_word {
             self.step_budget_u64(max_steps)
         } else {
             self.step_budget_multi(max_steps)
+        }
+    }
+
+    fn step_budget_constructive(&mut self, max_steps: usize) -> StepStatus {
+        let batch = max_steps.min(64).max(1);
+        for _ in 0..batch {
+            let (done, built) = {
+                let state = self.constructive.as_mut().unwrap();
+                if state.attempts >= state.max_attempts {
+                    (true, false)
+                } else {
+                    state.attempts += 1;
+                    let ok = if self.options.notchable_only {
+                        try_construct_notchable(
+                            state,
+                            self.max,
+                            self.slot_count,
+                            &self.slot_fixed,
+                            &self.ov_offsets,
+                            self.max_empty_ov,
+                            &self.options,
+                        )
+                    } else {
+                        try_construct_general(
+                            state,
+                            self.max,
+                            self.slot_count,
+                            &self.slot_fixed,
+                            &self.ov_offsets,
+                            self.max_empty_ov,
+                            &self.options,
+                        )
+                    };
+                    (false, ok)
+                }
+            };
+            if done {
+                self.stats.progress = 100_000;
+                self.finished = true;
+                return StepStatus::Finished;
+            }
+            if built {
+                self.evaluate_constructed();
+            } else {
+                self.stats.pruned += 1;
+            }
+        }
+        if let Some(ref state) = self.constructive {
+            let prog = (state.attempts as f64 / state.max_attempts.max(1) as f64) * 100_000.0;
+            self.stats.progress = prog.clamp(0.0, 99_999.0) as i32;
+            if state.attempts >= state.max_attempts {
+                self.stats.progress = 100_000;
+                self.finished = true;
+                return StepStatus::Finished;
+            }
+        }
+        StepStatus::Running
+    }
+
+    fn evaluate_constructed(&mut self) {
+        self.stats.checked += 1;
+        self.stats.valid_connected += 1;
+
+        let piece_voxels = &self.constructive.as_ref().unwrap().piece_voxels;
+        let mut sol_grid = VoxelGrid::new(self.max);
+        for si in 0..self.slot_count {
+            let color = (si + 1) as u8;
+            for &off in &piece_voxels[si] {
+                sol_grid.data[off] = color;
+            }
+        }
+
+        if self.options.deduplicate {
+            let key = canonical_piece_set_key(&sol_grid, self.slot_count);
+            if !self.seen_keys.insert(key) {
+                self.stats.duplicates_skipped += 1;
+                return;
+            }
+        }
+
+        let (shifts, level) = if self.options.disassemble_only {
+            for si in 0..self.slot_count {
+                let mut g = VoxelGrid::new(self.max);
+                for &off in &piece_voxels[si] {
+                    g.data[off] = 1;
+                }
+                let ro = RotationOffsets::new(&g, self.max, 0, 0);
+                self.direct_analysis.pieces[si].block_count = ro.offsets.len();
+                self.direct_analysis.pieces[si].rotations[0] = Some(ro);
+            }
+            let mut dummy_stats = PuzzleStats::default();
+            let maybe_sh = self.disasm.disassemble(
+                &self.direct_analysis,
+                &self.direct_placements,
+                self.slot_count,
+                &mut dummy_stats,
+            );
+            for si in 0..self.slot_count {
+                self.direct_analysis.pieces[si].rotations[0] = None;
+            }
+            let Some(sh) = maybe_sh else {
+                return;
+            };
+            self.stats.valid_disassemblable += 1;
+            let lvl = shift_level_from_entries(&sh);
+            (sh, lvl)
+        } else {
+            (
+                vec![ShiftEntry {
+                    delta: Int3D::ZERO,
+                    pieces: Vec::new(),
+                    camera: None,
+                }],
+                0,
+            )
+        };
+
+        self.stats.unique_disassemblable += 1;
+        if self.options.disassemble_only {
+            self.stats.level_counts[level.min(15)] += 1;
+            let state = self.constructive.as_ref().unwrap();
+            let holes = self
+                .ov_offsets
+                .iter()
+                .filter(|&&off| state.occ[off] == 0)
+                .count();
+            self.stats.hole_counts[holes.min(32)] += 1;
+        }
+        if level > self.stats.best_level {
+            self.stats.best_level = level;
+        }
+        let move_count = shifts.len().saturating_sub(1);
+        if move_count > self.stats.best_moves {
+            self.stats.best_moves = move_count;
+        }
+        if self.options.disassemble_only && level < self.options.min_move_level {
+            return;
+        }
+        let cap = self.options.max_saved.max(1);
+        let rank = (level, shifts.len());
+        if self.solutions.len() >= cap && rank <= self.worst_saved_rank {
+            return;
+        }
+
+        let sol = PuzzleSolution::new(sol_grid, Vec::new(), shifts);
+        let insert_at = self.solutions.partition_point(|existing| {
+            let erank = (first_piece_shift_level(existing), existing.shifts.len());
+            erank >= rank
+        });
+        self.solutions.insert(insert_at, sol);
+        if self.solutions.len() > cap {
+            self.solutions.truncate(cap);
+        }
+        if self.solutions.len() >= cap {
+            if let Some(last) = self.solutions.last() {
+                self.worst_saved_rank = (first_piece_shift_level(last), last.shifts.len());
+            }
         }
     }
 
@@ -1283,14 +1676,25 @@ impl IncrementalGenerator {
             }
         }
 
-        // Disassemble using precomputed `RotationOffsets` (zero heap allocation via swap!).
+        // Disassemble using cached or on-demand `RotationOffsets` (zero heap allocation via swap
+        // when cached; bounded lazy cache when pattern sets are very large).
         let (shifts, level) = if self.options.disassemble_only {
+            let mut was_cached = [false; MAX_PIECES];
             for si in 0..self.slot_count {
                 let pi = self.chosen[si];
-                let ro = self.slot_patterns[si][pi].ro.take();
-                self.direct_analysis.pieces[si].block_count =
-                    ro.as_ref().map_or(0, |r| r.offsets.len());
-                self.direct_analysis.pieces[si].rotations[0] = ro;
+                let ro = if let Some(cached) = self.slot_patterns[si][pi].ro.take() {
+                    was_cached[si] = true;
+                    cached
+                } else {
+                    build_pattern_ro(
+                        self.max,
+                        &self.slot_fixed[si],
+                        &self.slot_patterns[si][pi].bits,
+                        &self.ov_offsets,
+                    )
+                };
+                self.direct_analysis.pieces[si].block_count = ro.offsets.len();
+                self.direct_analysis.pieces[si].rotations[0] = Some(ro);
             }
             let mut dummy_stats = PuzzleStats::default();
             let maybe_sh = self.disasm.disassemble(
@@ -1301,8 +1705,13 @@ impl IncrementalGenerator {
             );
             for si in 0..self.slot_count {
                 let pi = self.chosen[si];
-                self.slot_patterns[si][pi].ro =
-                    self.direct_analysis.pieces[si].rotations[0].take();
+                let ro = self.direct_analysis.pieces[si].rotations[0].take();
+                if was_cached[si] {
+                    self.slot_patterns[si][pi].ro = ro;
+                } else if self.cached_ro_count < MAX_CACHED_PATTERN_ROS {
+                    self.slot_patterns[si][pi].ro = ro;
+                    self.cached_ro_count += 1;
+                }
             }
             let Some(sh) = maybe_sh else {
                 return;
@@ -1946,36 +2355,415 @@ fn build_first_move_tasks(
     Some(tasks)
 }
 
+fn build_pattern_ro(
+    max: Int3D,
+    fixed: &[usize],
+    bits: &[u64],
+    ov_offsets: &[usize],
+) -> RotationOffsets {
+    let mut g = VoxelGrid::new(max);
+    for &off in fixed {
+        g.data[off] = 1;
+    }
+    for (bit, &off) in ov_offsets.iter().enumerate() {
+        if (bits[bit / 64] & (1u64 << (bit % 64))) != 0 {
+            g.data[off] = 1;
+        }
+    }
+    RotationOffsets::new(&g, max, 0, 0)
+}
+
 fn make_slot_pattern(
     max: Int3D,
     fixed: &[usize],
     kept_ov: &[usize],
     ov_index: &[u32],
     words: usize,
+    precompute_ro: bool,
 ) -> SlotPattern {
     let mut bits = vec![0u64; words];
-    let mut g = VoxelGrid::new(max);
-    for &off in fixed {
-        g.data[off] = 1;
-    }
     for &off in kept_ov {
-        g.data[off] = 1;
         let bi = ov_index[off] as usize;
         bits[bi / 64] |= 1u64 << (bi % 64);
     }
     let bit0 = bits[0];
     let bit_count = kept_ov.len();
-    let ro = RotationOffsets::new(&g, max, 0, 0);
+    let ro = if precompute_ro {
+        let mut g = VoxelGrid::new(max);
+        for &off in fixed {
+            g.data[off] = 1;
+        }
+        for &off in kept_ov {
+            g.data[off] = 1;
+        }
+        Some(RotationOffsets::new(&g, max, 0, 0))
+    } else {
+        None
+    };
     SlotPattern {
         bits,
         bit0,
         bit_count,
-        ro: Some(ro),
+        ro,
     }
 }
 
-/// Build all valid piece patterns for a single placement slot as packed bitmasks over `ov_offsets`.
-fn build_slot_patterns(
+/// Check every pair of overlapping slots `(i, j)` to verify at least one disjoint pair of valid
+/// piece patterns exists. Returns an actionable error naming the exact conflicting pairs if none
+/// can coexist without overlapping.
+fn find_incompatible_slot_pairs_u64(
+    slot_patterns: &[Vec<SlotPattern>],
+    slot_ov_mask0: &[u64],
+    require_connected: bool,
+) -> Option<String> {
+    let n = slot_patterns.len();
+    let mut conflicts: Vec<(usize, usize)> = Vec::new();
+    let mut proj_a_set: HashSet<u64, GenFxBuildHasher> = HashSet::with_hasher(GenFxBuildHasher);
+    let mut proj_a: Vec<u64> = Vec::new();
+    let mut proj_b_set: HashSet<u64, GenFxBuildHasher> = HashSet::with_hasher(GenFxBuildHasher);
+
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let shared = slot_ov_mask0[i] & slot_ov_mask0[j];
+            if shared == 0 {
+                continue;
+            }
+            // Fast path: check first pattern pair before building projected sets.
+            if (slot_patterns[i][0].bit0 & slot_patterns[j][0].bit0 & shared) == 0 {
+                continue;
+            }
+
+            proj_a_set.clear();
+            proj_a.clear();
+            let mut has_zero_a = false;
+            for p in &slot_patterns[i] {
+                let a = p.bit0 & shared;
+                if a == 0 {
+                    has_zero_a = true;
+                    break;
+                }
+                if proj_a_set.insert(a) {
+                    proj_a.push(a);
+                }
+            }
+            if has_zero_a {
+                continue;
+            }
+
+            proj_b_set.clear();
+            let mut compatible = false;
+            'check_b: for p in &slot_patterns[j] {
+                let b = p.bit0 & shared;
+                if b == 0 {
+                    compatible = true;
+                    break;
+                }
+                if proj_b_set.insert(b) {
+                    for &a in &proj_a {
+                        if (a & b) == 0 {
+                            compatible = true;
+                            break 'check_b;
+                        }
+                    }
+                }
+            }
+            if !compatible {
+                conflicts.push((i + 1, j + 1));
+            }
+        }
+    }
+
+    if conflicts.is_empty() {
+        return None;
+    }
+
+    let shown: Vec<String> = conflicts
+        .iter()
+        .take(6)
+        .map(|(a, b)| format!("P{a} & P{b}"))
+        .collect();
+    let more = if conflicts.len() > 6 {
+        format!(" (+{} more)", conflicts.len() - 6)
+    } else {
+        String::new()
+    };
+    let hint = if require_connected {
+        "Two connected pieces cannot cross inside a 1-voxel-thick plane. Give at least one placement in each crossing pair an inner/adjacent layer so they can pass over/under each other."
+    } else {
+        "Adjust the overlapping placements or relax constraints."
+    };
+    Some(format!(
+        "Incompatible placements: {}{more} have no non-overlapping valid piece shapes under the current constraints. {hint}",
+        shown.join(", ")
+    ))
+}
+
+/// Compute all valid per-slice saw-cut options for a single placement slot, returning
+/// `(slice_choices, product_estimate)`.
+fn build_notchable_slice_choices(
+    max: Int3D,
+    slot_voxels: &[usize],
+    fixed: &[usize],
+    rem: &[usize],
+    options: &GeneratorOptions,
+) -> Result<(Vec<Vec<Vec<usize>>>, usize), String> {
+    let total = VoxelGrid::calc_size(max);
+    let mut bmin = Int3D::new(i16::MAX, i16::MAX, i16::MAX);
+    let mut bmax = Int3D::new(i16::MIN, i16::MIN, i16::MIN);
+    for &off in slot_voxels {
+        let p = xyz_from_offset(max, off);
+        bmin.x = bmin.x.min(p.x);
+        bmin.y = bmin.y.min(p.y);
+        bmin.z = bmin.z.min(p.z);
+        bmax.x = bmax.x.max(p.x);
+        bmax.y = bmax.y.max(p.y);
+        bmax.z = bmax.z.max(p.z);
+    }
+    let dx = bmax.x - bmin.x;
+    let dy = bmax.y - bmin.y;
+    let dz = bmax.z - bmin.z;
+    let long_ax = if dx >= dy && dx >= dz {
+        0usize
+    } else if dy >= dz {
+        1usize
+    } else {
+        2usize
+    };
+    let (t0, t1) = match long_ax {
+        0 => (1usize, 2usize),
+        1 => (0usize, 2usize),
+        _ => (0usize, 1usize),
+    };
+    let coord = |p: Int3D, ax: usize| -> i16 {
+        match ax {
+            0 => p.x,
+            1 => p.y,
+            _ => p.z,
+        }
+    };
+
+    let mut is_rem = vec![false; total];
+    for &off in rem {
+        is_rem[off] = true;
+    }
+
+    let s_lo = match long_ax {
+        0 => bmin.x,
+        1 => bmin.y,
+        _ => bmin.z,
+    };
+    let s_hi = match long_ax {
+        0 => bmax.x,
+        1 => bmax.y,
+        _ => bmax.z,
+    };
+
+    let (fixed_s_min, fixed_s_max) = if fixed.is_empty() {
+        (i16::MAX, i16::MIN)
+    } else {
+        let mut fmin = i16::MAX;
+        let mut fmax = i16::MIN;
+        for &off in fixed {
+            let s = coord(xyz_from_offset(max, off), long_ax);
+            fmin = fmin.min(s);
+            fmax = fmax.max(s);
+        }
+        (fmin, fmax)
+    };
+
+    let mut slice_choices: Vec<Vec<Vec<usize>>> = Vec::new();
+    for s in s_lo..=s_hi {
+        let mut s_vox = Vec::new();
+        let mut s_rem = Vec::new();
+        for &off in slot_voxels {
+            let p = xyz_from_offset(max, off);
+            if coord(p, long_ax) == s {
+                s_vox.push((off, p));
+                if is_rem[off] {
+                    s_rem.push(off);
+                }
+            }
+        }
+        if s_rem.is_empty() {
+            continue;
+        }
+        if s_rem.len() > 128 {
+            return Err(format!(
+                "A placement slice has {} removable overlap voxels (max 128 per slice).",
+                s_rem.len()
+            ));
+        }
+        let mut t0_vals: Vec<i16> = s_vox.iter().map(|&(_, p)| coord(p, t0)).collect();
+        t0_vals.sort_unstable();
+        t0_vals.dedup();
+        let mut t1_vals: Vec<i16> = s_vox.iter().map(|&(_, p)| coord(p, t1)).collect();
+        t1_vals.sort_unstable();
+        t1_vals.dedup();
+
+        let mut cuts: Vec<u128> = Vec::new();
+        let rem_bit = |off: usize| -> Option<usize> { s_rem.iter().position(|&r| r == off) };
+
+        for &face_v1 in &[t1_vals[0], t1_vals[t1_vals.len() - 1]] {
+            let mut mask = 0u128;
+            let iter: Vec<i16> = if face_v1 == t1_vals[0] {
+                t1_vals.clone()
+            } else {
+                t1_vals.iter().copied().rev().collect()
+            };
+            for v1 in iter {
+                let row: Vec<usize> = s_vox
+                    .iter()
+                    .filter(|&&(_, p)| coord(p, t1) == v1)
+                    .map(|&(off, _)| off)
+                    .collect();
+                if row.iter().all(|&o| is_rem[o]) {
+                    for o in row {
+                        if let Some(bi) = rem_bit(o) {
+                            mask |= 1u128 << bi;
+                        }
+                    }
+                    if mask != 0 && !cuts.contains(&mask) {
+                        cuts.push(mask);
+                    }
+                } else {
+                    break;
+                }
+            }
+        }
+        for &face_v0 in &[t0_vals[0], t0_vals[t0_vals.len() - 1]] {
+            let mut mask = 0u128;
+            let iter: Vec<i16> = if face_v0 == t0_vals[0] {
+                t0_vals.clone()
+            } else {
+                t0_vals.iter().copied().rev().collect()
+            };
+            for v0 in iter {
+                let col: Vec<usize> = s_vox
+                    .iter()
+                    .filter(|&&(_, p)| coord(p, t0) == v0)
+                    .map(|&(off, _)| off)
+                    .collect();
+                if col.iter().all(|&o| is_rem[o]) {
+                    for o in col {
+                        if let Some(bi) = rem_bit(o) {
+                            mask |= 1u128 << bi;
+                        }
+                    }
+                    if mask != 0 && !cuts.contains(&mask) {
+                        cuts.push(mask);
+                    }
+                } else {
+                    break;
+                }
+            }
+        }
+
+        let mut valid_miss = vec![0u128];
+        for &c in &cuts {
+            let len = valid_miss.len();
+            for i in 0..len {
+                let m = valid_miss[i] | c;
+                if !valid_miss.contains(&m) {
+                    valid_miss.push(m);
+                }
+            }
+        }
+
+        let slice_has_fixed = s_vox.len() > s_rem.len();
+        let forbid_empty_slice =
+            options.require_connected && !slice_has_fixed && s > fixed_s_min && s < fixed_s_max;
+
+        let mut kept_opts = Vec::with_capacity(valid_miss.len());
+        for miss_mask in valid_miss {
+            let mut kept = Vec::new();
+            for (bi, &off) in s_rem.iter().enumerate() {
+                if (miss_mask & (1u128 << bi)) == 0 {
+                    kept.push(off);
+                }
+            }
+            if forbid_empty_slice && kept.is_empty() {
+                continue;
+            }
+            kept_opts.push(kept);
+        }
+        slice_choices.push(kept_opts);
+    }
+
+    let mut prod_est = 1usize;
+    for sc in &slice_choices {
+        prod_est = prod_est.saturating_mul(sc.len());
+    }
+    Ok((slice_choices, prod_est))
+}
+
+/// Enumerate all valid notchable piece patterns for a slot from its precomputed `slice_choices`.
+fn build_notchable_slot_patterns(
+    max: Int3D,
+    slot_voxels: &[usize],
+    fixed: &[usize],
+    slice_choices: &[Vec<Vec<usize>>],
+    ov_index: &[u32],
+    ov_words: usize,
+    options: &GeneratorOptions,
+) -> Vec<SlotPattern> {
+    let words = ov_words.max(1);
+    let total = VoxelGrid::calc_size(max);
+    let mut prod_est = 1usize;
+    for sc in slice_choices {
+        prod_est = prod_est.saturating_mul(sc.len());
+    }
+    let precompute_ro = prod_est <= 4_096;
+    let mut out = Vec::new();
+    let mut combo_idx = vec![0usize; slice_choices.len()];
+    let mut occ_buf = vec![0u32; total];
+    let mut queue = Vec::with_capacity(slot_voxels.len());
+    let mut stamp = 0u32;
+
+    loop {
+        let mut kept_ov = Vec::new();
+        for (si, &ci) in combo_idx.iter().enumerate() {
+            kept_ov.extend_from_slice(&slice_choices[si][ci]);
+        }
+        let voxel_count = fixed.len() + kept_ov.len();
+        if voxel_count >= options.min_piece_voxels
+            && (!options.require_connected
+                || is_connected_offsets(
+                    max,
+                    fixed,
+                    &kept_ov,
+                    &mut occ_buf,
+                    &mut queue,
+                    &mut stamp,
+                ))
+        {
+            out.push(make_slot_pattern(
+                max,
+                fixed,
+                &kept_ov,
+                ov_index,
+                words,
+                precompute_ro,
+            ));
+        }
+
+        let mut carried = true;
+        for si in (0..slice_choices.len()).rev() {
+            combo_idx[si] += 1;
+            if combo_idx[si] < slice_choices[si].len() {
+                carried = false;
+                break;
+            }
+            combo_idx[si] = 0;
+        }
+        if carried {
+            break;
+        }
+    }
+    out
+}
+
+/// Enumerate all valid general (non-notchable) piece patterns for a slot (`rem.len() <= 16`).
+fn build_general_slot_patterns(
     max: Int3D,
     slot_voxels: &[usize],
     fixed: &[usize],
@@ -1983,231 +2771,15 @@ fn build_slot_patterns(
     ov_index: &[u32],
     ov_words: usize,
     options: &GeneratorOptions,
-) -> Result<Vec<SlotPattern>, String> {
+) -> Vec<SlotPattern> {
     let words = ov_words.max(1);
     let total = VoxelGrid::calc_size(max);
-
-    if options.notchable_only {
-        let mut bmin = Int3D::new(i16::MAX, i16::MAX, i16::MAX);
-        let mut bmax = Int3D::new(i16::MIN, i16::MIN, i16::MIN);
-        for &off in slot_voxels {
-            let p = xyz_from_offset(max, off);
-            bmin.x = bmin.x.min(p.x);
-            bmin.y = bmin.y.min(p.y);
-            bmin.z = bmin.z.min(p.z);
-            bmax.x = bmax.x.max(p.x);
-            bmax.y = bmax.y.max(p.y);
-            bmax.z = bmax.z.max(p.z);
-        }
-        let dx = bmax.x - bmin.x;
-        let dy = bmax.y - bmin.y;
-        let dz = bmax.z - bmin.z;
-        let long_ax = if dx >= dy && dx >= dz {
-            0usize
-        } else if dy >= dz {
-            1usize
-        } else {
-            2usize
-        };
-        let (t0, t1) = match long_ax {
-            0 => (1usize, 2usize),
-            1 => (0usize, 2usize),
-            _ => (0usize, 1usize),
-        };
-        let coord = |p: Int3D, ax: usize| -> i16 {
-            match ax {
-                0 => p.x,
-                1 => p.y,
-                _ => p.z,
-            }
-        };
-
-        let mut is_rem = vec![false; total];
-        for &off in rem {
-            is_rem[off] = true;
-        }
-
-        let s_lo = match long_ax {
-            0 => bmin.x,
-            1 => bmin.y,
-            _ => bmin.z,
-        };
-        let s_hi = match long_ax {
-            0 => bmax.x,
-            1 => bmax.y,
-            _ => bmax.z,
-        };
-
-        let mut slice_choices: Vec<Vec<Vec<usize>>> = Vec::new();
-        for s in s_lo..=s_hi {
-            let mut s_vox = Vec::new();
-            let mut s_rem = Vec::new();
-            for &off in slot_voxels {
-                let p = xyz_from_offset(max, off);
-                if coord(p, long_ax) == s {
-                    s_vox.push((off, p));
-                    if is_rem[off] {
-                        s_rem.push(off);
-                    }
-                }
-            }
-            if s_rem.is_empty() {
-                continue;
-            }
-            let mut t0_vals: Vec<i16> = s_vox.iter().map(|&(_, p)| coord(p, t0)).collect();
-            t0_vals.sort_unstable();
-            t0_vals.dedup();
-            let mut t1_vals: Vec<i16> = s_vox.iter().map(|&(_, p)| coord(p, t1)).collect();
-            t1_vals.sort_unstable();
-            t1_vals.dedup();
-
-            let mut cuts: Vec<u32> = Vec::new();
-            let rem_bit = |off: usize| -> Option<usize> { s_rem.iter().position(|&r| r == off) };
-
-            for &face_v1 in &[t1_vals[0], t1_vals[t1_vals.len() - 1]] {
-                let mut mask = 0u32;
-                let iter: Vec<i16> = if face_v1 == t1_vals[0] {
-                    t1_vals.clone()
-                } else {
-                    t1_vals.iter().copied().rev().collect()
-                };
-                for v1 in iter {
-                    let row: Vec<usize> = s_vox
-                        .iter()
-                        .filter(|&&(_, p)| coord(p, t1) == v1)
-                        .map(|&(off, _)| off)
-                        .collect();
-                    if row.iter().all(|&o| is_rem[o]) {
-                        for o in row {
-                            if let Some(bi) = rem_bit(o) {
-                                mask |= 1u32 << bi;
-                            }
-                        }
-                        if mask != 0 && !cuts.contains(&mask) {
-                            cuts.push(mask);
-                        }
-                    } else {
-                        break;
-                    }
-                }
-            }
-            for &face_v0 in &[t0_vals[0], t0_vals[t0_vals.len() - 1]] {
-                let mut mask = 0u32;
-                let iter: Vec<i16> = if face_v0 == t0_vals[0] {
-                    t0_vals.clone()
-                } else {
-                    t0_vals.iter().copied().rev().collect()
-                };
-                for v0 in iter {
-                    let col: Vec<usize> = s_vox
-                        .iter()
-                        .filter(|&&(_, p)| coord(p, t0) == v0)
-                        .map(|&(off, _)| off)
-                        .collect();
-                    if col.iter().all(|&o| is_rem[o]) {
-                        for o in col {
-                            if let Some(bi) = rem_bit(o) {
-                                mask |= 1u32 << bi;
-                            }
-                        }
-                        if mask != 0 && !cuts.contains(&mask) {
-                            cuts.push(mask);
-                        }
-                    } else {
-                        break;
-                    }
-                }
-            }
-
-            let mut valid_miss = vec![0u32];
-            for &c in &cuts {
-                let len = valid_miss.len();
-                for i in 0..len {
-                    let m = valid_miss[i] | c;
-                    if !valid_miss.contains(&m) {
-                        valid_miss.push(m);
-                    }
-                }
-            }
-
-            let mut kept_opts = Vec::with_capacity(valid_miss.len());
-            for miss_mask in valid_miss {
-                let mut kept = Vec::new();
-                for (bi, &off) in s_rem.iter().enumerate() {
-                    if (miss_mask & (1u32 << bi)) == 0 {
-                        kept.push(off);
-                    }
-                }
-                kept_opts.push(kept);
-            }
-            slice_choices.push(kept_opts);
-        }
-
-        let mut out = Vec::new();
-        let mut prod_est = 1usize;
-        for sc in &slice_choices {
-            prod_est = prod_est.saturating_mul(sc.len());
-            if prod_est > 65_536 {
-                return Err(
-                    "Placement slot has too many notchable combinations (>65,536). Shrink or split the placement."
-                        .to_string(),
-                );
-            }
-        }
-
-        let mut combo_idx = vec![0usize; slice_choices.len()];
-        let mut occ_buf = vec![0u32; total];
-        let mut queue = Vec::with_capacity(slot_voxels.len());
-        let mut stamp = 0u32;
-
-        loop {
-            let mut kept_ov = Vec::new();
-            for (si, &ci) in combo_idx.iter().enumerate() {
-                kept_ov.extend_from_slice(&slice_choices[si][ci]);
-            }
-            let voxel_count = fixed.len() + kept_ov.len();
-            if voxel_count >= options.min_piece_voxels
-                && (!options.require_connected
-                    || is_connected_offsets(
-                        max,
-                        fixed,
-                        &kept_ov,
-                        &mut occ_buf,
-                        &mut queue,
-                        &mut stamp,
-                    ))
-            {
-                out.push(make_slot_pattern(max, fixed, &kept_ov, ov_index, words));
-            }
-
-            let mut carried = true;
-            for si in (0..slice_choices.len()).rev() {
-                combo_idx[si] += 1;
-                if combo_idx[si] < slice_choices[si].len() {
-                    carried = false;
-                    break;
-                }
-                combo_idx[si] = 0;
-            }
-            if carried {
-                break;
-            }
-        }
-        return Ok(out);
-    }
-
-    if rem.len() > 16 {
-        return Err(format!(
-            "A placement slot has {} removable overlap voxels (max 16 with Notchable off). Turn on 'Notchable only' or shrink the overlap.",
-            rem.len()
-        ));
-    }
-
     let mut out = Vec::new();
     let mut occ_buf = vec![0u32; total];
     let mut queue = Vec::with_capacity(slot_voxels.len());
     let mut stamp = 0u32;
     let total_masks = 1usize << rem.len();
+    let precompute_ro = total_masks <= 4_096;
     for mask in 0..total_masks {
         let kept_cnt = mask.count_ones() as usize;
         let voxel_count = fixed.len() + kept_cnt;
@@ -2225,9 +2797,661 @@ fn build_slot_patterns(
         {
             continue;
         }
-        out.push(make_slot_pattern(max, fixed, &kept_ov, ov_index, words));
+        out.push(make_slot_pattern(
+            max,
+            fixed,
+            &kept_ov,
+            ov_index,
+            words,
+            precompute_ro,
+        ));
     }
-    Ok(out)
+    out
+}
+
+fn split_connected_components(max: Int3D, voxels: &[usize], total: usize) -> Vec<Vec<usize>> {
+    if voxels.is_empty() {
+        return Vec::new();
+    }
+    let mut present = vec![false; total];
+    for &off in voxels {
+        present[off] = true;
+    }
+    let mut visited = vec![false; total];
+    let mut comps = Vec::new();
+    let mut q = Vec::new();
+    for &start in voxels {
+        if visited[start] {
+            continue;
+        }
+        visited[start] = true;
+        q.clear();
+        q.push(start);
+        let mut head = 0;
+        while head < q.len() {
+            let cur = q[head];
+            head += 1;
+            let p = xyz_from_offset(max, cur);
+            for &(dx, dy, dz) in &DIRS_6 {
+                let (nx, ny, nz) = (p.x + dx, p.y + dy, p.z + dz);
+                if nx >= 0 && nx < max.x && ny >= 0 && ny < max.y && nz >= 0 && nz < max.z {
+                    let noff = offset_for_max(max, Int3D::new(nx, ny, nz));
+                    if present[noff] && !visited[noff] {
+                        visited[noff] = true;
+                        q.push(noff);
+                    }
+                }
+            }
+        }
+        comps.push(q.clone());
+    }
+    comps
+}
+
+#[inline]
+fn has_adjacent_with_owner(max: Int3D, off: usize, occ: &[u8], owner: u8) -> bool {
+    let p = xyz_from_offset(max, off);
+    for &(dx, dy, dz) in &DIRS_6 {
+        let (nx, ny, nz) = (p.x + dx, p.y + dy, p.z + dz);
+        if nx >= 0 && nx < max.x && ny >= 0 && ny < max.y && nz >= 0 && nz < max.z {
+            let noff = offset_for_max(max, Int3D::new(nx, ny, nz));
+            if occ[noff] == owner {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn try_construct_general(
+    state: &mut ConstructiveState,
+    max: Int3D,
+    slot_count: usize,
+    slot_fixed: &[Vec<usize>],
+    ov_offsets: &[usize],
+    max_empty_ov: usize,
+    options: &GeneratorOptions,
+) -> bool {
+    state.occ.fill(0);
+    for si in 0..slot_count {
+        let id = (si + 1) as u8;
+        state.piece_voxels[si].clear();
+        for &off in &slot_fixed[si] {
+            state.occ[off] = id;
+            state.piece_voxels[si].push(off);
+        }
+    }
+
+    state.rng.shuffle(&mut state.order);
+    let mut dir_order = [0usize, 1, 2, 3, 4, 5];
+
+    for ord_i in 0..slot_count {
+        let si = state.order[ord_i];
+        let id = (si + 1) as u8;
+        let bit = 1u32 << si;
+
+        if options.require_connected {
+            let comps_len = state.fixed_comps[si].len();
+            if comps_len == 0 {
+                // Pick one random unassigned voxel in this slot to seed the piece.
+                let mut chosen = None;
+                let mut seen = 0usize;
+                for &off in &state.slot_voxels[si] {
+                    if state.occ[off] == 0 {
+                        seen += 1;
+                        if (state.rng.next_u64() as usize) % seen == 0 {
+                            chosen = Some(off);
+                        }
+                    }
+                }
+                let Some(seed_off) = chosen else {
+                    return false;
+                };
+                state.occ[seed_off] = id;
+                state.piece_voxels[si].push(seed_off);
+            } else if comps_len > 1 {
+                state.mark_stamp = state.mark_stamp.wrapping_add(1);
+                if state.mark_stamp == 0 {
+                    state.in_cur.fill(0);
+                    state.in_tgt.fill(0);
+                    state.mark_stamp = 1;
+                }
+                let cur_stamp = state.mark_stamp;
+                let mut cur_nodes: Vec<usize> = state.fixed_comps[si][0].clone();
+                for &v in &cur_nodes {
+                    state.in_cur[v] = cur_stamp;
+                }
+
+                for ci in 1..comps_len {
+                    state.mark_stamp = state.mark_stamp.wrapping_add(1);
+                    if state.mark_stamp == 0 {
+                        state.in_cur.fill(0);
+                        state.in_tgt.fill(0);
+                        state.mark_stamp = 1;
+                        for &v in &cur_nodes {
+                            state.in_cur[v] = 1;
+                        }
+                        state.mark_stamp = 2;
+                    }
+                    let tgt_stamp = state.mark_stamp;
+                    for &v in &state.fixed_comps[si][ci] {
+                        state.in_tgt[v] = tgt_stamp;
+                    }
+
+                    state.parent.fill(u32::MAX);
+                    state.bfs_queue.clear();
+                    state.rng.shuffle(&mut cur_nodes);
+                    for &v in &cur_nodes {
+                        state.parent[v] = v as u32;
+                        state.bfs_queue.push(v);
+                    }
+
+                    let mut found: Option<usize> = None;
+                    let mut head = 0usize;
+                    while head < state.bfs_queue.len() && found.is_none() {
+                        let u = state.bfs_queue[head];
+                        head += 1;
+                        let p = xyz_from_offset(max, u);
+                        state.rng.shuffle(&mut dir_order);
+                        for &di in &dir_order {
+                            let (dx, dy, dz) = DIRS_6[di];
+                            let (nx, ny, nz) = (p.x + dx, p.y + dy, p.z + dz);
+                            if nx < 0 || nx >= max.x || ny < 0 || ny >= max.y || nz < 0 || nz >= max.z
+                            {
+                                continue;
+                            }
+                            let nv = offset_for_max(max, Int3D::new(nx, ny, nz));
+                            if (state.slot_membership[nv] & bit) == 0 {
+                                continue;
+                            }
+                            if state.occ[nv] != 0 && state.occ[nv] != id {
+                                continue;
+                            }
+                            if state.parent[nv] != u32::MAX {
+                                continue;
+                            }
+                            state.parent[nv] = u as u32;
+                            if state.in_tgt[nv] == tgt_stamp {
+                                found = Some(nv);
+                                break;
+                            }
+                            state.bfs_queue.push(nv);
+                        }
+                    }
+
+                    let Some(mut v) = found else {
+                        return false;
+                    };
+                    loop {
+                        if state.occ[v] == 0 {
+                            state.occ[v] = id;
+                            state.piece_voxels[si].push(v);
+                        }
+                        if state.in_cur[v] != cur_stamp {
+                            state.in_cur[v] = cur_stamp;
+                            cur_nodes.push(v);
+                        }
+                        let pv = state.parent[v] as usize;
+                        if pv == v {
+                            break;
+                        }
+                        v = pv;
+                    }
+                    for &tv in &state.fixed_comps[si][ci] {
+                        if state.in_cur[tv] != cur_stamp {
+                            state.in_cur[tv] = cur_stamp;
+                            cur_nodes.push(tv);
+                        }
+                    }
+                }
+            }
+
+            // Grow up to a few optional teeth/voxels for shape variety, and ensure min_piece_voxels.
+            let extra_target = if (state.rng.next_u64() & 1) == 0 {
+                (state.rng.next_u64() % 4) as usize
+            } else {
+                0
+            };
+            let target_len = (state.piece_voxels[si].len() + extra_target).max(options.min_piece_voxels);
+            while state.piece_voxels[si].len() < target_len {
+                let mut pick = None;
+                let mut seen = 0usize;
+                for &off in &state.slot_voxels[si] {
+                    if state.occ[off] == 0 && has_adjacent_with_owner(max, off, &state.occ, id) {
+                        seen += 1;
+                        if (state.rng.next_u64() as usize) % seen == 0 {
+                            pick = Some(off);
+                        }
+                    }
+                }
+                if let Some(off) = pick {
+                    state.occ[off] = id;
+                    state.piece_voxels[si].push(off);
+                } else {
+                    break;
+                }
+            }
+            if state.piece_voxels[si].len() < options.min_piece_voxels {
+                return false;
+            }
+        } else {
+            for &off in &state.slot_voxels[si] {
+                if state.occ[off] == 0 && (state.rng.next_u64() % 100) < 35 {
+                    state.occ[off] = id;
+                    state.piece_voxels[si].push(off);
+                }
+            }
+            while state.piece_voxels[si].len() < options.min_piece_voxels {
+                let mut pick = None;
+                for &off in &state.slot_voxels[si] {
+                    if state.occ[off] == 0 {
+                        pick = Some(off);
+                        break;
+                    }
+                }
+                let Some(off) = pick else {
+                    return false;
+                };
+                state.occ[off] = id;
+                state.piece_voxels[si].push(off);
+            }
+        }
+    }
+
+    // Fill any required overlap voxels, then reduce remaining empty voxels to <= max_empty_ov.
+    let mut unassigned: Vec<usize> = Vec::new();
+    let mut req_unassigned: Vec<usize> = Vec::new();
+    for (bi, &off) in ov_offsets.iter().enumerate() {
+        if state.occ[off] == 0 {
+            if state.ov_required[bi] {
+                req_unassigned.push(off);
+            } else {
+                unassigned.push(off);
+            }
+        }
+    }
+
+    let assign_pool = |pool: &mut Vec<usize>,
+                       target_rem: usize,
+                       state: &mut ConstructiveState|
+     -> bool {
+        let mut changed = true;
+        while pool.len() > target_rem && changed {
+            changed = false;
+            state.rng.shuffle(pool);
+            let mut idx = 0;
+            while idx < pool.len() && pool.len() > target_rem {
+                let off = pool[idx];
+                let mask = state.slot_membership[off];
+                let mut pick = None;
+                let mut seen = 0usize;
+                for si in 0..slot_count {
+                    if (mask & (1u32 << si)) == 0 {
+                        continue;
+                    }
+                    let id = (si + 1) as u8;
+                    if !options.require_connected
+                        || has_adjacent_with_owner(max, off, &state.occ, id)
+                    {
+                        seen += 1;
+                        if (state.rng.next_u64() as usize) % seen == 0 {
+                            pick = Some(si);
+                        }
+                    }
+                }
+                if let Some(si) = pick {
+                    state.occ[off] = (si + 1) as u8;
+                    state.piece_voxels[si].push(off);
+                    pool.swap_remove(idx);
+                    changed = true;
+                } else {
+                    idx += 1;
+                }
+            }
+        }
+        pool.len() <= target_rem
+    };
+
+    if !req_unassigned.is_empty() && !assign_pool(&mut req_unassigned, 0, state) {
+        return false;
+    }
+    if unassigned.len() > max_empty_ov && !assign_pool(&mut unassigned, max_empty_ov, state) {
+        return false;
+    }
+    true
+}
+
+#[inline]
+fn slices_touch(max: Int3D, a: &[usize], b: &[usize]) -> bool {
+    for &u in a {
+        let pu = xyz_from_offset(max, u);
+        for &v in b {
+            let pv = xyz_from_offset(max, v);
+            let dist = (pu.x - pv.x).abs() + (pu.y - pv.y).abs() + (pu.z - pv.z).abs();
+            if dist == 1 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn try_construct_notchable(
+    state: &mut ConstructiveState,
+    max: Int3D,
+    slot_count: usize,
+    slot_fixed: &[Vec<usize>],
+    ov_offsets: &[usize],
+    max_empty_ov: usize,
+    options: &GeneratorOptions,
+) -> bool {
+    state.occ.fill(0);
+    for si in 0..slot_count {
+        let id = (si + 1) as u8;
+        state.piece_voxels[si].clear();
+        for &off in &slot_fixed[si] {
+            state.occ[off] = id;
+            state.piece_voxels[si].push(off);
+        }
+    }
+
+    state.rng.shuffle(&mut state.order);
+    let mut chosen_opts: Vec<Vec<usize>> = vec![Vec::new(); slot_count];
+    let mut kept_ov = Vec::new();
+
+    for ord_i in 0..slot_count {
+        let si = state.order[ord_i];
+        let id = (si + 1) as u8;
+        let slices = &state.notchable_slices.as_ref().unwrap()[si];
+        let num_slices = slices.len();
+        if num_slices == 0 {
+            continue;
+        }
+
+        // 1. Collect all non-colliding slice options per slice.
+        let mut fitting: Vec<Vec<usize>> = Vec::with_capacity(num_slices);
+        for slice_opts in slices {
+            let mut f = Vec::new();
+            for (oi, opt) in slice_opts.iter().enumerate() {
+                if opt.iter().all(|&off| state.occ[off] == 0) {
+                    f.push(oi);
+                }
+            }
+            if f.is_empty() {
+                return false;
+            }
+            fitting.push(f);
+        }
+
+        let mut best_picks = vec![0usize; num_slices];
+        let prefer_min = (state.rng.next_u64() % 10) < 8;
+
+        if options.require_connected && num_slices > 1 {
+            // 2. Exact backward reachability DP over consecutive slices so we never walk into a
+            // disconnected dead-end while building thin saw-cut spines.
+            let mut reachable: Vec<Vec<bool>> = fitting
+                .iter()
+                .map(|f| vec![false; f.len()])
+                .collect();
+
+            // Last slice options are reachable if they touch a fixed voxel (when fixed voxels exist).
+            let has_fixed = !slot_fixed[si].is_empty();
+            let mut any_last = false;
+            for (fi, &oi) in fitting[num_slices - 1].iter().enumerate() {
+                let ok = !has_fixed
+                    || slices[num_slices - 1][oi]
+                        .iter()
+                        .any(|&off| has_adjacent_with_owner(max, off, &state.occ, id));
+                reachable[num_slices - 1][fi] = ok;
+                if ok {
+                    any_last = true;
+                }
+            }
+            if !any_last {
+                // Fallback when fixed voxels don't directly touch the last slice.
+                for r in &mut reachable[num_slices - 1] {
+                    *r = true;
+                }
+            }
+
+            for s in (0..num_slices - 1).rev() {
+                for (fi, &oi) in fitting[s].iter().enumerate() {
+                    let opt_a = &slices[s][oi];
+                    let mut ok = false;
+                    for (fj, &oj) in fitting[s + 1].iter().enumerate() {
+                        if reachable[s + 1][fj] && slices_touch(max, opt_a, &slices[s + 1][oj]) {
+                            ok = true;
+                            break;
+                        }
+                    }
+                    reachable[s][fi] = ok;
+                }
+            }
+
+            // 3. Walk forward picking a connected path (strongly favoring thin slices so later
+            // slots have room to cross without colliding).
+            let mut valid_cur: Vec<usize> = Vec::new();
+            kept_ov.clear();
+            for s in 0..num_slices {
+                valid_cur.clear();
+                for (fi, &oi) in fitting[s].iter().enumerate() {
+                    if !reachable[s][fi] {
+                        continue;
+                    }
+                    let opt = &slices[s][oi];
+                    let connects = if s == 0 {
+                        !has_fixed
+                            || opt
+                                .iter()
+                                .any(|&off| has_adjacent_with_owner(max, off, &state.occ, id))
+                    } else {
+                        slices_touch(max, &slices[s - 1][best_picks[s - 1]], opt)
+                    };
+                    if connects {
+                        valid_cur.push(oi);
+                    }
+                }
+                if valid_cur.is_empty() {
+                    // Fallback to any reachable option in this slice if fixed-start assumption differed.
+                    for (fi, &oi) in fitting[s].iter().enumerate() {
+                        if reachable[s][fi] {
+                            valid_cur.push(oi);
+                        }
+                    }
+                }
+                if valid_cur.is_empty() {
+                    return false;
+                }
+
+                let pick_oi = if prefer_min {
+                    let min_sz = valid_cur
+                        .iter()
+                        .map(|&oi| slices[s][oi].len())
+                        .min()
+                        .unwrap_or(0);
+                    // Usually keep a minimal 1-voxel-thick saw-cut slice (leaving room to cross
+                    // and slide); occasionally allow a +1 tooth for interlocking variety.
+                    let max_sz = if (state.rng.next_u64() % 100) < 15 {
+                        min_sz + 1
+                    } else {
+                        min_sz
+                    };
+                    let mut pick = valid_cur[0];
+                    let mut seen = 0usize;
+                    for &oi in &valid_cur {
+                        if slices[s][oi].len() <= max_sz {
+                            seen += 1;
+                            if (state.rng.next_u64() as usize) % seen == 0 {
+                                pick = oi;
+                            }
+                        }
+                    }
+                    pick
+                } else {
+                    valid_cur[(state.rng.next_u64() as usize) % valid_cur.len()]
+                };
+                best_picks[s] = pick_oi;
+                kept_ov.extend_from_slice(&slices[s][pick_oi]);
+            }
+
+            if slot_fixed[si].len() + kept_ov.len() < options.min_piece_voxels
+                || !is_connected_offsets(
+                    max,
+                    &slot_fixed[si],
+                    &kept_ov,
+                    &mut state.occ_buf,
+                    &mut state.conn_queue,
+                    &mut state.conn_stamp,
+                )
+            {
+                return false;
+            }
+        } else {
+            kept_ov.clear();
+            for s in 0..num_slices {
+                let oi = fitting[s][(state.rng.next_u64() as usize) % fitting[s].len()];
+                best_picks[s] = oi;
+                kept_ov.extend_from_slice(&slices[s][oi]);
+            }
+            if slot_fixed[si].len() + kept_ov.len() < options.min_piece_voxels {
+                return false;
+            }
+            if options.require_connected
+                && !is_connected_offsets(
+                    max,
+                    &slot_fixed[si],
+                    &kept_ov,
+                    &mut state.occ_buf,
+                    &mut state.conn_queue,
+                    &mut state.conn_stamp,
+                )
+            {
+                return false;
+            }
+        }
+
+        chosen_opts[si] = best_picks;
+        for &off in &kept_ov {
+            state.occ[off] = id;
+            state.piece_voxels[si].push(off);
+        }
+    }
+
+    // Upgrade slice choices if required voxels are empty or total empty exceeds `max_empty_ov`.
+    let mut unassigned: Vec<usize> = Vec::new();
+    let mut req_unassigned: Vec<usize> = Vec::new();
+    for (bi, &off) in ov_offsets.iter().enumerate() {
+        if state.occ[off] == 0 {
+            if state.ov_required[bi] {
+                req_unassigned.push(off);
+            } else {
+                unassigned.push(off);
+            }
+        }
+    }
+
+    let try_upgrade_for = |target_off: usize,
+                           chosen_opts: &mut [Vec<usize>],
+                           state: &mut ConstructiveState|
+     -> bool {
+        let mask = state.slot_membership[target_off];
+        let mut cands: Vec<(usize, usize, usize)> = Vec::new();
+        for si in 0..slot_count {
+            if (mask & (1u32 << si)) == 0 {
+                continue;
+            }
+            let s_idx = state.notchable_slice_of.as_ref().unwrap()[si][target_off];
+            if s_idx == u16::MAX {
+                continue;
+            }
+            let s = s_idx as usize;
+            let cur_oi = chosen_opts[si][s];
+            let slice_opts = &state.notchable_slices.as_ref().unwrap()[si][s];
+            let cur_opt = &slice_opts[cur_oi];
+            let id = (si + 1) as u8;
+            for (oi, opt) in slice_opts.iter().enumerate() {
+                if oi == cur_oi || opt.len() <= cur_opt.len() || !opt.contains(&target_off) {
+                    continue;
+                }
+                if !cur_opt.iter().all(|v| opt.contains(v)) {
+                    continue;
+                }
+                if opt
+                    .iter()
+                    .all(|&v| state.occ[v] == 0 || state.occ[v] == id)
+                {
+                    cands.push((si, s, oi));
+                }
+            }
+        }
+        if cands.is_empty() {
+            return false;
+        }
+        state.rng.shuffle(&mut cands);
+        for (si, s, new_oi) in cands {
+            let id = (si + 1) as u8;
+            let new_opt = state.notchable_slices.as_ref().unwrap()[si][s][new_oi].clone();
+            let mut added = Vec::new();
+            for &v in &new_opt {
+                if state.occ[v] == 0 {
+                    added.push(v);
+                }
+            }
+            if added.is_empty() {
+                continue;
+            }
+            for &v in &added {
+                state.occ[v] = id;
+                state.piece_voxels[si].push(v);
+            }
+            if !options.require_connected
+                || is_connected_offsets(
+                    max,
+                    &state.piece_voxels[si],
+                    &[],
+                    &mut state.occ_buf,
+                    &mut state.conn_queue,
+                    &mut state.conn_stamp,
+                )
+            {
+                chosen_opts[si][s] = new_oi;
+                return true;
+            }
+            for &v in &added {
+                state.occ[v] = 0;
+            }
+            let new_len = state.piece_voxels[si].len() - added.len();
+            state.piece_voxels[si].truncate(new_len);
+        }
+        false
+    };
+
+    for &off in &req_unassigned {
+        if state.occ[off] == 0 && !try_upgrade_for(off, &mut chosen_opts, state) {
+            return false;
+        }
+    }
+    let mut cur_empty = unassigned.iter().filter(|&&o| state.occ[o] == 0).count();
+    if cur_empty > max_empty_ov {
+        state.rng.shuffle(&mut unassigned);
+        let mut changed = true;
+        while cur_empty > max_empty_ov && changed {
+            changed = false;
+            for &off in &unassigned {
+                if cur_empty <= max_empty_ov {
+                    break;
+                }
+                if state.occ[off] == 0 && try_upgrade_for(off, &mut chosen_opts, state) {
+                    cur_empty = unassigned.iter().filter(|&&o| state.occ[o] == 0).count();
+                    changed = true;
+                }
+            }
+        }
+        if cur_empty > max_empty_ov {
+            return false;
+        }
+    }
+    true
 }
 
 fn is_connected_offsets(
@@ -2372,4 +3596,68 @@ fn canonical_piece_set_key(grid: &VoxelGrid, piece_count: usize) -> Vec<u8> {
         }
     }
     best.unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notchable_limit_is_configurable_and_large_empty_voxels_supported() {
+        // Two perpendicular intersecting 2x2 bars in an 8x6x4 grid:
+        // Bar 1 spans x=0..8, y=2..4, z=1..3 (fixed ends + 4 overlap slices in x=2..6, 9^4 = 6,561 combos).
+        // Bar 2 spans x=2..6, y=0..6, z=1..3 (overlapping Bar 1 across 4x2x2 = 16 voxels).
+        let max = Int3D::new(8, 6, 4);
+        let mut p1 = VoxelGrid::new(max);
+        let mut p2 = VoxelGrid::new(max);
+        let mut res = VoxelGrid::new(max);
+        for x in 0..8 {
+            for y in 2..4 {
+                for z in 1..3 {
+                    p1.set(x, y, z, 1);
+                    res.set(x, y, z, 1);
+                }
+            }
+        }
+        for x in 2..6 {
+            for y in 0..6 {
+                for z in 1..3 {
+                    p2.set(x, y, z, 2);
+                    res.set(x, y, z, 1);
+                }
+            }
+        }
+        let mut puzzle = Puzzle::new();
+        puzzle.result = res;
+        puzzle.placement_volumes = vec![p1, p2];
+
+        // A tight notchable limit should cleanly reject with an informative error.
+        let tight = GeneratorOptions {
+            max_notchable_combinations: 1_000,
+            ..Default::default()
+        };
+        let err = match IncrementalGenerator::new(&puzzle, tight) {
+            Ok(_) => panic!("expected tight notchable limit to fail"),
+            Err(e) => e,
+        };
+        assert!(
+            err.contains("notchable combinations"),
+            "unexpected error: {err}"
+        );
+
+        // Raising max_notchable_combinations (>4,096 exercises lazy RotationOffsets caching)
+        // and max_empty_voxels (>32) succeeds and steps cleanly.
+        let raised = GeneratorOptions {
+            outer_limits: false,
+            allow_empty: true,
+            max_empty_voxels: 64,
+            max_notchable_combinations: 100_000,
+            max_saved: 5,
+            ..Default::default()
+        };
+        let mut gen = IncrementalGenerator::new(&puzzle, raised)
+            .expect("raised notchable limit should initialize");
+        let _ = gen.step_budget(200);
+        assert!(gen.stats.checked > 0);
+    }
 }

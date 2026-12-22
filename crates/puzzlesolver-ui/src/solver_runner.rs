@@ -1,6 +1,6 @@
 use puzzlesolver_core::{
-    AnalysisResult, IncrementalSolver, Puzzle, PuzzleSolution, PuzzleStats, StepStatus,
-    DEFAULT_MAX_SAVED_SOLUTIONS,
+    AnalysisResult, IncrementalSolver, Puzzle, PuzzleSolution, PuzzleStats, SolutionLimits,
+    StepStatus,
 };
 
 pub struct SolverUpdate {
@@ -36,7 +36,7 @@ struct DisasmDone {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl SolverRunner {
-    pub fn start(puzzle: Puzzle) -> Self {
+    pub fn start(puzzle: Puzzle, limits: SolutionLimits) -> Self {
         use std::collections::VecDeque;
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{mpsc, Arc, Condvar, Mutex};
@@ -55,7 +55,7 @@ impl SolverRunner {
 
                 let mut solver = match IncrementalSolver::new(&puzzle) {
                     Ok(s) => s
-                        .with_max_saved_solutions(Some(DEFAULT_MAX_SAVED_SOLUTIONS))
+                        .with_solution_limits(Some(limits))
                         .with_defer_disassembly(use_pool),
                     Err(err) => {
                         let _ = tx.send(SolverUpdate {
@@ -188,10 +188,10 @@ impl SolverRunner {
                 }
                 drop(res_tx);
 
-                let mut collector = puzzlesolver_core::SolutionCollector::new(
+                let mut collector = puzzlesolver_core::SolutionCollector::with_limits(
                     options,
                     piece_count,
-                    Some(DEFAULT_MAX_SAVED_SOLUTIONS),
+                    Some(limits),
                 );
                 let mut agg_move_check: u64 = 0;
                 let mut agg_moved: u64 = 0;
@@ -441,10 +441,10 @@ pub struct SolverRunner {
 
 #[cfg(target_arch = "wasm32")]
 impl SolverRunner {
-    pub fn start(puzzle: Puzzle) -> Self {
+    pub fn start(puzzle: Puzzle, limits: SolutionLimits) -> Self {
         match IncrementalSolver::new(&puzzle) {
             Ok(solver) => Self {
-                solver: Some(solver.with_max_saved_solutions(Some(DEFAULT_MAX_SAVED_SOLUTIONS))),
+                solver: Some(solver.with_solution_limits(Some(limits))),
                 sent_analysis: false,
                 error: None,
                 cancelled: false,

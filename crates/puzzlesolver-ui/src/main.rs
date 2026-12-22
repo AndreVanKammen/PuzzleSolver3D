@@ -4,6 +4,7 @@ mod file_dialog;
 mod generator_runner;
 mod icons;
 mod palette;
+mod preferences;
 mod renderer_3d;
 mod samples;
 mod solver_runner;

@@ -1,0 +1,681 @@
+use puzzlesolver_core::{
+    GeneratorOptions, SolutionLimits, SolveOptions, DEFAULT_MAX_EASIEST_SOLUTIONS,
+    DEFAULT_MAX_HARDEST_SOLUTIONS,
+};
+
+use crate::renderer_3d::{MaterialMode, VoxelRenderOptions};
+use crate::samples::WOOD_TEXTURES;
+
+pub const MAX_SOLUTION_LIMIT: usize = 10_000;
+pub const MAX_GEN_SAVED_LIMIT: usize = 10_000;
+pub const MAX_EMPTY_VOXELS_LIMIT: usize = 10_000;
+pub const MAX_NOTCHABLE_LIMIT: usize = 10_000_000;
+pub const MAX_NON_NOTCHABLE_VOXELS_LIMIT: usize = 256;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SolvingPreferences {
+    pub keep_easiest_solutions: usize,
+    pub keep_hardest_solutions: usize,
+    pub default_options: SolveOptions,
+}
+
+impl Default for SolvingPreferences {
+    fn default() -> Self {
+        Self {
+            keep_easiest_solutions: DEFAULT_MAX_EASIEST_SOLUTIONS,
+            keep_hardest_solutions: DEFAULT_MAX_HARDEST_SOLUTIONS,
+            default_options: SolveOptions::default(),
+        }
+    }
+}
+
+impl SolvingPreferences {
+    pub fn limits(&self) -> SolutionLimits {
+        SolutionLimits::new(self.keep_easiest_solutions, self.keep_hardest_solutions)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GeneratingPreferences {
+    pub outer_limits: bool,
+    pub require_connected: bool,
+    pub disassemble_only: bool,
+    pub notchable_only: bool,
+    pub max_notchable_combinations: usize,
+    pub max_non_notchable_voxels: usize,
+    pub allow_empty: bool,
+    pub max_empty_voxels: usize,
+    pub min_move_level: usize,
+    pub max_saved: usize,
+    pub deduplicate: bool,
+    pub randomized: bool,
+}
+
+impl Default for GeneratingPreferences {
+    fn default() -> Self {
+        Self::from_options(&GeneratorOptions::default())
+    }
+}
+
+impl GeneratingPreferences {
+    pub fn from_options(opts: &GeneratorOptions) -> Self {
+        Self {
+            outer_limits: opts.outer_limits,
+            require_connected: opts.require_connected,
+            disassemble_only: opts.disassemble_only,
+            notchable_only: opts.notchable_only,
+            max_notchable_combinations: opts.max_notchable_combinations,
+            max_non_notchable_voxels: opts.max_non_notchable_voxels,
+            allow_empty: opts.allow_empty,
+            max_empty_voxels: opts.max_empty_voxels,
+            min_move_level: opts.min_move_level,
+            max_saved: opts.max_saved,
+            deduplicate: opts.deduplicate,
+            randomized: opts.randomized,
+        }
+    }
+
+    pub fn apply_to(&self, opts: &mut GeneratorOptions) {
+        opts.outer_limits = self.outer_limits;
+        opts.require_connected = self.require_connected;
+        opts.disassemble_only = self.disassemble_only;
+        opts.notchable_only = self.notchable_only;
+        opts.max_notchable_combinations = self
+            .max_notchable_combinations
+            .clamp(1, MAX_NOTCHABLE_LIMIT);
+        opts.max_non_notchable_voxels = self
+            .max_non_notchable_voxels
+            .clamp(1, MAX_NON_NOTCHABLE_VOXELS_LIMIT);
+        opts.allow_empty = self.allow_empty;
+        opts.max_empty_voxels = self.max_empty_voxels.min(MAX_EMPTY_VOXELS_LIMIT);
+        opts.min_move_level = self.min_move_level.clamp(1, 10);
+        opts.max_saved = self.max_saved.clamp(1, MAX_GEN_SAVED_LIMIT);
+        opts.deduplicate = self.deduplicate;
+        opts.randomized = self.randomized;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewPreferences {
+    pub material: MaterialMode,
+    pub wood_tint_amount: f32,
+    pub show_edges: bool,
+    pub solid_pieces: bool,
+    pub open_amount: f32,
+    pub chamfer_amount: f32,
+    pub checkered: bool,
+    pub shadows: bool,
+    pub show_result_overlay: bool,
+    pub exploded: f32,
+}
+
+impl Default for ViewPreferences {
+    fn default() -> Self {
+        Self::from_render_options(&VoxelRenderOptions::default())
+    }
+}
+
+impl ViewPreferences {
+    pub fn from_render_options(opts: &VoxelRenderOptions) -> Self {
+        Self {
+            material: opts.material,
+            wood_tint_amount: opts.wood_tint_amount,
+            show_edges: opts.show_edges,
+            solid_pieces: opts.solid_pieces,
+            open_amount: opts.open_amount,
+            chamfer_amount: opts.chamfer_amount,
+            checkered: opts.checkered,
+            shadows: opts.shadows,
+            show_result_overlay: opts.show_result_overlay,
+            exploded: opts.exploded,
+        }
+    }
+
+    pub fn apply_to(&self, opts: &mut VoxelRenderOptions) {
+        opts.material = self.material;
+        opts.wood_tint_amount = self.wood_tint_amount.clamp(0.0, 1.0);
+        opts.show_edges = self.show_edges;
+        opts.solid_pieces = self.solid_pieces;
+        opts.open_amount = self.open_amount.clamp(0.0, 1.0);
+        opts.chamfer_amount = self.chamfer_amount.clamp(0.0, 0.16);
+        opts.checkered = self.checkered;
+        opts.shadows = self.shadows;
+        opts.show_result_overlay = self.show_result_overlay;
+        opts.exploded = self.exploded.clamp(0.0, 3.0);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AppPreferences {
+    pub solving: SolvingPreferences,
+    pub generating: GeneratingPreferences,
+    pub view: ViewPreferences,
+}
+
+impl AppPreferences {
+    pub fn clamp_values(&mut self) {
+        self.solving.keep_easiest_solutions =
+            self.solving.keep_easiest_solutions.min(MAX_SOLUTION_LIMIT);
+        self.solving.keep_hardest_solutions =
+            self.solving.keep_hardest_solutions.min(MAX_SOLUTION_LIMIT);
+
+        self.generating.max_notchable_combinations = self
+            .generating
+            .max_notchable_combinations
+            .clamp(1, MAX_NOTCHABLE_LIMIT);
+        self.generating.max_non_notchable_voxels = self
+            .generating
+            .max_non_notchable_voxels
+            .clamp(1, MAX_NON_NOTCHABLE_VOXELS_LIMIT);
+        self.generating.max_empty_voxels =
+            self.generating.max_empty_voxels.min(MAX_EMPTY_VOXELS_LIMIT);
+        self.generating.min_move_level = self.generating.min_move_level.clamp(1, 10);
+        self.generating.max_saved = self.generating.max_saved.clamp(1, MAX_GEN_SAVED_LIMIT);
+
+        if let MaterialMode::Wood(idx) = self.view.material {
+            if idx >= WOOD_TEXTURES.len() {
+                self.view.material = MaterialMode::WoodPerPiece;
+            }
+        }
+        self.view.wood_tint_amount = sanitize_f32(self.view.wood_tint_amount, 0.0, 0.0, 1.0);
+        self.view.open_amount = sanitize_f32(self.view.open_amount, 0.03, 0.0, 1.0);
+        self.view.chamfer_amount = sanitize_f32(self.view.chamfer_amount, 0.03, 0.0, 0.16);
+        self.view.exploded = sanitize_f32(self.view.exploded, 0.0, 0.0, 3.0);
+    }
+
+    pub fn to_ini_string(&self) -> String {
+        let mut out = String::with_capacity(1024);
+        out.push_str("# PuzzleSolver 3D Preferences\n\n");
+
+        out.push_str("[solving]\n");
+        out.push_str(&format!(
+            "keep_easiest_solutions = {}\n",
+            self.solving.keep_easiest_solutions
+        ));
+        out.push_str(&format!(
+            "keep_hardest_solutions = {}\n",
+            self.solving.keep_hardest_solutions
+        ));
+        out.push_str(&format!(
+            "save_solutions = {}\n",
+            self.solving.default_options.save_solutions
+        ));
+        out.push_str(&format!(
+            "disassemble = {}\n",
+            self.solving.default_options.disassemble
+        ));
+        out.push_str(&format!(
+            "outer_limits = {}\n",
+            self.solving.default_options.outer_limits
+        ));
+        out.push_str(&format!(
+            "allow_doubles = {}\n",
+            self.solving.default_options.allow_doubles
+        ));
+
+        out.push_str("\n[generating]\n");
+        out.push_str(&format!(
+            "outer_limits = {}\n",
+            self.generating.outer_limits
+        ));
+        out.push_str(&format!(
+            "require_connected = {}\n",
+            self.generating.require_connected
+        ));
+        out.push_str(&format!(
+            "disassemble_only = {}\n",
+            self.generating.disassemble_only
+        ));
+        out.push_str(&format!(
+            "notchable_only = {}\n",
+            self.generating.notchable_only
+        ));
+        out.push_str(&format!(
+            "max_notchable_combinations = {}\n",
+            self.generating.max_notchable_combinations
+        ));
+        out.push_str(&format!(
+            "max_non_notchable_voxels = {}\n",
+            self.generating.max_non_notchable_voxels
+        ));
+        out.push_str(&format!("allow_empty = {}\n", self.generating.allow_empty));
+        out.push_str(&format!(
+            "max_empty_voxels = {}\n",
+            self.generating.max_empty_voxels
+        ));
+        out.push_str(&format!(
+            "min_move_level = {}\n",
+            self.generating.min_move_level
+        ));
+        out.push_str(&format!("max_saved = {}\n", self.generating.max_saved));
+        out.push_str(&format!("deduplicate = {}\n", self.generating.deduplicate));
+        out.push_str(&format!("randomized = {}\n", self.generating.randomized));
+
+        out.push_str("\n[view]\n");
+        out.push_str(&format!(
+            "material = {}\n",
+            format_material(self.view.material)
+        ));
+        out.push_str(&format!(
+            "wood_tint_amount = {:.4}\n",
+            self.view.wood_tint_amount
+        ));
+        out.push_str(&format!("show_edges = {}\n", self.view.show_edges));
+        out.push_str(&format!("solid_pieces = {}\n", self.view.solid_pieces));
+        out.push_str(&format!("open_amount = {:.4}\n", self.view.open_amount));
+        out.push_str(&format!(
+            "chamfer_amount = {:.4}\n",
+            self.view.chamfer_amount
+        ));
+        out.push_str(&format!("checkered = {}\n", self.view.checkered));
+        out.push_str(&format!("shadows = {}\n", self.view.shadows));
+        out.push_str(&format!(
+            "show_result_overlay = {}\n",
+            self.view.show_result_overlay
+        ));
+        out.push_str(&format!("exploded = {:.4}\n", self.view.exploded));
+        out
+    }
+
+    pub fn from_ini_str(input: &str) -> Self {
+        let mut prefs = Self::default();
+        let mut section = "";
+
+        for raw_line in input.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+                continue;
+            }
+            if line.starts_with('[') && line.ends_with(']') {
+                section = line[1..line.len() - 1].trim();
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let key = k.trim();
+            let val = v.trim();
+
+            match section {
+                "solving" => match key {
+                    "keep_easiest_solutions" => {
+                        if let Ok(n) = val.parse::<usize>() {
+                            prefs.solving.keep_easiest_solutions = n;
+                        }
+                    }
+                    "keep_hardest_solutions" => {
+                        if let Ok(n) = val.parse::<usize>() {
+                            prefs.solving.keep_hardest_solutions = n;
+                        }
+                    }
+                    "save_solutions" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.solving.default_options.save_solutions = b;
+                        }
+                    }
+                    "disassemble" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.solving.default_options.disassemble = b;
+                        }
+                    }
+                    "outer_limits" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.solving.default_options.outer_limits = b;
+                        }
+                    }
+                    "allow_doubles" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.solving.default_options.allow_doubles = b;
+                        }
+                    }
+                    _ => {}
+                },
+                "generating" => match key {
+                    "outer_limits" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.generating.outer_limits = b;
+                        }
+                    }
+                    "require_connected" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.generating.require_connected = b;
+                        }
+                    }
+                    "disassemble_only" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.generating.disassemble_only = b;
+                        }
+                    }
+                    "notchable_only" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.generating.notchable_only = b;
+                        }
+                    }
+                    "max_notchable_combinations" => {
+                        if let Ok(n) = val.parse::<usize>() {
+                            prefs.generating.max_notchable_combinations = n;
+                        }
+                    }
+                    "max_non_notchable_voxels" => {
+                        if let Ok(n) = val.parse::<usize>() {
+                            prefs.generating.max_non_notchable_voxels = n;
+                        }
+                    }
+                    "allow_empty" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.generating.allow_empty = b;
+                        }
+                    }
+                    "max_empty_voxels" => {
+                        if let Ok(n) = val.parse::<usize>() {
+                            prefs.generating.max_empty_voxels = n;
+                        }
+                    }
+                    "min_move_level" => {
+                        if let Ok(n) = val.parse::<usize>() {
+                            prefs.generating.min_move_level = n;
+                        }
+                    }
+                    "max_saved" => {
+                        if let Ok(n) = val.parse::<usize>() {
+                            prefs.generating.max_saved = n;
+                        }
+                    }
+                    "deduplicate" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.generating.deduplicate = b;
+                        }
+                    }
+                    "randomized" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.generating.randomized = b;
+                        }
+                    }
+                    _ => {}
+                },
+                "view" => match key {
+                    "material" => {
+                        if let Some(m) = parse_material(val) {
+                            prefs.view.material = m;
+                        }
+                    }
+                    "wood_tint_amount" => {
+                        if let Ok(f) = val.parse::<f32>() {
+                            prefs.view.wood_tint_amount = f;
+                        }
+                    }
+                    "show_edges" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.view.show_edges = b;
+                        }
+                    }
+                    "solid_pieces" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.view.solid_pieces = b;
+                        }
+                    }
+                    "open_amount" => {
+                        if let Ok(f) = val.parse::<f32>() {
+                            prefs.view.open_amount = f;
+                        }
+                    }
+                    "chamfer_amount" => {
+                        if let Ok(f) = val.parse::<f32>() {
+                            prefs.view.chamfer_amount = f;
+                        }
+                    }
+                    "checkered" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.view.checkered = b;
+                        }
+                    }
+                    "shadows" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.view.shadows = b;
+                        }
+                    }
+                    "show_result_overlay" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.view.show_result_overlay = b;
+                        }
+                    }
+                    "exploded" => {
+                        if let Ok(f) = val.parse::<f32>() {
+                            prefs.view.exploded = f;
+                        }
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+
+        prefs.clamp_values();
+        prefs
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn load() -> Self {
+        let Some(path) = native_config_path() else {
+            return Self::default();
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(contents) => Self::from_ini_str(&contents),
+            Err(_) => Self::default(),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn save(&self) -> Result<(), String> {
+        let mut copy = self.clone();
+        copy.clamp_values();
+        let path = native_config_path()
+            .ok_or_else(|| "Could not determine local configuration directory".to_string())?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create config directory: {e}"))?;
+        }
+        std::fs::write(&path, copy.to_ini_string())
+            .map_err(|e| format!("Failed to write {}: {e}", path.display()))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn load() -> Self {
+        let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) else {
+            return Self::default();
+        };
+        match storage.get_item(WEB_STORAGE_KEY) {
+            Ok(Some(contents)) => Self::from_ini_str(&contents),
+            _ => Self::default(),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn save(&self) -> Result<(), String> {
+        let mut copy = self.clone();
+        copy.clamp_values();
+        let storage = web_sys::window()
+            .and_then(|w| w.local_storage().ok().flatten())
+            .ok_or_else(|| "Browser localStorage is unavailable".to_string())?;
+        storage
+            .set_item(WEB_STORAGE_KEY, &copy.to_ini_string())
+            .map_err(|e| format!("Failed to save to localStorage: {e:?}"))
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+const WEB_STORAGE_KEY: &str = "puzzlesolver3d.preferences";
+
+#[cfg(not(target_arch = "wasm32"))]
+fn native_config_path() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+
+    #[cfg(target_os = "windows")]
+    {
+        let base = std::env::var_os("APPDATA")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))?;
+        Some(base.join("puzzlesolver-3d").join("preferences.ini"))
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var_os("HOME").map(PathBuf::from)?;
+        Some(
+            home.join("Library")
+                .join("Application Support")
+                .join("puzzlesolver-3d")
+                .join("preferences.ini"),
+        )
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        Some(base.join("puzzlesolver-3d").join("preferences.ini"))
+    }
+}
+
+fn sanitize_f32(val: f32, default: f32, min: f32, max: f32) -> f32 {
+    if val.is_finite() {
+        val.clamp(min, max)
+    } else {
+        default
+    }
+}
+
+fn parse_bool(s: &str) -> Option<bool> {
+    match s.to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" => Some(true),
+        "false" | "0" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+fn format_material(mode: MaterialMode) -> String {
+    match mode {
+        MaterialMode::SolidColors => "solid".to_string(),
+        MaterialMode::WoodPerPiece => "mixed_wood".to_string(),
+        MaterialMode::Wood(idx) => {
+            if let Some(tex) = WOOD_TEXTURES.get(idx) {
+                format!("wood:{}", tex.name)
+            } else {
+                "mixed_wood".to_string()
+            }
+        }
+    }
+}
+
+fn parse_material(s: &str) -> Option<MaterialMode> {
+    if s.eq_ignore_ascii_case("solid") {
+        return Some(MaterialMode::SolidColors);
+    }
+    if s.eq_ignore_ascii_case("mixed_wood") {
+        return Some(MaterialMode::WoodPerPiece);
+    }
+    if let Some(rest) = s.strip_prefix("wood:") {
+        if let Some(idx) = WOOD_TEXTURES
+            .iter()
+            .position(|t| t.name.eq_ignore_ascii_case(rest))
+        {
+            return Some(MaterialMode::Wood(idx));
+        }
+        if let Ok(idx) = rest.parse::<usize>() {
+            if idx < WOOD_TEXTURES.len() {
+                return Some(MaterialMode::Wood(idx));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preferences_roundtrip_all_sections() {
+        let mut prefs = AppPreferences::default();
+        prefs.solving.keep_easiest_solutions = 25;
+        prefs.solving.keep_hardest_solutions = 75;
+        prefs.solving.default_options.outer_limits = false;
+        prefs.solving.default_options.allow_doubles = true;
+
+        prefs.generating.notchable_only = false;
+        prefs.generating.max_notchable_combinations = 500_000;
+        prefs.generating.max_non_notchable_voxels = 32;
+        prefs.generating.allow_empty = true;
+        prefs.generating.max_empty_voxels = 128;
+        prefs.generating.min_move_level = 4;
+        prefs.generating.max_saved = 250;
+        prefs.generating.randomized = true;
+
+        prefs.view.material = MaterialMode::Wood(2);
+        prefs.view.wood_tint_amount = 0.35;
+        prefs.view.show_edges = true;
+        prefs.view.solid_pieces = false;
+        prefs.view.open_amount = 0.25;
+        prefs.view.chamfer_amount = 0.08;
+        prefs.view.checkered = true;
+        prefs.view.shadows = false;
+        prefs.view.show_result_overlay = true;
+        prefs.view.exploded = 1.25;
+
+        let encoded = prefs.to_ini_string();
+        let decoded = AppPreferences::from_ini_str(&encoded);
+        assert_eq!(decoded.solving, prefs.solving);
+        assert_eq!(decoded.generating, prefs.generating);
+        assert_eq!(decoded.view.material, prefs.view.material);
+        assert!((decoded.view.wood_tint_amount - prefs.view.wood_tint_amount).abs() < 1e-3);
+        assert_eq!(decoded.view.show_edges, prefs.view.show_edges);
+        assert_eq!(decoded.view.solid_pieces, prefs.view.solid_pieces);
+        assert!((decoded.view.open_amount - prefs.view.open_amount).abs() < 1e-3);
+        assert!((decoded.view.chamfer_amount - prefs.view.chamfer_amount).abs() < 1e-3);
+        assert_eq!(decoded.view.checkered, prefs.view.checkered);
+        assert_eq!(decoded.view.shadows, prefs.view.shadows);
+        assert_eq!(decoded.view.show_result_overlay, prefs.view.show_result_overlay);
+        assert!((decoded.view.exploded - prefs.view.exploded).abs() < 1e-3);
+    }
+
+    #[test]
+    fn preferences_invalid_values_clamp_and_fallback() {
+        let raw = "
+            [solving]
+            keep_easiest_solutions = 999999
+            keep_hardest_solutions = not_a_number
+            [generating]
+            min_move_level = 0
+            max_notchable_combinations = 0
+            max_non_notchable_voxels = 999
+            max_empty_voxels = 99999
+            max_saved = 0
+            [view]
+            material = wood:UnknownWood
+            wood_tint_amount = NaN
+            chamfer_amount = 9.0
+            exploded = -2.0
+        ";
+        let prefs = AppPreferences::from_ini_str(raw);
+        assert_eq!(prefs.solving.keep_easiest_solutions, MAX_SOLUTION_LIMIT);
+        assert_eq!(
+            prefs.solving.keep_hardest_solutions,
+            DEFAULT_MAX_HARDEST_SOLUTIONS
+        );
+        assert_eq!(prefs.generating.min_move_level, 1);
+        assert_eq!(prefs.generating.max_notchable_combinations, 1);
+        assert_eq!(
+            prefs.generating.max_non_notchable_voxels,
+            MAX_NON_NOTCHABLE_VOXELS_LIMIT
+        );
+        assert_eq!(prefs.generating.max_empty_voxels, MAX_EMPTY_VOXELS_LIMIT);
+        assert_eq!(prefs.generating.max_saved, 1);
+        assert_eq!(prefs.view.material, MaterialMode::WoodPerPiece);
+        assert_eq!(prefs.view.wood_tint_amount, 0.0);
+        assert!((prefs.view.chamfer_amount - 0.16).abs() < 1e-6);
+        assert_eq!(prefs.view.exploded, 0.0);
+    }
+}

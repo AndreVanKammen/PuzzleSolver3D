@@ -39,4 +39,4 @@ Rust workspace (native + `wasm32-unknown-unknown`) ported from a legacy Delphi 5
 - Native UI check/run: `cargo check -p puzzlesolver-ui` / `cargo run --release -p puzzlesolver-ui`
 - Wasm32 check: `cargo check -p puzzlesolver-ui --target wasm32-unknown-unknown`
 - Web bundle: `cd crates/puzzlesolver-ui && trunk build --release`
-- Website deploy: `rsync -avz --exclude='.trunk-lock' dist/ andre@192.168.1.20:/var/www/puzzle.kmn.info/html/`
+- Website deploy: `rsync -avz --exclude='.trunk-lock' dist/ andre@192.168.1.20:/var/www/puzzle.kmn.info/html/` (uses `ksshaskpass`; do not pass `BatchMode=yes`)

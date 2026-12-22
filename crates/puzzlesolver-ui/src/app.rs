@@ -79,6 +79,8 @@ const INFO_GEN_VERIFY_MIN_LEVEL: &str =
     "Minimum first-piece level at which the full assembly solver runs to check uniqueness (keeps low-level generation fast).";
 const INFO_GEN_REJECT_EASIER: &str =
     "Skip saving puzzles that have an easier alternative assembly. Turn off to keep them tagged with their lowest level so you can inspect or refine them with 'Make unique'.";
+const INFO_GEN_AUTO_REFINE: &str =
+    "When a high-level candidate has easier assemblies, automatically run critical-path analysis during generation and test small 1–2 voxel edits on non-critical voxels to eliminate easier solutions before saving.";
 const INFO_GEN_CHECK_UNIQUE_BTN: &str =
     "Run the unrestricted assembly solver and critical-path analysis on the selected generated puzzle to see if its high-level assembly is unique or has easier solutions.";
 const INFO_GEN_MAKE_UNIQUE_BTN: &str =
@@ -2356,6 +2358,13 @@ impl PuzzleSolverApp {
                     INFO_GEN_REJECT_EASIER,
                     compact,
                 );
+                checkbox_row_info(
+                    ui,
+                    &mut self.gen_options.auto_refine_unique,
+                    "Auto-refine easier to unique",
+                    INFO_GEN_AUTO_REFINE,
+                    compact,
+                );
             }
         });
 
@@ -2401,12 +2410,22 @@ impl PuzzleSolverApp {
             ),
         ];
         if self.gen_options.verify_unique || self.gen_stats.uniqueness_checked > 0 {
-            rows.push((
-                "Verified unique:",
+            let v_str = if self.gen_stats.uniqueness_refined > 0 {
+                format!(
+                    "{} ok ({} refined) / {} checked",
+                    self.gen_stats.unique_verified,
+                    self.gen_stats.uniqueness_refined,
+                    self.gen_stats.uniqueness_checked
+                )
+            } else {
                 format!(
                     "{} ok / {} checked",
                     self.gen_stats.unique_verified, self.gen_stats.uniqueness_checked
-                ),
+                )
+            };
+            rows.push((
+                "Verified unique:",
+                v_str,
                 self.gen_stats.unique_verified > 0,
                 Some(INFO_GEN_VERIFY_UNIQUE),
             ));
@@ -3740,6 +3759,13 @@ impl PuzzleSolverApp {
                         &mut self.prefs_draft.generating.reject_easier_solutions,
                         "Only keep unique / no easier",
                         INFO_GEN_REJECT_EASIER,
+                        compact,
+                    );
+                    checkbox_row_info(
+                        ui,
+                        &mut self.prefs_draft.generating.auto_refine_unique,
+                        "Auto-refine easier to unique",
+                        INFO_GEN_AUTO_REFINE,
                         compact,
                     );
                 }

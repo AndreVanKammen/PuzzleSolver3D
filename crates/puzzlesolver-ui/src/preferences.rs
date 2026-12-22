@@ -56,6 +56,7 @@ pub struct GeneratingPreferences {
     pub verify_unique: bool,
     pub verify_unique_min_level: usize,
     pub reject_easier_solutions: bool,
+    pub auto_refine_unique: bool,
     pub max_threads: usize,
     pub deduplicate: bool,
     pub randomized: bool,
@@ -84,6 +85,7 @@ impl GeneratingPreferences {
             verify_unique: opts.verify_unique,
             verify_unique_min_level: opts.verify_unique_min_level,
             reject_easier_solutions: opts.reject_easier_solutions,
+            auto_refine_unique: opts.auto_refine_unique,
             max_threads: DEFAULT_MAX_THREADS,
             deduplicate: opts.deduplicate,
             randomized: opts.randomized,
@@ -111,6 +113,7 @@ impl GeneratingPreferences {
         opts.verify_unique = self.verify_unique;
         opts.verify_unique_min_level = self.verify_unique_min_level.clamp(1, 20);
         opts.reject_easier_solutions = self.reject_easier_solutions;
+        opts.auto_refine_unique = self.auto_refine_unique;
         opts.deduplicate = self.deduplicate;
         opts.randomized = self.randomized;
     }
@@ -294,6 +297,10 @@ impl AppPreferences {
             "reject_easier_solutions = {}\n",
             self.generating.reject_easier_solutions
         ));
+        out.push_str(&format!(
+            "auto_refine_unique = {}\n",
+            self.generating.auto_refine_unique
+        ));
         out.push_str(&format!("max_threads = {}\n", self.generating.max_threads));
         out.push_str(&format!("deduplicate = {}\n", self.generating.deduplicate));
         out.push_str(&format!("randomized = {}\n", self.generating.randomized));
@@ -451,6 +458,11 @@ impl AppPreferences {
                     "reject_easier_solutions" => {
                         if let Some(b) = parse_bool(val) {
                             prefs.generating.reject_easier_solutions = b;
+                        }
+                    }
+                    "auto_refine_unique" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.generating.auto_refine_unique = b;
                         }
                     }
                     "max_threads" => {
@@ -695,6 +707,7 @@ mod tests {
         prefs.generating.verify_unique = true;
         prefs.generating.verify_unique_min_level = 6;
         prefs.generating.reject_easier_solutions = false;
+        prefs.generating.auto_refine_unique = true;
         prefs.generating.max_threads = 8;
         prefs.generating.randomized = true;
 

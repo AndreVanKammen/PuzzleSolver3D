@@ -36,7 +36,7 @@ struct DisasmDone {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl SolverRunner {
-    pub fn start(puzzle: Puzzle, limits: SolutionLimits) -> Self {
+    pub fn start(puzzle: Puzzle, limits: SolutionLimits, max_threads: usize) -> Self {
         use std::collections::VecDeque;
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{mpsc, Arc, Condvar, Mutex};
@@ -124,9 +124,10 @@ impl SolverRunner {
                 }
 
                 // Parallel disassembly worker pool (leave 1 thread free for UI responsiveness).
+                let thread_cap = max_threads.clamp(1, 256);
                 let num_workers = std::thread::available_parallelism()
-                    .map(|n| n.get().saturating_sub(1).clamp(1, 32))
-                    .unwrap_or(4);
+                    .map(|n| n.get().saturating_sub(1).clamp(1, thread_cap))
+                    .unwrap_or_else(|_| 4.min(thread_cap));
                 let queue_cap = num_workers * 32;
 
                 let analysis_shared = Arc::new(solver.analysis.clone());
@@ -441,7 +442,7 @@ pub struct SolverRunner {
 
 #[cfg(target_arch = "wasm32")]
 impl SolverRunner {
-    pub fn start(puzzle: Puzzle, limits: SolutionLimits) -> Self {
+    pub fn start(puzzle: Puzzle, limits: SolutionLimits, _max_threads: usize) -> Self {
         match IncrementalSolver::new(&puzzle) {
             Ok(solver) => Self {
                 solver: Some(solver.with_solution_limits(Some(limits))),

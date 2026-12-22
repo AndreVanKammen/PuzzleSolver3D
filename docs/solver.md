@@ -12,7 +12,7 @@ Location: `crates/puzzlesolver-core/src/{types.rs, analysis.rs, solver.rs}`, dri
 - `Disassembler` / `DisassemblyWorker` (`solver.rs`): reusable per-thread BFS disassembly solver holding cleared/reused frontier & visited buffers to eliminate repeated allocations.
 - `SolutionCollector` (`solver.rs`): deduplicates solutions across all **48 octahedral symmetries** (24 proper + 24 mirrored) and piece relabelings using an `O(1)` canonical `HashSet<Box<[u8]>, FxBuildHasher>`. Optionally caps saved solutions via `SolutionLimits` to the `easiest` fewest-move and `hardest` most-move results (default `DEFAULT_MAX_EASIEST_SOLUTIONS = 50` + `DEFAULT_MAX_HARDEST_SOLUTIONS = 50`, sorted ascending by `(shifts.len(), first_piece_shift_level)` with no duplicates across buckets) while continuing to count all unique solutions in `stats.solutions_disassembled`.
 - `SolverRunner` (`solver_runner.rs`):
-  - Native: background assembly producer thread pushing `AssemblyCandidate`s into a bounded `VecDeque` (`DisasmQueue`) drained by a multi-thread `DisassemblyWorker` pool; results flow back via `mpsc` channel. Uses assembly-only fast path when `!options.disassemble`.
+  - Native: background assembly producer thread pushing `AssemblyCandidate`s into a bounded `VecDeque` (`DisasmQueue`) drained by a multi-thread `DisassemblyWorker` pool (capped by the Preferences `max_threads` setting, default `32`, leaving 1 core free for UI responsiveness); results flow back via `mpsc` channel. Uses assembly-only fast path when `!options.disassemble`.
   - Web (`wasm32`): single-threaded incremental stepping per animation frame.
 
 ## Solving Algorithms

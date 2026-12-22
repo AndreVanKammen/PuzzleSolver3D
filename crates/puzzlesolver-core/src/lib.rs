@@ -10,6 +10,7 @@ pub use analysis::{
 pub use generator::{
     extract_pieces_from_solution, first_piece_shift_level, GeneratorOptions, GeneratorStats,
     IncrementalGenerator, DEFAULT_MAX_NON_NOTCHABLE_VOXELS, DEFAULT_MAX_NOTCHABLE_COMBINATIONS,
+    DEFAULT_MAX_SAMPLE_ATTEMPTS,
 };
 pub use solver::{
     disassemble_solution, solution_difficulty_key, solve_puzzle, AssemblyCandidate,

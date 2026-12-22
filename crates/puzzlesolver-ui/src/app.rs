@@ -682,25 +682,7 @@ impl PuzzleSolverApp {
                 } else {
                     Int3D::new(6, 6, 6)
                 };
-                // Combine all other placement volumes into a subtle raster overlay so overlap
-                // regions stand out clearly in 3D while editing the selected slot.
-                let mut others = VoxelGrid::new(res_max);
-                let mut any_other = false;
-                for (i, pv) in self.puzzle.placement_volumes.iter().enumerate() {
-                    if i == self.selected_placement || pv.max != res_max {
-                        continue;
-                    }
-                    for (dst, &src) in others.data.iter_mut().zip(pv.data.iter()) {
-                        if src != 0 {
-                            *dst = 1;
-                            any_other = true;
-                        }
-                    }
-                }
-                if any_other {
-                    opts.show_result_overlay = true;
-                    result_overlay = Some(others);
-                } else if self.puzzle.result.count_nonzero() > 0 {
+                if self.puzzle.result.count_nonzero() > 0 {
                     opts.show_result_overlay = true;
                     result_overlay = Some(self.puzzle.result.clone());
                 } else {
@@ -1398,7 +1380,7 @@ impl PuzzleSolverApp {
         if let Some(piece) = self.puzzle.pieces.get_mut(idx) {
             let color = (idx + 1) as u8;
             self.editor
-                .show(ui, &self.icons, piece, color, editable, true);
+                .show(ui, &self.icons, piece, color, editable, true, None);
             self.commit_editor_undo(UndoSlot::Piece(idx));
             if is_mobile && editable {
                 self.show_mobile_undo_redo_row(ui);
@@ -1679,8 +1661,12 @@ impl PuzzleSolverApp {
                 *pv = pv.resized(target_max);
             }
             let color = (idx + 1) as u8;
+            let result_mask = (self.puzzle.result.max.x > 0
+                && self.puzzle.result.max.y > 0
+                && self.puzzle.result.max.z > 0)
+                .then_some(&self.puzzle.result);
             self.editor
-                .show(ui, &self.icons, pv, color, editable, false);
+                .show(ui, &self.icons, pv, color, editable, false, result_mask);
             self.commit_editor_undo(UndoSlot::Placement(idx));
             if is_mobile && editable {
                 self.show_mobile_undo_redo_row(ui);
@@ -1753,6 +1739,7 @@ impl PuzzleSolverApp {
                     1,
                     editable,
                     true,
+                    None,
                 );
                 if self.puzzle.result.max != prev_max {
                     self.puzzle.sync_placement_dims();
@@ -1768,6 +1755,7 @@ impl PuzzleSolverApp {
                     2,
                     editable,
                     false,
+                    None,
                 ) {
                     self.puzzle.edge_edited = true;
                 }

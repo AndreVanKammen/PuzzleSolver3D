@@ -1,3 +1,5 @@
+#[cfg(not(target_arch = "wasm32"))]
+use puzzlesolver_core::first_piece_shift_level;
 use puzzlesolver_core::{
     GeneratorOptions, GeneratorStats, IncrementalGenerator, Puzzle, PuzzleSolution, StepStatus,
 };
@@ -18,10 +20,102 @@ pub struct GeneratorRunner {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+struct WorkerMsg {
+    stats: GeneratorStats,
+    solutions: Vec<PuzzleSolution>,
+    progress_units: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[inline]
+fn pack_rank(rank: (usize, usize)) -> u64 {
+    ((rank.0 as u64) << 32) | ((rank.1 as u64) & 0xFFFF_FFFF)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[inline]
+fn unpack_rank(v: u64) -> (usize, usize) {
+    ((v >> 32) as usize, (v & 0xFFFF_FFFF) as usize)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn merge_worker_stats(dst: &mut GeneratorStats, src: &GeneratorStats) {
+    dst.checked += src.checked;
+    dst.pruned += src.pruned;
+    dst.valid_connected += src.valid_connected;
+    dst.valid_disassemblable += src.valid_disassemblable;
+    dst.unique_disassemblable += src.unique_disassemblable;
+    dst.duplicates_skipped += src.duplicates_skipped;
+    dst.best_level = dst.best_level.max(src.best_level);
+    dst.best_moves = dst.best_moves.max(src.best_moves);
+    for i in 0..16 {
+        dst.level_counts[i] += src.level_counts[i];
+    }
+    for i in 0..33 {
+        dst.hole_counts[i] += src.hole_counts[i];
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn merge_worker_solutions(
+    dst: &mut Vec<(PuzzleSolution, Option<Vec<u8>>)>,
+    incoming: Vec<PuzzleSolution>,
+    cap: usize,
+    dedup_probe: Option<&IncrementalGenerator>,
+    global_min_rank: &std::sync::atomic::AtomicU64,
+) -> bool {
+    use std::sync::atomic::Ordering;
+
+    if incoming.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    for sol in incoming {
+        let rank = (first_piece_shift_level(&sol), sol.shifts.len());
+        // Fast-reject before computing expensive canonical dedup keys!
+        if dst.len() >= cap {
+            if let Some((last, _)) = dst.last() {
+                let last_rank = (first_piece_shift_level(last), last.shifts.len());
+                if rank <= last_rank {
+                    continue;
+                }
+            }
+        }
+        let key_opt = if let Some(probe) = dedup_probe {
+            let key = probe.solution_dedup_key(&sol);
+            if dst.iter().any(|(_, k)| k.as_deref() == Some(key.as_slice())) {
+                continue;
+            }
+            Some(key)
+        } else {
+            None
+        };
+        let insert_at = dst.partition_point(|(existing, _)| {
+            let erank = (first_piece_shift_level(existing), existing.shifts.len());
+            erank >= rank
+        });
+        dst.insert(insert_at, (sol, key_opt));
+        if dst.len() > cap {
+            dst.truncate(cap);
+        }
+        if dst.len() >= cap {
+            if let Some((last, _)) = dst.last() {
+                let last_rank = (first_piece_shift_level(last), last.shifts.len());
+                let packed = pack_rank(last_rank);
+                global_min_rank.fetch_max(packed, Ordering::Relaxed);
+            }
+        }
+        changed = true;
+    }
+    changed
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl GeneratorRunner {
-    pub fn start(puzzle: Puzzle, options: GeneratorOptions) -> Self {
-        use std::sync::atomic::{AtomicBool, Ordering};
+    pub fn start(puzzle: Puzzle, options: GeneratorOptions, max_threads: usize) -> Self {
+        use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
         use std::sync::{mpsc, Arc};
+        use std::time::{Duration, Instant};
 
         let cancel = Arc::new(AtomicBool::new(false));
         let cancel_bg = cancel.clone();
@@ -30,8 +124,8 @@ impl GeneratorRunner {
         std::thread::spawn(move || {
             let tx_panic = tx.clone();
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-                let start = std::time::Instant::now();
-                let mut gen = match IncrementalGenerator::new(&puzzle, options) {
+                let start = Instant::now();
+                let mut probe = match IncrementalGenerator::new(&puzzle, options.clone()) {
                     Ok(g) => g,
                     Err(err) => {
                         let _ = tx.send(GeneratorUpdate {
@@ -45,56 +139,469 @@ impl GeneratorRunner {
                     }
                 };
 
-                let mut last_send = std::time::Instant::now();
-                let mut last_sol_count = 0usize;
-                let mut last_best = (0usize, 0usize);
+                let thread_cap = max_threads.clamp(1, 256);
+                let num_workers = std::thread::available_parallelism()
+                    .map(|n| n.get().saturating_sub(1).clamp(1, thread_cap))
+                    .unwrap_or_else(|_| 4.min(thread_cap));
+
+                // Prepare solid first-move slices if active: keep small exact-dedup searches
+                // (e.g. classic 6-piece burr 314 / 119,979) on 1 thread for exact cross-orbit
+                // counts, and parallelize large solid searches (e.g. 5.5M leaves) across workers!
+                let fm_parallel_slices = if probe.uses_first_move_tasks() && num_workers > 1 {
+                    let (slices, total_leaves) = probe.prepare_first_move_slices();
+                    let keep_single = slices.len() <= 1
+                        || (probe.uses_fast_dedup() && options.deduplicate && total_leaves <= 250_000);
+                    if keep_single {
+                        None
+                    } else {
+                        Some(slices)
+                    }
+                } else {
+                    None
+                };
+
+                // Single-threaded path when max_threads == 1, already finished, or small solid
+                // first-move search.
+                if probe.is_finished()
+                    || num_workers <= 1
+                    || (probe.uses_first_move_tasks() && fm_parallel_slices.is_none())
+                {
+                    let mut last_send = Instant::now();
+                    let mut last_sol_count = 0usize;
+                    let mut last_best = (0usize, 0usize);
+                    loop {
+                        if cancel_bg.load(Ordering::Relaxed) {
+                            let mut stats = probe.stats.clone();
+                            stats.elapsed_ms = start.elapsed().as_millis() as u64;
+                            let _ = tx.send(GeneratorUpdate {
+                                stats,
+                                replace_solutions: Some(probe.solutions.clone()),
+                                finished: true,
+                                cancelled: true,
+                                error: None,
+                            });
+                            return;
+                        }
+
+                        let status = probe.step_budget(2048);
+                        let best = (probe.stats.best_level, probe.stats.best_moves);
+                        if status == StepStatus::Finished {
+                            let mut stats = probe.stats.clone();
+                            stats.elapsed_ms = start.elapsed().as_millis() as u64;
+                            let _ = tx.send(GeneratorUpdate {
+                                stats,
+                                replace_solutions: Some(probe.solutions.clone()),
+                                finished: true,
+                                cancelled: false,
+                                error: None,
+                            });
+                            return;
+                        }
+
+                        if last_send.elapsed().as_millis() >= 80
+                            || probe.solutions.len() != last_sol_count
+                            || best != last_best
+                        {
+                            let mut stats = probe.stats.clone();
+                            stats.elapsed_ms = start.elapsed().as_millis() as u64;
+                            last_sol_count = probe.solutions.len();
+                            last_best = best;
+                            let _ = tx.send(GeneratorUpdate {
+                                stats,
+                                replace_solutions: Some(probe.solutions.clone()),
+                                finished: false,
+                                cancelled: false,
+                                error: None,
+                            });
+                            last_send = Instant::now();
+                        }
+                    }
+                }
+
+                // Multi-threaded parallel execution with bounded backpressure channel and shared
+                // atomic global top-N rank cutoff so RAM stays strictly bounded!
+                let (w_tx, w_rx) = mpsc::sync_channel::<WorkerMsg>((num_workers * 4).max(16));
+                let global_min_rank = Arc::new(AtomicU64::new(0));
+                let mut handles = Vec::new();
+                let total_progress_units: u64;
+
+                if let Some(slices) = fm_parallel_slices {
+                    let slices = Arc::new(slices);
+                    let total_slices = slices.len();
+                    total_progress_units = total_slices.max(1) as u64;
+                    let active_workers = num_workers.min(total_slices.max(1));
+                    let next_idx = Arc::new(AtomicUsize::new(0));
+
+                    for _ in 0..active_workers {
+                        let mut worker = probe.clone_fresh_worker();
+                        let slices_w = slices.clone();
+                        let next_w = next_idx.clone();
+                        let wtx = w_tx.clone();
+                        let cancel_w = cancel_bg.clone();
+                        let min_rank_w = global_min_rank.clone();
+                        handles.push(std::thread::spawn(move || {
+                            let mut last_flush = Instant::now();
+                            loop {
+                                if cancel_w.load(Ordering::Relaxed) {
+                                    return;
+                                }
+                                let si = next_w.fetch_add(1, Ordering::Relaxed);
+                                if si >= slices_w.len() {
+                                    return;
+                                }
+                                let (ti, s0, s1) = slices_w[si];
+                                worker.reset_to_first_move_slice(ti, s0, s1);
+                                loop {
+                                    worker.raise_min_retain_rank(unpack_rank(
+                                        min_rank_w.load(Ordering::Relaxed),
+                                    ));
+                                    if cancel_w.load(Ordering::Relaxed) {
+                                        let (stats, solutions) = worker.take_delta_update();
+                                        let _ = wtx.send(WorkerMsg {
+                                            stats,
+                                            solutions,
+                                            progress_units: 0,
+                                        });
+                                        return;
+                                    }
+                                    let status = worker.step_budget(4096);
+                                    if status == StepStatus::Finished {
+                                        break;
+                                    }
+                                    if last_flush.elapsed().as_millis() >= 60 {
+                                        let (stats, solutions) = worker.take_delta_update();
+                                        if wtx
+                                            .send(WorkerMsg {
+                                                stats,
+                                                solutions,
+                                                progress_units: 0,
+                                            })
+                                            .is_err()
+                                        {
+                                            return;
+                                        }
+                                        last_flush = Instant::now();
+                                    }
+                                }
+                                let (stats, solutions) = worker.take_delta_update();
+                                if wtx
+                                    .send(WorkerMsg {
+                                        stats,
+                                        solutions,
+                                        progress_units: 1,
+                                    })
+                                    .is_err()
+                                {
+                                    return;
+                                }
+                                last_flush = Instant::now();
+                            }
+                        }));
+                    }
+                } else if probe.is_constructive() {
+                    let total_attempts = probe.constructive_max_attempts().max(1);
+                    total_progress_units = total_attempts;
+                    let base_budget = (total_attempts / num_workers as u64).max(1);
+                    let remainder = total_attempts % num_workers as u64;
+                    let puzzle_arc = Arc::new(puzzle);
+                    let opts_arc = Arc::new(options.clone());
+
+                    for wi in 0..num_workers {
+                        let p = puzzle_arc.clone();
+                        let o = opts_arc.clone();
+                        let wtx = w_tx.clone();
+                        let cancel_w = cancel_bg.clone();
+                        let min_rank_w = global_min_rank.clone();
+                        let budget = base_budget + u64::from((wi as u64) < remainder);
+                        let seed = options
+                            .seed
+                            .wrapping_add((wi as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+                        handles.push(std::thread::spawn(move || {
+                            let Ok(gen) = IncrementalGenerator::new(&p, (*o).clone()) else {
+                                return;
+                            };
+                            let mut gen = gen.with_constructive_budget(seed, budget);
+                            let mut prev_attempts = 0u64;
+                            let mut last_flush = Instant::now();
+                            loop {
+                                gen.raise_min_retain_rank(unpack_rank(
+                                    min_rank_w.load(Ordering::Relaxed),
+                                ));
+                                if cancel_w.load(Ordering::Relaxed) {
+                                    let (stats, solutions) = gen.take_delta_update();
+                                    let cur = gen.constructive_attempts();
+                                    let _ = wtx.send(WorkerMsg {
+                                        stats,
+                                        solutions,
+                                        progress_units: cur.saturating_sub(prev_attempts),
+                                    });
+                                    return;
+                                }
+                                let status = gen.step_budget(32);
+                                if status == StepStatus::Finished
+                                    || last_flush.elapsed().as_millis() >= 60
+                                {
+                                    let (stats, solutions) = gen.take_delta_update();
+                                    let cur = gen.constructive_attempts();
+                                    let delta = cur.saturating_sub(prev_attempts);
+                                    prev_attempts = cur;
+                                    if wtx
+                                        .send(WorkerMsg {
+                                            stats,
+                                            solutions,
+                                            progress_units: delta,
+                                        })
+                                        .is_err()
+                                    {
+                                        return;
+                                    }
+                                    last_flush = Instant::now();
+                                }
+                                if status == StepStatus::Finished {
+                                    return;
+                                }
+                            }
+                        }));
+                    }
+                } else {
+                    let root_count = probe.root_pattern_count();
+                    let use_depth1 = probe.supports_depth1_sharding() && root_count <= 256;
+
+                    if use_depth1 {
+                        let tasks = Arc::new(probe.depth1_tasks());
+                        let total_tasks = tasks.len();
+                        total_progress_units = total_tasks.max(1) as u64;
+                        let active_workers = num_workers.min(total_tasks.max(1));
+                        let next_idx = Arc::new(AtomicUsize::new(0));
+
+                        for _ in 0..active_workers {
+                            let mut worker = probe.clone_fresh_worker();
+                            let tasks_w = tasks.clone();
+                            let next_w = next_idx.clone();
+                            let wtx = w_tx.clone();
+                            let cancel_w = cancel_bg.clone();
+                            let min_rank_w = global_min_rank.clone();
+                            handles.push(std::thread::spawn(move || {
+                                let mut last_flush = Instant::now();
+                                loop {
+                                    if cancel_w.load(Ordering::Relaxed) {
+                                        return;
+                                    }
+                                    let ti = next_w.fetch_add(1, Ordering::Relaxed);
+                                    if ti >= tasks_w.len() {
+                                        return;
+                                    }
+                                    let (r, c) = tasks_w[ti];
+                                    if worker.reset_to_root_child(r, c) {
+                                        loop {
+                                            worker.raise_min_retain_rank(unpack_rank(
+                                                min_rank_w.load(Ordering::Relaxed),
+                                            ));
+                                            if cancel_w.load(Ordering::Relaxed) {
+                                                let (stats, solutions) = worker.take_delta_update();
+                                                let _ = wtx.send(WorkerMsg {
+                                                    stats,
+                                                    solutions,
+                                                    progress_units: 0,
+                                                });
+                                                return;
+                                            }
+                                            let status = worker.step_budget(4096);
+                                            if status == StepStatus::Finished {
+                                                break;
+                                            }
+                                            if last_flush.elapsed().as_millis() >= 60 {
+                                                let (stats, solutions) = worker.take_delta_update();
+                                                if wtx
+                                                    .send(WorkerMsg {
+                                                        stats,
+                                                        solutions,
+                                                        progress_units: 0,
+                                                    })
+                                                    .is_err()
+                                                {
+                                                    return;
+                                                }
+                                                last_flush = Instant::now();
+                                            }
+                                        }
+                                    }
+                                    let (stats, solutions) = worker.take_delta_update();
+                                    if wtx
+                                        .send(WorkerMsg {
+                                            stats,
+                                            solutions,
+                                            progress_units: 1,
+                                        })
+                                        .is_err()
+                                    {
+                                        return;
+                                    }
+                                    last_flush = Instant::now();
+                                }
+                            }));
+                        }
+                    } else {
+                        total_progress_units = root_count.max(1) as u64;
+                        let active_workers = num_workers.min(root_count.max(1));
+                        let next_idx = Arc::new(AtomicUsize::new(0));
+
+                        for _ in 0..active_workers {
+                            let mut worker = probe.clone_fresh_worker();
+                            let next_w = next_idx.clone();
+                            let wtx = w_tx.clone();
+                            let cancel_w = cancel_bg.clone();
+                            let min_rank_w = global_min_rank.clone();
+                            handles.push(std::thread::spawn(move || {
+                                let mut last_flush = Instant::now();
+                                loop {
+                                    if cancel_w.load(Ordering::Relaxed) {
+                                        return;
+                                    }
+                                    let r = next_w.fetch_add(1, Ordering::Relaxed);
+                                    if r >= root_count {
+                                        return;
+                                    }
+                                    worker.reset_to_root_range(r, r + 1);
+                                    loop {
+                                        worker.raise_min_retain_rank(unpack_rank(
+                                            min_rank_w.load(Ordering::Relaxed),
+                                        ));
+                                        if cancel_w.load(Ordering::Relaxed) {
+                                            let (stats, solutions) = worker.take_delta_update();
+                                            let _ = wtx.send(WorkerMsg {
+                                                stats,
+                                                solutions,
+                                                progress_units: 0,
+                                            });
+                                            return;
+                                        }
+                                        let status = worker.step_budget(4096);
+                                        if status == StepStatus::Finished {
+                                            break;
+                                        }
+                                        if last_flush.elapsed().as_millis() >= 60 {
+                                            let (stats, solutions) = worker.take_delta_update();
+                                            if wtx
+                                                .send(WorkerMsg {
+                                                    stats,
+                                                    solutions,
+                                                    progress_units: 0,
+                                                })
+                                                .is_err()
+                                            {
+                                                return;
+                                            }
+                                            last_flush = Instant::now();
+                                        }
+                                    }
+                                    let (stats, solutions) = worker.take_delta_update();
+                                    if wtx
+                                        .send(WorkerMsg {
+                                            stats,
+                                            solutions,
+                                            progress_units: 1,
+                                        })
+                                        .is_err()
+                                    {
+                                        return;
+                                    }
+                                    last_flush = Instant::now();
+                                }
+                            }));
+                        }
+                    }
+                }
+                drop(w_tx);
+
+                let cap = options.max_saved.max(1);
+                let need_solution_dedup =
+                    options.deduplicate && !probe.uses_exact_canonical_dedup();
+                let mut agg_stats = GeneratorStats {
+                    is_sampled: probe.is_constructive(),
+                    ..Default::default()
+                };
+                let mut agg_solutions: Vec<(PuzzleSolution, Option<Vec<u8>>)> = Vec::new();
+                let mut completed_units: u64 = 0;
+                let mut dirty_solutions = false;
+                let mut last_send = Instant::now();
+
                 loop {
-                    if cancel_bg.load(Ordering::Relaxed) {
-                        let mut stats = gen.stats.clone();
-                        stats.elapsed_ms = start.elapsed().as_millis() as u64;
-                        let _ = tx.send(GeneratorUpdate {
-                            stats,
-                            replace_solutions: Some(gen.solutions.clone()),
-                            finished: true,
-                            cancelled: true,
-                            error: None,
-                        });
-                        return;
+                    match w_rx.recv_timeout(Duration::from_millis(60)) {
+                        Ok(msg) => {
+                            merge_worker_stats(&mut agg_stats, &msg.stats);
+                            completed_units += msg.progress_units;
+                            if merge_worker_solutions(
+                                &mut agg_solutions,
+                                msg.solutions,
+                                cap,
+                                need_solution_dedup.then_some(&probe),
+                                &global_min_rank,
+                            ) {
+                                dirty_solutions = true;
+                            }
+                            let mut drained = 0usize;
+                            while drained < 64 && last_send.elapsed().as_millis() < 80 {
+                                match w_rx.try_recv() {
+                                    Ok(more) => {
+                                        drained += 1;
+                                        merge_worker_stats(&mut agg_stats, &more.stats);
+                                        completed_units += more.progress_units;
+                                        if merge_worker_solutions(
+                                            &mut agg_solutions,
+                                            more.solutions,
+                                            cap,
+                                            need_solution_dedup.then_some(&probe),
+                                            &global_min_rank,
+                                        ) {
+                                            dirty_solutions = true;
+                                        }
+                                    }
+                                    Err(_) => break,
+                                }
+                            }
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     }
 
-                    let status = gen.step_budget(2048);
-                    let best = (gen.stats.best_level, gen.stats.best_moves);
-                    if status == StepStatus::Finished {
-                        let mut stats = gen.stats.clone();
-                        stats.elapsed_ms = start.elapsed().as_millis() as u64;
+                    if last_send.elapsed().as_millis() >= 80 || dirty_solutions {
+                        agg_stats.elapsed_ms = start.elapsed().as_millis() as u64;
+                        let prog = (completed_units as f64 / total_progress_units.max(1) as f64)
+                            * 100_000.0;
+                        agg_stats.progress = prog.clamp(0.0, 99_999.0) as i32;
+                        let replace_solutions = if dirty_solutions {
+                            dirty_solutions = false;
+                            Some(agg_solutions.iter().map(|(s, _)| s.clone()).collect())
+                        } else {
+                            None
+                        };
                         let _ = tx.send(GeneratorUpdate {
-                            stats,
-                            replace_solutions: Some(gen.solutions.clone()),
-                            finished: true,
-                            cancelled: false,
-                            error: None,
-                        });
-                        return;
-                    }
-
-                    if last_send.elapsed().as_millis() >= 80
-                        || gen.solutions.len() != last_sol_count
-                        || best != last_best
-                    {
-                        let mut stats = gen.stats.clone();
-                        stats.elapsed_ms = start.elapsed().as_millis() as u64;
-                        last_sol_count = gen.solutions.len();
-                        last_best = best;
-                        let _ = tx.send(GeneratorUpdate {
-                            stats,
-                            replace_solutions: Some(gen.solutions.clone()),
+                            stats: agg_stats.clone(),
+                            replace_solutions,
                             finished: false,
                             cancelled: false,
                             error: None,
                         });
-                        last_send = std::time::Instant::now();
+                        last_send = Instant::now();
                     }
                 }
+
+                for h in handles {
+                    let _ = h.join();
+                }
+                let was_cancelled = cancel_bg.load(Ordering::Relaxed);
+                agg_stats.elapsed_ms = start.elapsed().as_millis() as u64;
+                if !was_cancelled {
+                    agg_stats.progress = 100_000;
+                }
+                let _ = tx.send(GeneratorUpdate {
+                    stats: agg_stats,
+                    replace_solutions: Some(agg_solutions.into_iter().map(|(s, _)| s).collect()),
+                    finished: true,
+                    cancelled: was_cancelled,
+                    error: None,
+                });
             }));
 
             if res.is_err() {
@@ -164,7 +671,7 @@ pub struct GeneratorRunner {
 
 #[cfg(target_arch = "wasm32")]
 impl GeneratorRunner {
-    pub fn start(puzzle: Puzzle, options: GeneratorOptions) -> Self {
+    pub fn start(puzzle: Puzzle, options: GeneratorOptions, _max_threads: usize) -> Self {
         match IncrementalGenerator::new(&puzzle, options) {
             Ok(g) => {
                 let finished = g.is_finished();
@@ -236,5 +743,207 @@ impl GeneratorRunner {
             cancelled: false,
             error: None,
         }]
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::samples::SAMPLE_PUZZLES;
+    use puzzlesolver_io::parse_puz_bytes;
+
+    #[test]
+    fn parallel_generator_runner_matches_exact_holey_notchable_count() {
+        let sample = SAMPLE_PUZZLES
+            .iter()
+            .find(|s| s.filename == "dnorty.puz")
+            .expect("dnorty sample");
+        let mut puzzle = parse_puz_bytes(sample.bytes).expect("parse dnorty");
+        puzzle.placement_volumes = puzzle.generate_placements_from_solution(0, true);
+
+        let opts = GeneratorOptions {
+            outer_limits: true,
+            require_connected: true,
+            disassemble_only: true,
+            notchable_only: true,
+            allow_empty: true,
+            max_empty_voxels: 1,
+            min_move_level: 1,
+            max_saved: 20,
+            deduplicate: true,
+            randomized: false,
+            ..Default::default()
+        };
+
+        let mut runner = GeneratorRunner::start(puzzle, opts, 8);
+        let mut final_stats = GeneratorStats::default();
+        let mut final_sols = Vec::new();
+        while runner.is_running() {
+            for upd in runner.poll() {
+                assert!(upd.error.is_none(), "unexpected error: {:?}", upd.error);
+                final_stats = upd.stats;
+                if let Some(s) = upd.replace_solutions {
+                    final_sols = s;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        // Exact Bill Cutler holey notchable (max_empty = 1) counts from docs/generator.md
+        assert_eq!(final_stats.checked, 14_482);
+        assert_eq!(final_stats.unique_disassemblable, 3_056);
+        assert_eq!(final_stats.best_level, 3);
+        assert_eq!(final_sols.len(), 20);
+    }
+
+    #[test]
+    fn parallel_generator_runner_streams_bounded_memory_on_ak_design() {
+        let path = std::path::Path::new("../../test-data/AK_design_test_from_scratch.puz");
+        if !path.exists() {
+            return;
+        }
+        let bytes = std::fs::read(path).expect("read AK_design_test_from_scratch.puz");
+        let puzzle = parse_puz_bytes(&bytes).expect("parse");
+        let opts = GeneratorOptions {
+            outer_limits: true,
+            require_connected: true,
+            disassemble_only: true,
+            notchable_only: true,
+            max_notchable_combinations: 262_144,
+            allow_empty: true,
+            max_empty_voxels: 32,
+            deduplicate: true,
+            randomized: true,
+            min_move_level: 1,
+            max_saved: 100,
+            ..Default::default()
+        };
+
+        let mut runner = GeneratorRunner::start(puzzle, opts, 32);
+        let mut updates = 0usize;
+        let mut last_checked = 0u64;
+        let mut last_disasm = 0u64;
+        let mut best_level = 0usize;
+        let mut saved_len = 0usize;
+        for _ in 0..15 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            for upd in runner.poll() {
+                assert!(upd.error.is_none(), "unexpected error: {:?}", upd.error);
+                updates += 1;
+                last_checked = upd.stats.checked;
+                last_disasm = upd.stats.valid_disassemblable;
+                best_level = upd.stats.best_level;
+                if let Some(s) = upd.replace_solutions {
+                    saved_len = s.len();
+                }
+            }
+        }
+        runner.stop();
+        // Drain cancellation completion cleanly.
+        let stop_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while runner.is_running() && std::time::Instant::now() < stop_deadline {
+            let _ = runner.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            !runner.is_running(),
+            "expected parallel generator to stop promptly"
+        );
+        eprintln!(
+            "AK_design_test_from_scratch (32-thread cap, 1.5s): updates={updates}, checked={last_checked}, disasm={last_disasm}, best=L{best_level}, saved={saved_len}"
+        );
+        assert!(updates >= 5, "expected steady live UI updates, got {updates}");
+        assert!(last_checked > 10_000, "expected rapid parallel throughput");
+        assert!(saved_len == 100, "expected top-100 buffer filled cleanly");
+    }
+
+    #[test]
+    fn parallel_first_move_tasks_runs_general_solid_6_piece_burr() {
+        let sample = SAMPLE_PUZZLES
+            .iter()
+            .find(|s| s.filename == "dnorty.puz")
+            .expect("dnorty sample");
+        let mut puzzle = parse_puz_bytes(sample.bytes).expect("parse dnorty");
+        puzzle.placement_volumes = puzzle.generate_placements_from_solution(0, true);
+
+        let opts = GeneratorOptions {
+            outer_limits: true,
+            require_connected: true,
+            disassemble_only: true,
+            notchable_only: false,
+            allow_empty: false,
+            deduplicate: false,
+            randomized: false,
+            min_move_level: 1,
+            max_saved: 50,
+            ..Default::default()
+        };
+
+        let t0 = std::time::Instant::now();
+        let mut runner = GeneratorRunner::start(puzzle, opts, 8);
+        let mut final_stats = GeneratorStats::default();
+        let mut final_sols = Vec::new();
+        while runner.is_running() {
+            for upd in runner.poll() {
+                assert!(upd.error.is_none(), "unexpected error: {:?}", upd.error);
+                final_stats = upd.stats;
+                if let Some(s) = upd.replace_solutions {
+                    final_sols = s;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let elapsed_ms = t0.elapsed().as_millis();
+        eprintln!(
+            "dnorty general solid (parallel first_move_tasks, 8-thread cap): checked={}, disasm={}, best=L{} ({}m), saved={}, elapsed={} ms",
+            final_stats.checked,
+            final_stats.valid_disassemblable,
+            final_stats.best_level,
+            final_stats.best_moves,
+            final_sols.len(),
+            elapsed_ms,
+        );
+        assert!(!final_stats.is_sampled);
+        assert_eq!(final_stats.checked, 189_703);
+        assert_eq!(final_stats.best_level, 3);
+        assert_eq!(final_sols.len(), 50);
+    }
+
+    #[test]
+    fn sampled_mode_respects_max_sample_attempts_and_reports_is_sampled() {
+        let path = std::path::Path::new("../../test-data/dd_generate.puz");
+        if !path.exists() {
+            return;
+        }
+        let bytes = std::fs::read(path).expect("read dd_generate.puz");
+        let puzzle = parse_puz_bytes(&bytes).expect("parse dd_generate.puz");
+        let opts = GeneratorOptions {
+            outer_limits: true,
+            require_connected: true,
+            disassemble_only: true,
+            notchable_only: false,
+            max_non_notchable_voxels: 32,
+            allow_empty: false,
+            deduplicate: true,
+            min_move_level: 1,
+            max_saved: 20,
+            max_sample_attempts: 600,
+            ..Default::default()
+        };
+
+        let mut runner = GeneratorRunner::start(puzzle, opts, 4);
+        let mut final_stats = GeneratorStats::default();
+        while runner.is_running() {
+            for upd in runner.poll() {
+                assert!(upd.error.is_none(), "unexpected error: {:?}", upd.error);
+                final_stats = upd.stats;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(final_stats.is_sampled, "expected constructive sampled mode");
+        assert!(
+            final_stats.checked + final_stats.pruned <= 600,
+            "attempts should stay within configured max_sample_attempts"
+        );
     }
 }

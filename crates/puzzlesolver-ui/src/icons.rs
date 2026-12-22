@@ -943,6 +943,63 @@ pub fn camera_icon_button(ui: &mut egui::Ui, size: Vec2, saved: bool) -> Respons
     response
 }
 
+/// Paint a crisp circular `(i)` information badge at `center`.
+fn draw_info_badge(
+    p: &egui::Painter,
+    center: Pos2,
+    radius: f32,
+    hovered: bool,
+    enabled: bool,
+) {
+    let (fill, stroke, fg) = if hovered {
+        (
+            Color32::from_rgb(36, 98, 138),
+            Color32::from_rgb(104, 198, 245),
+            Color32::WHITE,
+        )
+    } else if !enabled {
+        (
+            Color32::from_rgb(36, 40, 48),
+            Color32::from_rgb(80, 86, 100),
+            Color32::from_rgb(125, 132, 146),
+        )
+    } else {
+        (
+            Color32::from_rgb(40, 46, 58),
+            Color32::from_rgb(98, 108, 128),
+            Color32::from_rgb(185, 194, 212),
+        )
+    };
+    p.circle_filled(center, radius, fill);
+    p.circle_stroke(center, radius, Stroke::new(1.0, stroke));
+    // Crisp vector 'i' (dot + stem)
+    let dot_r = (radius * 0.16).max(1.0);
+    p.circle_filled(Pos2::new(center.x, center.y - radius * 0.36), dot_r, fg);
+    p.line_segment(
+        [
+            Pos2::new(center.x, center.y - radius * 0.06),
+            Pos2::new(center.x, center.y + radius * 0.44),
+        ],
+        Stroke::new((radius * 0.24).max(1.3), fg),
+    );
+}
+
+/// Compact circular `(i)` info icon that shows a hover tooltip (even inside disabled UI).
+pub fn info_icon(ui: &mut egui::Ui, tooltip: &str) -> Response {
+    let size = 15.0;
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    draw_info_badge(
+        ui.painter(),
+        rect.center(),
+        6.2,
+        response.hovered(),
+        ui.is_enabled(),
+    );
+    response
+        .on_hover_text(tooltip)
+        .on_disabled_hover_text(tooltip)
+}
+
 /// Full-width checkbox row with the label on the left and the checkbox aligned right.
 /// Pass `compact = true` on desktop for a tighter row height.
 pub fn checkbox_row(
@@ -951,10 +1008,37 @@ pub fn checkbox_row(
     label: impl Into<egui::WidgetText>,
     compact: bool,
 ) -> Response {
+    checkbox_row_impl(ui, value, label, None, compact)
+}
+
+/// Full-width checkbox row with an inline `(i)` badge and hover tooltip explaining the option.
+pub fn checkbox_row_info(
+    ui: &mut egui::Ui,
+    value: &mut bool,
+    label: impl Into<egui::WidgetText>,
+    info: &str,
+    compact: bool,
+) -> Response {
+    checkbox_row_impl(ui, value, label, Some(info), compact)
+}
+
+fn checkbox_row_impl(
+    ui: &mut egui::Ui,
+    value: &mut bool,
+    label: impl Into<egui::WidgetText>,
+    info: Option<&str>,
+    compact: bool,
+) -> Response {
     let w = ui.available_width().max(120.0);
     let h = if compact { 28.0 } else { 40.0 };
     let pad_x = if compact { 10.0 } else { 12.0 };
     let box_sz = if compact { 18.0 } else { 22.0 };
+    let badge_r = if compact { 6.2 } else { 7.5 };
+    let badge_space = if info.is_some() {
+        badge_r * 2.0 + 8.0
+    } else {
+        0.0
+    };
     let enabled = ui.is_enabled();
     let sense = if enabled {
         Sense::click()
@@ -992,7 +1076,7 @@ pub fn checkbox_row(
     } else {
         Color32::from_rgb(132, 138, 150)
     };
-    let max_text_w = (w - pad_x * 2.0 - box_sz - 10.0).max(40.0);
+    let max_text_w = (w - pad_x * 2.0 - box_sz - badge_space - 10.0).max(40.0);
     let galley = text.into_galley(ui, Some(egui::TextWrapMode::Wrap), max_text_w, egui::TextStyle::Body);
     p.galley(
         Pos2::new(rect.left() + pad_x, rect.center().y - galley.size().y * 0.5),
@@ -1004,7 +1088,14 @@ pub fn checkbox_row(
         Pos2::new(rect.right() - pad_x - box_sz * 0.5, rect.center().y),
         Vec2::splat(box_sz),
     );
+    if info.is_some() {
+        let badge_center = Pos2::new(box_rect.left() - 8.0 - badge_r, rect.center().y);
+        draw_info_badge(p, badge_center, badge_r, response.hovered(), enabled);
+    }
     draw_checkbox_mark(p, box_rect, *value, enabled);
+    if let Some(tip) = info {
+        response = response.on_hover_text(tip).on_disabled_hover_text(tip);
+    }
     response
 }
 
@@ -1120,11 +1211,40 @@ pub fn full_slider<Num: egui::emath::Numeric>(
     range: std::ops::RangeInclusive<Num>,
     compact: bool,
 ) -> Response {
+    full_slider_impl(ui, label, value_text, None, value, range, compact)
+}
+
+/// Full-width slider with an `(i)` info icon and hover tooltip explaining the setting.
+pub fn full_slider_info<Num: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    label: &str,
+    value_text: Option<&str>,
+    info: &str,
+    value: &mut Num,
+    range: std::ops::RangeInclusive<Num>,
+    compact: bool,
+) -> Response {
+    full_slider_impl(ui, label, value_text, Some(info), value, range, compact)
+}
+
+fn full_slider_impl<Num: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    label: &str,
+    value_text: Option<&str>,
+    info: Option<&str>,
+    value: &mut Num,
+    range: std::ops::RangeInclusive<Num>,
+    compact: bool,
+) -> Response {
     let mut resp: Option<Response> = None;
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.horizontal(|ui| {
-            ui.label(label);
+            let lbl = ui.label(label);
+            if let Some(tip) = info {
+                lbl.on_hover_text(tip).on_disabled_hover_text(tip);
+                info_icon(ui, tip);
+            }
             if let Some(val_txt) = value_text {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.weak(val_txt);

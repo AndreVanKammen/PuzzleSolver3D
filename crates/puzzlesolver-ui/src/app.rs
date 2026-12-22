@@ -11,15 +11,16 @@ use crate::editor_2d::EditorState;
 use crate::file_dialog::{FileDialogBridge, FileEvent};
 use crate::generator_runner::GeneratorRunner;
 use crate::icons::{
-    camera_icon_button, checkbox_row, checkbox_tile, full_slider, icon_label_button, media_button,
-    nav_icon_button, nav_icon_toggle_button, nav_tab_button, toggle_button, toolbar_button,
-    toolbar_button_flipped, toolbar_dropdown_button, AppIcons, MediaIcon, NavIcon,
+    camera_icon_button, checkbox_row, checkbox_row_info, checkbox_tile, full_slider,
+    full_slider_info, icon_label_button, info_icon, media_button, nav_icon_button,
+    nav_icon_toggle_button, nav_tab_button, toggle_button, toolbar_button, toolbar_button_flipped,
+    toolbar_dropdown_button, AppIcons, MediaIcon, NavIcon,
 };
 use crate::palette::{contrast_text, piece_color};
 use crate::preferences::{
     AppPreferences, GeneratingPreferences, SolvingPreferences, ViewPreferences,
     MAX_EMPTY_VOXELS_LIMIT, MAX_GEN_SAVED_LIMIT, MAX_NON_NOTCHABLE_VOXELS_LIMIT,
-    MAX_NOTCHABLE_LIMIT, MAX_SOLUTION_LIMIT,
+    MAX_NOTCHABLE_LIMIT, MAX_SAMPLE_ATTEMPTS_LIMIT, MAX_SOLUTION_LIMIT, MAX_THREADS_LIMIT,
 };
 use crate::renderer_3d::{
     quat_from_yaw_pitch, show_3d_viewport, MaterialMode, OrbitCamera, RenderSceneData,
@@ -30,6 +31,72 @@ use crate::solver_runner::SolverRunner;
 
 const MOBILE_BREAKPOINT: f32 = 750.0;
 const MAX_UNDO_STEPS: usize = 100;
+
+const INFO_SOLVE_KEEP_EASIEST: &str =
+    "Maximum number of easiest solutions (fewest moves) to retain per solve. Set to 0 to skip keeping easiest solutions.";
+const INFO_SOLVE_KEEP_HARDEST: &str =
+    "Maximum number of hardest solutions (most moves) to retain per solve. Set to 0 to skip keeping hardest solutions.";
+const INFO_SOLVE_MAX_THREADS: &str =
+    "Maximum worker threads used for native parallel solving (clamped to available CPU cores; 1 = single-threaded).";
+const INFO_SOLVE_SAVE: &str =
+    "Store found solutions so they can be inspected and animated in Play mode. Turn off to count solutions faster with minimal memory.";
+const INFO_SOLVE_DISASSEMBLE: &str =
+    "Run disassembly analysis on each assembled configuration to filter out locked (non-disassemblable) assemblies and measure move level.";
+const INFO_SOLVE_OUTER_LIMITS: &str =
+    "Require every voxel on the outer boundary of the Result shape to be filled by pieces (no gaps on the exterior surface).";
+const INFO_SOLVE_ALLOW_DOUBLES: &str =
+    "Include rotated or symmetric equivalent assemblies instead of filtering out duplicates.";
+
+const INFO_GEN_OUTER_LIMITS: &str =
+    "Require all outer-surface voxels of the placement union to be filled (only interior overlap voxels may be left empty).";
+const INFO_GEN_CONNECTED: &str =
+    "Require every generated piece to be a single 6-connected solid component (no floating disconnected voxels).";
+const INFO_GEN_DISASSEMBLE: &str =
+    "Only accept assemblies that can be fully disassembled by sliding pieces apart (filters out permanently locked puzzles).";
+const INFO_GEN_NOTCHABLE: &str =
+    "Restrict generated pieces to saw-cuttable (notchable) shapes with straight transverse cuts along each slot's longest axis. Turn off to allow arbitrary non-notchable shapes (may switch to Sampled mode on large overlaps).";
+const INFO_GEN_MAX_NOTCHABLE: &str =
+    "Upper limit on candidate notchable shapes per placement slot. Slots above 65,536 combinations automatically switch from Exhaustive search to Sampled mode.";
+const INFO_GEN_MAX_NON_NOTCHABLE: &str =
+    "Maximum removable overlap voxels per slot when 'Notchable only' is off. Slots up to 16 voxels are searched exhaustively; larger slots up to this limit automatically run in low-RAM Sampled mode.";
+const INFO_GEN_ALLOW_EMPTY: &str =
+    "Allow empty internal voids (holes) inside the assembled puzzle. Enables higher-level burrs (e.g. L4–L10 on a 6-piece burr), at the cost of a much larger search space.";
+const INFO_GEN_MAX_EMPTY: &str =
+    "Maximum total empty overlap voxels (holes) allowed across the assembled puzzle.";
+const INFO_GEN_DEDUPLICATE: &str =
+    "Avoid counting or saving rotationally equivalent generated assemblies as duplicates.";
+const INFO_GEN_RANDOMIZED: &str =
+    "Traverse the search space in randomized order instead of lexicographic order, helping discover diverse puzzles earlier when stopping early.";
+const INFO_GEN_MIN_LEVEL: &str =
+    "Minimum first-piece removal level (number of moves before the first piece exits) required for a generated puzzle to be saved.";
+const INFO_GEN_MAX_SAVED: &str =
+    "Maximum number of highest-level generated puzzles to keep in the results list.";
+const INFO_GEN_MAX_SAMPLE_ATTEMPTS: &str =
+    "Number of random constructive attempts used when a puzzle is too large for exhaustive enumeration and automatically runs in Sampled mode.";
+const INFO_GEN_MAX_THREADS: &str =
+    "Maximum worker threads used for native parallel generation (clamped to available CPU cores; 1 = single-threaded).";
+const INFO_GEN_MODE: &str =
+    "Exhaustive checks every valid combination for exact counts. Sampled runs random constructive attempts when a slot's overlap exceeds exhaustive precomputation limits.";
+
+const INFO_VIEW_MATERIAL: &str =
+    "Surface shading mode for pieces: flat solid colors, distinct wood grain per piece, or a single uniform wood species.";
+const INFO_VIEW_WOOD_TINT: &str =
+    "Blend each piece's unique color into its wood texture to make individual pieces easier to distinguish.";
+const INFO_VIEW_EXPLODE: &str =
+    "Push pieces outward from the puzzle center to inspect internal notches and intersections.";
+const INFO_VIEW_OPEN: &str =
+    "Add a small visual gap between adjacent voxels to make block seams easier to read.";
+const INFO_VIEW_CHAMFER: &str =
+    "Bevel voxel edges to catch specular highlights and give pieces a realistic wooden block look.";
+const INFO_VIEW_EDGES: &str = "Draw crisp wireframe outlines along piece edges.";
+const INFO_VIEW_SOLID: &str =
+    "Render pieces as continuous merged solids instead of individual separated unit cubes.";
+const INFO_VIEW_CHECKERED: &str =
+    "Alternate subtle light/dark shading across adjacent grid cells to help count voxel dimensions.";
+const INFO_VIEW_SHADOWS: &str =
+    "Render soft directional shadows and ambient occlusion between voxels.";
+const INFO_VIEW_TARGET: &str =
+    "Display a translucent wireframe overlay of the Result target shape in the 3D viewport.";
 
 #[derive(Clone, Debug)]
 struct EditorSnapshot {
@@ -336,7 +403,11 @@ impl PuzzleSolverApp {
         }
         self.puzzle.result.force_color(1);
 
-        let runner = SolverRunner::start(self.puzzle.clone(), self.prefs.solving.limits());
+        let runner = SolverRunner::start(
+            self.puzzle.clone(),
+            self.prefs.solving.limits(),
+            self.prefs.solving.max_threads,
+        );
         self.solver_runner = Some(runner);
         self.status_message = "Solving...".to_string();
     }
@@ -1812,28 +1883,32 @@ impl PuzzleSolverApp {
         ui.label(RichText::new("Solve options").strong());
         ui.add_enabled_ui(!running && !self.puzzle.solve_started, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
-            checkbox_row(
+            checkbox_row_info(
                 ui,
                 &mut self.puzzle.options.save_solutions,
                 "Save solutions",
+                INFO_SOLVE_SAVE,
                 compact,
             );
-            checkbox_row(
+            checkbox_row_info(
                 ui,
                 &mut self.puzzle.options.disassemble,
                 "Solve disassembly",
+                INFO_SOLVE_DISASSEMBLE,
                 compact,
             );
-            checkbox_row(
+            checkbox_row_info(
                 ui,
                 &mut self.puzzle.options.outer_limits,
                 "Outer limits of result must be filled",
+                INFO_SOLVE_OUTER_LIMITS,
                 compact,
             );
-            checkbox_row(
+            checkbox_row_info(
                 ui,
                 &mut self.puzzle.options.allow_doubles,
                 "Allow symmetric / mirrored solutions",
+                INFO_SOLVE_ALLOW_DOUBLES,
                 compact,
             );
         });
@@ -2024,6 +2099,7 @@ impl PuzzleSolverApp {
                 self.gen_runner = Some(GeneratorRunner::start(
                     self.puzzle.clone(),
                     self.gen_options.clone(),
+                    self.prefs.generating.max_threads,
                 ));
                 self.status_message = "Generating burrs…".to_string();
             }
@@ -2088,37 +2164,41 @@ impl PuzzleSolverApp {
         ui.label(RichText::new("Generator options").strong());
         ui.add_enabled_ui(!running, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
-            checkbox_row(
+            checkbox_row_info(
                 ui,
                 &mut self.gen_options.outer_limits,
                 "Outer limits must be filled",
+                INFO_GEN_OUTER_LIMITS,
                 compact,
             );
-            checkbox_row(
+            checkbox_row_info(
                 ui,
                 &mut self.gen_options.require_connected,
                 "Require connected pieces",
+                INFO_GEN_CONNECTED,
                 compact,
             );
-            checkbox_row(
+            checkbox_row_info(
                 ui,
                 &mut self.gen_options.disassemble_only,
                 "Disassemblable only",
+                INFO_GEN_DISASSEMBLE,
                 compact,
             );
-            checkbox_row(
+            checkbox_row_info(
                 ui,
                 &mut self.gen_options.notchable_only,
                 "Notchable only (saw-cut)",
+                INFO_GEN_NOTCHABLE,
                 compact,
             );
             if self.gen_options.notchable_only {
                 Self::show_pref_limit_control(
                     ui,
                     "Max notchable pieces",
+                    Some(INFO_GEN_MAX_NOTCHABLE),
                     &mut self.gen_options.max_notchable_combinations,
-                    1,
-                    MAX_NOTCHABLE_LIMIT,
+                    1..=MAX_NOTCHABLE_LIMIT,
                     1_000_000,
                     compact,
                 );
@@ -2126,48 +2206,52 @@ impl PuzzleSolverApp {
                 Self::show_pref_limit_control(
                     ui,
                     "Max non-notchable voxels",
+                    Some(INFO_GEN_MAX_NON_NOTCHABLE),
                     &mut self.gen_options.max_non_notchable_voxels,
-                    1,
-                    MAX_NON_NOTCHABLE_VOXELS_LIMIT,
+                    1..=MAX_NON_NOTCHABLE_VOXELS_LIMIT,
                     64,
                     compact,
                 );
             }
-            checkbox_row(
+            checkbox_row_info(
                 ui,
                 &mut self.gen_options.allow_empty,
                 "Allow empty voxels (holey)",
+                INFO_GEN_ALLOW_EMPTY,
                 compact,
             );
             if self.gen_options.allow_empty {
                 Self::show_pref_limit_control(
                     ui,
                     "Max empty voxels",
+                    Some(INFO_GEN_MAX_EMPTY),
                     &mut self.gen_options.max_empty_voxels,
-                    0,
-                    MAX_EMPTY_VOXELS_LIMIT,
+                    0..=MAX_EMPTY_VOXELS_LIMIT,
                     32,
                     compact,
                 );
             }
-            checkbox_row(
+            checkbox_row_info(
                 ui,
                 &mut self.gen_options.deduplicate,
                 "Deduplicate piece sets",
+                INFO_GEN_DEDUPLICATE,
                 compact,
             );
-            checkbox_row(
+            checkbox_row_info(
                 ui,
                 &mut self.gen_options.randomized,
                 "Random search order",
+                INFO_GEN_RANDOMIZED,
                 compact,
             );
             ui.add_space(2.0);
             let lvl_txt = format!("≥ {}", self.gen_options.min_move_level);
-            full_slider(
+            full_slider_info(
                 ui,
                 "Min first-piece level",
                 Some(&lvl_txt),
+                INFO_GEN_MIN_LEVEL,
                 &mut self.gen_options.min_move_level,
                 1..=10,
                 compact,
@@ -2175,12 +2259,23 @@ impl PuzzleSolverApp {
             Self::show_pref_limit_control(
                 ui,
                 "Max saved puzzles",
+                Some(INFO_GEN_MAX_SAVED),
                 &mut self.gen_options.max_saved,
-                1,
-                MAX_GEN_SAVED_LIMIT,
+                1..=MAX_GEN_SAVED_LIMIT,
                 200,
                 compact,
             );
+            let mut sample_attempts = self.gen_options.max_sample_attempts as usize;
+            Self::show_pref_limit_control(
+                ui,
+                "Max sample attempts",
+                Some(INFO_GEN_MAX_SAMPLE_ATTEMPTS),
+                &mut sample_attempts,
+                100..=MAX_SAMPLE_ATTEMPTS_LIMIT,
+                500_000,
+                compact,
+            );
+            self.gen_options.max_sample_attempts = sample_attempts as u64;
         });
 
         ui.separator();
@@ -2194,30 +2289,44 @@ impl PuzzleSolverApp {
                 .animate(running),
         );
         ui.add_space(4.0);
-        let rows: [(&str, String, bool); 6] = [
-            ("Checked:", self.gen_stats.checked.to_string(), false),
-            ("Connected:", self.gen_stats.valid_connected.to_string(), false),
+        let mode_str = if self.gen_stats.is_sampled {
+            format!("Sampled ({} max)", self.gen_options.max_sample_attempts)
+        } else if running || self.gen_stats.checked > 0 || self.gen_stats.pruned > 0 {
+            "Exhaustive".to_string()
+        } else {
+            "—".to_string()
+        };
+        let rows: [(&str, String, bool, Option<&str>); 7] = [
+            ("Mode:", mode_str, self.gen_stats.is_sampled, Some(INFO_GEN_MODE)),
+            ("Checked:", self.gen_stats.checked.to_string(), false, None),
+            ("Connected:", self.gen_stats.valid_connected.to_string(), false, None),
             (
                 "Disassemblable:",
                 self.gen_stats.valid_disassemblable.to_string(),
                 true,
+                None,
             ),
             (
                 "Best level / moves:",
                 format!("L{} ({}m)", self.gen_stats.best_level, self.gen_stats.best_moves),
                 true,
+                None,
             ),
             (
                 "Saved:",
                 format!("{} / {}", self.gen_solutions.len(), self.gen_options.max_saved),
                 false,
+                None,
             ),
-            ("Elapsed:", format!("{} ms", self.gen_stats.elapsed_ms), false),
+            ("Elapsed:", format!("{} ms", self.gen_stats.elapsed_ms), false, None),
         ];
         let row_h = if is_mobile { 28.0 } else { 24.0 };
-        for (idx, (label, val, bold)) in rows.iter().enumerate() {
+        for (idx, (label, val, bold, tip)) in rows.iter().enumerate() {
             let w = ui.available_width().max(120.0);
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::hover());
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::hover());
+            if let Some(t) = tip {
+                resp.on_hover_text(*t);
+            }
             if idx % 2 == 1 {
                 ui.painter()
                     .rect_filled(rect, 3.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10));
@@ -3166,16 +3275,22 @@ impl PuzzleSolverApp {
     fn show_pref_limit_control(
         ui: &mut egui::Ui,
         label: &str,
+        info: Option<&str>,
         value: &mut usize,
-        min_val: usize,
-        max_val: usize,
+        range: std::ops::RangeInclusive<usize>,
         slider_default_max: usize,
         compact: bool,
     ) {
+        let min_val = *range.start();
+        let max_val = *range.end();
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 3.0;
             ui.horizontal(|ui| {
-                ui.label(label);
+                let lbl = ui.label(label);
+                if let Some(tip) = info {
+                    lbl.on_hover_text(tip).on_disabled_hover_text(tip);
+                    info_icon(ui, tip);
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let speed = if max_val >= 100_000 { 1000.0 } else { 1.0 };
                     ui.add(
@@ -3210,9 +3325,9 @@ impl PuzzleSolverApp {
                 Self::show_pref_limit_control(
                     ui,
                     "Keep easiest solutions",
+                    Some(INFO_SOLVE_KEEP_EASIEST),
                     &mut self.prefs_draft.solving.keep_easiest_solutions,
-                    0,
-                    MAX_SOLUTION_LIMIT,
+                    0..=MAX_SOLUTION_LIMIT,
                     500,
                     compact,
                 );
@@ -3220,9 +3335,9 @@ impl PuzzleSolverApp {
                 Self::show_pref_limit_control(
                     ui,
                     "Keep hardest solutions",
+                    Some(INFO_SOLVE_KEEP_HARDEST),
                     &mut self.prefs_draft.solving.keep_hardest_solutions,
-                    0,
-                    MAX_SOLUTION_LIMIT,
+                    0..=MAX_SOLUTION_LIMIT,
                     500,
                     compact,
                 );
@@ -3239,32 +3354,48 @@ impl PuzzleSolverApp {
                     ));
                 }
 
+                ui.add_space(6.0);
+                Self::show_pref_limit_control(
+                    ui,
+                    "Max threads",
+                    Some(INFO_SOLVE_MAX_THREADS),
+                    &mut self.prefs_draft.solving.max_threads,
+                    1..=MAX_THREADS_LIMIT,
+                    64,
+                    compact,
+                );
+                ui.weak("Native multi-threading cap (clamped to available CPU cores; 1 = single-threaded).");
+
                 ui.separator();
                 ui.label(RichText::new("Default solve options (new puzzles)").strong());
                 ui.add_space(4.0);
                 ui.spacing_mut().item_spacing.y = 4.0;
-                checkbox_row(
+                checkbox_row_info(
                     ui,
                     &mut self.prefs_draft.solving.default_options.save_solutions,
                     "Save solutions",
+                    INFO_SOLVE_SAVE,
                     compact,
                 );
-                checkbox_row(
+                checkbox_row_info(
                     ui,
                     &mut self.prefs_draft.solving.default_options.disassemble,
                     "Solve disassembly",
+                    INFO_SOLVE_DISASSEMBLE,
                     compact,
                 );
-                checkbox_row(
+                checkbox_row_info(
                     ui,
                     &mut self.prefs_draft.solving.default_options.outer_limits,
                     "Outer limits of result must be filled",
+                    INFO_SOLVE_OUTER_LIMITS,
                     compact,
                 );
-                checkbox_row(
+                checkbox_row_info(
                     ui,
                     &mut self.prefs_draft.solving.default_options.allow_doubles,
                     "Allow symmetric / mirrored solutions",
+                    INFO_SOLVE_ALLOW_DOUBLES,
                     compact,
                 );
             }
@@ -3282,8 +3413,10 @@ impl PuzzleSolverApp {
                             .on_hover_text("Copy settings from the current Generator panel")
                             .clicked()
                         {
+                            let keep_threads = self.prefs_draft.generating.max_threads;
                             self.prefs_draft.generating =
                                 GeneratingPreferences::from_options(&self.gen_options);
+                            self.prefs_draft.generating.max_threads = keep_threads;
                         }
                         if ui
                             .add_enabled(
@@ -3319,8 +3452,10 @@ impl PuzzleSolverApp {
                                 .on_hover_text("Copy settings from the current Generator panel")
                                 .clicked()
                             {
+                                let keep_threads = self.prefs_draft.generating.max_threads;
                                 self.prefs_draft.generating =
                                     GeneratingPreferences::from_options(&self.gen_options);
+                                self.prefs_draft.generating.max_threads = keep_threads;
                             }
                         });
                     });
@@ -3330,19 +3465,40 @@ impl PuzzleSolverApp {
                 Self::show_pref_limit_control(
                     ui,
                     "Max saved puzzles",
+                    Some(INFO_GEN_MAX_SAVED),
                     &mut self.prefs_draft.generating.max_saved,
-                    1,
-                    MAX_GEN_SAVED_LIMIT,
+                    1..=MAX_GEN_SAVED_LIMIT,
                     500,
                     compact,
                 );
                 ui.add_space(4.0);
                 Self::show_pref_limit_control(
                     ui,
+                    "Max sample attempts",
+                    Some(INFO_GEN_MAX_SAMPLE_ATTEMPTS),
+                    &mut self.prefs_draft.generating.max_sample_attempts,
+                    100..=MAX_SAMPLE_ATTEMPTS_LIMIT,
+                    500_000,
+                    compact,
+                );
+                ui.add_space(4.0);
+                Self::show_pref_limit_control(
+                    ui,
+                    "Max threads",
+                    Some(INFO_GEN_MAX_THREADS),
+                    &mut self.prefs_draft.generating.max_threads,
+                    1..=MAX_THREADS_LIMIT,
+                    64,
+                    compact,
+                );
+                ui.weak("Native multi-threading cap (clamped to available CPU cores; 1 = single-threaded).");
+                ui.add_space(4.0);
+                Self::show_pref_limit_control(
+                    ui,
                     "Max notchable pieces",
+                    Some(INFO_GEN_MAX_NOTCHABLE),
                     &mut self.prefs_draft.generating.max_notchable_combinations,
-                    1,
-                    MAX_NOTCHABLE_LIMIT,
+                    1..=MAX_NOTCHABLE_LIMIT,
                     1_000_000,
                     compact,
                 );
@@ -3350,18 +3506,19 @@ impl PuzzleSolverApp {
                 Self::show_pref_limit_control(
                     ui,
                     "Max non-notchable voxels",
+                    Some(INFO_GEN_MAX_NON_NOTCHABLE),
                     &mut self.prefs_draft.generating.max_non_notchable_voxels,
-                    1,
-                    MAX_NON_NOTCHABLE_VOXELS_LIMIT,
+                    1..=MAX_NON_NOTCHABLE_VOXELS_LIMIT,
                     64,
                     compact,
                 );
                 ui.add_space(4.0);
                 let lvl_txt = format!("≥ {}", self.prefs_draft.generating.min_move_level);
-                full_slider(
+                full_slider_info(
                     ui,
                     "Min first-piece level",
                     Some(&lvl_txt),
+                    INFO_GEN_MIN_LEVEL,
                     &mut self.prefs_draft.generating.min_move_level,
                     1..=10,
                     compact,
@@ -3369,57 +3526,64 @@ impl PuzzleSolverApp {
 
                 ui.add_space(6.0);
                 ui.spacing_mut().item_spacing.y = 4.0;
-                checkbox_row(
+                checkbox_row_info(
                     ui,
                     &mut self.prefs_draft.generating.outer_limits,
                     "Outer limits must be filled",
+                    INFO_GEN_OUTER_LIMITS,
                     compact,
                 );
-                checkbox_row(
+                checkbox_row_info(
                     ui,
                     &mut self.prefs_draft.generating.require_connected,
                     "Require connected pieces",
+                    INFO_GEN_CONNECTED,
                     compact,
                 );
-                checkbox_row(
+                checkbox_row_info(
                     ui,
                     &mut self.prefs_draft.generating.disassemble_only,
                     "Disassemblable only",
+                    INFO_GEN_DISASSEMBLE,
                     compact,
                 );
-                checkbox_row(
+                checkbox_row_info(
                     ui,
                     &mut self.prefs_draft.generating.notchable_only,
                     "Notchable only (saw-cut)",
+                    INFO_GEN_NOTCHABLE,
                     compact,
                 );
-                checkbox_row(
+                checkbox_row_info(
                     ui,
                     &mut self.prefs_draft.generating.allow_empty,
                     "Allow empty voxels (holey)",
+                    INFO_GEN_ALLOW_EMPTY,
                     compact,
                 );
                 if self.prefs_draft.generating.allow_empty {
                     Self::show_pref_limit_control(
                         ui,
                         "Max empty voxels",
+                        Some(INFO_GEN_MAX_EMPTY),
                         &mut self.prefs_draft.generating.max_empty_voxels,
-                        0,
-                        MAX_EMPTY_VOXELS_LIMIT,
+                        0..=MAX_EMPTY_VOXELS_LIMIT,
                         32,
                         compact,
                     );
                 }
-                checkbox_row(
+                checkbox_row_info(
                     ui,
                     &mut self.prefs_draft.generating.deduplicate,
                     "Deduplicate piece sets",
+                    INFO_GEN_DEDUPLICATE,
                     compact,
                 );
-                checkbox_row(
+                checkbox_row_info(
                     ui,
                     &mut self.prefs_draft.generating.randomized,
                     "Random search order",
+                    INFO_GEN_RANDOMIZED,
                     compact,
                 );
             }
@@ -3482,7 +3646,10 @@ impl PuzzleSolverApp {
                     MaterialMode::WoodPerPiece => "Mixed Woods (per piece)",
                     MaterialMode::Wood(i) => WOOD_TEXTURES.get(i).map_or("Solid Colors", |t| t.name),
                 };
-                ui.label("Material");
+                ui.horizontal(|ui| {
+                    ui.label("Material").on_hover_text(INFO_VIEW_MATERIAL);
+                    info_icon(ui, INFO_VIEW_MATERIAL);
+                });
                 ui.scope(|ui| {
                     if is_mobile {
                         ui.spacing_mut().interact_size.y = 38.0;
@@ -3519,20 +3686,22 @@ impl PuzzleSolverApp {
                         "{}%",
                         (self.prefs_draft.view.wood_tint_amount * 100.0).round() as i32
                     );
-                    full_slider(
+                    full_slider_info(
                         ui,
                         "Wood tint",
                         Some(&tint_txt),
+                        INFO_VIEW_WOOD_TINT,
                         &mut self.prefs_draft.view.wood_tint_amount,
                         0.0..=1.0,
                         compact,
                     );
                 }
                 let exp_txt = format!("{:.2}", self.prefs_draft.view.exploded);
-                full_slider(
+                full_slider_info(
                     ui,
                     "Explode view",
                     Some(&exp_txt),
+                    INFO_VIEW_EXPLODE,
                     &mut self.prefs_draft.view.exploded,
                     0.0..=3.0,
                     compact,
@@ -3541,19 +3710,21 @@ impl PuzzleSolverApp {
                     "{}%",
                     (self.prefs_draft.view.open_amount * 100.0).round() as i32
                 );
-                full_slider(
+                full_slider_info(
                     ui,
                     "Open / gap",
                     Some(&open_txt),
+                    INFO_VIEW_OPEN,
                     &mut self.prefs_draft.view.open_amount,
                     0.0..=1.0,
                     compact,
                 );
                 let chamf_txt = format!("{:.3}", self.prefs_draft.view.chamfer_amount);
-                full_slider(
+                full_slider_info(
                     ui,
                     "Edge chamfer",
                     Some(&chamf_txt),
+                    INFO_VIEW_CHAMFER,
                     &mut self.prefs_draft.view.chamfer_amount,
                     0.0..=0.16,
                     compact,
@@ -3561,24 +3732,39 @@ impl PuzzleSolverApp {
 
                 ui.add_space(6.0);
                 ui.spacing_mut().item_spacing.y = 4.0;
-                checkbox_row(ui, &mut self.prefs_draft.view.show_edges, "Edges", compact);
-                checkbox_row(
+                checkbox_row_info(
+                    ui,
+                    &mut self.prefs_draft.view.show_edges,
+                    "Edges",
+                    INFO_VIEW_EDGES,
+                    compact,
+                );
+                checkbox_row_info(
                     ui,
                     &mut self.prefs_draft.view.solid_pieces,
                     "Solid Pieces",
+                    INFO_VIEW_SOLID,
                     compact,
                 );
-                checkbox_row(
+                checkbox_row_info(
                     ui,
                     &mut self.prefs_draft.view.checkered,
                     "Checkered",
+                    INFO_VIEW_CHECKERED,
                     compact,
                 );
-                checkbox_row(ui, &mut self.prefs_draft.view.shadows, "Shadows", compact);
-                checkbox_row(
+                checkbox_row_info(
+                    ui,
+                    &mut self.prefs_draft.view.shadows,
+                    "Shadows",
+                    INFO_VIEW_SHADOWS,
+                    compact,
+                );
+                checkbox_row_info(
                     ui,
                     &mut self.prefs_draft.view.show_result_overlay,
                     "Show Target",
+                    INFO_VIEW_TARGET,
                     compact,
                 );
             }

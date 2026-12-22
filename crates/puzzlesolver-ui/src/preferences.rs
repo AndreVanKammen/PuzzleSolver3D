@@ -8,14 +8,18 @@ use crate::samples::WOOD_TEXTURES;
 
 pub const MAX_SOLUTION_LIMIT: usize = 10_000;
 pub const MAX_GEN_SAVED_LIMIT: usize = 10_000;
+pub const MAX_SAMPLE_ATTEMPTS_LIMIT: usize = 10_000_000;
 pub const MAX_EMPTY_VOXELS_LIMIT: usize = 10_000;
 pub const MAX_NOTCHABLE_LIMIT: usize = 10_000_000;
 pub const MAX_NON_NOTCHABLE_VOXELS_LIMIT: usize = 256;
+pub const DEFAULT_MAX_THREADS: usize = 32;
+pub const MAX_THREADS_LIMIT: usize = 256;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SolvingPreferences {
     pub keep_easiest_solutions: usize,
     pub keep_hardest_solutions: usize,
+    pub max_threads: usize,
     pub default_options: SolveOptions,
 }
 
@@ -24,6 +28,7 @@ impl Default for SolvingPreferences {
         Self {
             keep_easiest_solutions: DEFAULT_MAX_EASIEST_SOLUTIONS,
             keep_hardest_solutions: DEFAULT_MAX_HARDEST_SOLUTIONS,
+            max_threads: DEFAULT_MAX_THREADS,
             default_options: SolveOptions::default(),
         }
     }
@@ -47,6 +52,8 @@ pub struct GeneratingPreferences {
     pub max_empty_voxels: usize,
     pub min_move_level: usize,
     pub max_saved: usize,
+    pub max_sample_attempts: usize,
+    pub max_threads: usize,
     pub deduplicate: bool,
     pub randomized: bool,
 }
@@ -70,6 +77,8 @@ impl GeneratingPreferences {
             max_empty_voxels: opts.max_empty_voxels,
             min_move_level: opts.min_move_level,
             max_saved: opts.max_saved,
+            max_sample_attempts: opts.max_sample_attempts as usize,
+            max_threads: DEFAULT_MAX_THREADS,
             deduplicate: opts.deduplicate,
             randomized: opts.randomized,
         }
@@ -90,6 +99,9 @@ impl GeneratingPreferences {
         opts.max_empty_voxels = self.max_empty_voxels.min(MAX_EMPTY_VOXELS_LIMIT);
         opts.min_move_level = self.min_move_level.clamp(1, 10);
         opts.max_saved = self.max_saved.clamp(1, MAX_GEN_SAVED_LIMIT);
+        opts.max_sample_attempts = self
+            .max_sample_attempts
+            .clamp(100, MAX_SAMPLE_ATTEMPTS_LIMIT) as u64;
         opts.deduplicate = self.deduplicate;
         opts.randomized = self.randomized;
     }
@@ -158,6 +170,7 @@ impl AppPreferences {
             self.solving.keep_easiest_solutions.min(MAX_SOLUTION_LIMIT);
         self.solving.keep_hardest_solutions =
             self.solving.keep_hardest_solutions.min(MAX_SOLUTION_LIMIT);
+        self.solving.max_threads = self.solving.max_threads.clamp(1, MAX_THREADS_LIMIT);
 
         self.generating.max_notchable_combinations = self
             .generating
@@ -171,6 +184,11 @@ impl AppPreferences {
             self.generating.max_empty_voxels.min(MAX_EMPTY_VOXELS_LIMIT);
         self.generating.min_move_level = self.generating.min_move_level.clamp(1, 10);
         self.generating.max_saved = self.generating.max_saved.clamp(1, MAX_GEN_SAVED_LIMIT);
+        self.generating.max_sample_attempts = self
+            .generating
+            .max_sample_attempts
+            .clamp(100, MAX_SAMPLE_ATTEMPTS_LIMIT);
+        self.generating.max_threads = self.generating.max_threads.clamp(1, MAX_THREADS_LIMIT);
 
         if let MaterialMode::Wood(idx) = self.view.material {
             if idx >= WOOD_TEXTURES.len() {
@@ -196,6 +214,7 @@ impl AppPreferences {
             "keep_hardest_solutions = {}\n",
             self.solving.keep_hardest_solutions
         ));
+        out.push_str(&format!("max_threads = {}\n", self.solving.max_threads));
         out.push_str(&format!(
             "save_solutions = {}\n",
             self.solving.default_options.save_solutions
@@ -248,6 +267,11 @@ impl AppPreferences {
             self.generating.min_move_level
         ));
         out.push_str(&format!("max_saved = {}\n", self.generating.max_saved));
+        out.push_str(&format!(
+            "max_sample_attempts = {}\n",
+            self.generating.max_sample_attempts
+        ));
+        out.push_str(&format!("max_threads = {}\n", self.generating.max_threads));
         out.push_str(&format!("deduplicate = {}\n", self.generating.deduplicate));
         out.push_str(&format!("randomized = {}\n", self.generating.randomized));
 
@@ -306,6 +330,11 @@ impl AppPreferences {
                     "keep_hardest_solutions" => {
                         if let Ok(n) = val.parse::<usize>() {
                             prefs.solving.keep_hardest_solutions = n;
+                        }
+                    }
+                    "max_threads" => {
+                        if let Ok(n) = val.parse::<usize>() {
+                            prefs.solving.max_threads = n;
                         }
                     }
                     "save_solutions" => {
@@ -379,6 +408,16 @@ impl AppPreferences {
                     "max_saved" => {
                         if let Ok(n) = val.parse::<usize>() {
                             prefs.generating.max_saved = n;
+                        }
+                    }
+                    "max_sample_attempts" => {
+                        if let Ok(n) = val.parse::<usize>() {
+                            prefs.generating.max_sample_attempts = n;
+                        }
+                    }
+                    "max_threads" => {
+                        if let Ok(n) = val.parse::<usize>() {
+                            prefs.generating.max_threads = n;
                         }
                     }
                     "deduplicate" => {
@@ -596,12 +635,14 @@ fn parse_material(s: &str) -> Option<MaterialMode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use puzzlesolver_core::DEFAULT_MAX_SAMPLE_ATTEMPTS;
 
     #[test]
     fn preferences_roundtrip_all_sections() {
         let mut prefs = AppPreferences::default();
         prefs.solving.keep_easiest_solutions = 25;
         prefs.solving.keep_hardest_solutions = 75;
+        prefs.solving.max_threads = 12;
         prefs.solving.default_options.outer_limits = false;
         prefs.solving.default_options.allow_doubles = true;
 
@@ -612,6 +653,8 @@ mod tests {
         prefs.generating.max_empty_voxels = 128;
         prefs.generating.min_move_level = 4;
         prefs.generating.max_saved = 250;
+        prefs.generating.max_sample_attempts = 250_000;
+        prefs.generating.max_threads = 8;
         prefs.generating.randomized = true;
 
         prefs.view.material = MaterialMode::Wood(2);
@@ -647,12 +690,15 @@ mod tests {
             [solving]
             keep_easiest_solutions = 999999
             keep_hardest_solutions = not_a_number
+            max_threads = 0
             [generating]
             min_move_level = 0
             max_notchable_combinations = 0
             max_non_notchable_voxels = 999
             max_empty_voxels = 99999
             max_saved = 0
+            max_sample_attempts = 10
+            max_threads = 9999
             [view]
             material = wood:UnknownWood
             wood_tint_amount = NaN
@@ -665,6 +711,7 @@ mod tests {
             prefs.solving.keep_hardest_solutions,
             DEFAULT_MAX_HARDEST_SOLUTIONS
         );
+        assert_eq!(prefs.solving.max_threads, 1);
         assert_eq!(prefs.generating.min_move_level, 1);
         assert_eq!(prefs.generating.max_notchable_combinations, 1);
         assert_eq!(
@@ -673,6 +720,12 @@ mod tests {
         );
         assert_eq!(prefs.generating.max_empty_voxels, MAX_EMPTY_VOXELS_LIMIT);
         assert_eq!(prefs.generating.max_saved, 1);
+        assert_eq!(prefs.generating.max_sample_attempts, 100);
+        assert_eq!(prefs.generating.max_threads, MAX_THREADS_LIMIT);
+        assert_eq!(
+            GeneratingPreferences::default().max_sample_attempts,
+            DEFAULT_MAX_SAMPLE_ATTEMPTS as usize
+        );
         assert_eq!(prefs.view.material, MaterialMode::WoodPerPiece);
         assert_eq!(prefs.view.wood_tint_amount, 0.0);
         assert!((prefs.view.chamfer_amount - 0.16).abs() < 1e-6);

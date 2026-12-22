@@ -60,8 +60,8 @@ pub const DEFAULT_MAX_NON_NOTCHABLE_VOXELS: usize = 16;
 /// 30-overlap-voxel 12-piece cages) can be generated without exhausting memory.
 const EXHAUSTIVE_NON_NOTCHABLE_MAX_REM: usize = 16;
 const EXHAUSTIVE_NOTCHABLE_MAX_COMBOS: usize = 65_536;
-/// Attempt budget for constructive large-puzzle generation before finishing cleanly.
-const CONSTRUCTIVE_MAX_ATTEMPTS: u64 = 100_000;
+/// Default attempt budget for constructive large-puzzle sampling before finishing cleanly.
+pub const DEFAULT_MAX_SAMPLE_ATTEMPTS: u64 = 100_000;
 
 /// Maximum number of precomputed/cached `RotationOffsets` kept in memory across slots so very
 /// large notchable pattern sets do not exhaust RAM during generator startup or search.
@@ -96,6 +96,8 @@ pub struct GeneratorOptions {
     pub min_move_level: usize,
     /// Maximum number of generated puzzles kept (ranked highest level, then most total moves).
     pub max_saved: usize,
+    /// Number of random attempts tested when large placements switch to constructive sampling.
+    pub max_sample_attempts: u64,
     /// Deduplicate generated puzzles that have the same piece shapes up to rotation/relabeling.
     pub deduplicate: bool,
     /// Shuffle per-slot pattern order for diverse early discoveries.
@@ -118,6 +120,7 @@ impl Default for GeneratorOptions {
             min_piece_voxels: 1,
             min_move_level: 1,
             max_saved: 100,
+            max_sample_attempts: DEFAULT_MAX_SAMPLE_ATTEMPTS,
             deduplicate: true,
             randomized: false,
             seed: 0x2026_1221_b001,
@@ -143,6 +146,8 @@ pub struct GeneratorStats {
     /// Progress scaled `0..=100_000`.
     pub progress: i32,
     pub elapsed_ms: u64,
+    /// True when the generator used stochastic constructive sampling instead of exhaustive search.
+    pub is_sampled: bool,
 }
 
 impl Default for GeneratorStats {
@@ -160,6 +165,7 @@ impl Default for GeneratorStats {
             hole_counts: [0; 33],
             progress: 0,
             elapsed_ms: 0,
+            is_sampled: false,
         }
     }
 }
@@ -269,6 +275,7 @@ struct FastRotTable {
 /// One independent subproblem produced by solid first-move closure decomposition:
 /// moving `s_slots` by `dir` as the first move forces `s_slots` to exactly cover `s_target`
 /// and `ns_slots` to exactly cover `ns_target`.
+#[derive(Clone)]
 struct FirstMoveTask {
     s_slots: Vec<usize>,
     ns_slots: Vec<usize>,
@@ -277,8 +284,6 @@ struct FirstMoveTask {
     /// Cached exact-cover pattern index combos for `s_slots` and `ns_slots`.
     s_combos: Vec<Vec<usize>>,
     ns_combos: Vec<Vec<usize>>,
-    s_idx: usize,
-    ns_idx: usize,
     initialized: bool,
 }
 
@@ -348,10 +353,13 @@ pub struct IncrementalGenerator {
     /// Fixed root slot (first slot chosen; used to partition fallback work across threads).
     root_slot: usize,
     root_range: (usize, usize),
-    /// Optional first-move closure task list (replaces naive backtracking when active).
-    first_move_tasks: Option<Vec<FirstMoveTask>>,
+    /// Optional first-move closure task list (shared read-only across parallel workers once initialized).
+    first_move_tasks: Option<std::sync::Arc<Vec<FirstMoveTask>>>,
     fm_task_idx: usize,
     fm_task_end: usize,
+    fm_s_idx: usize,
+    fm_s_end: Option<usize>,
+    fm_n_idx: usize,
     used: Vec<u64>,
     used0: u64,
     chosen: Vec<usize>,
@@ -368,8 +376,10 @@ pub struct IncrementalGenerator {
     canonical_tree_pruning: bool,
     /// Rotations `r` in `fast_rot` paired with the source slot `si` that maps to `root_slot`.
     rot_to_root: Vec<Vec<usize>>,
-    /// Cached `(level, shifts.len())` of the worst retained solution once `solutions.len() == max_saved`.
-    worst_saved_rank: (usize, usize),
+    /// Cached `(level, shifts.len())` cutoff: once retained solutions reach `max_saved` (or a
+    /// coordinator supplies a global cutoff), candidates with `rank <= min_retain_rank` are
+    /// fast-rejected before allocating a `VoxelGrid` or computing fallback dedup keys.
+    min_retain_rank: (usize, usize),
     /// Reusable `AnalysisResult` shell for zero-allocation disassembly checks.
     direct_analysis: AnalysisResult,
     direct_placements: Vec<PiecePlacement>,
@@ -610,7 +620,7 @@ impl IncrementalGenerator {
                 notchable_slice_of,
                 rng: Rng::new(options.seed),
                 attempts: 0,
-                max_attempts: CONSTRUCTIVE_MAX_ATTEMPTS,
+                max_attempts: options.max_sample_attempts.max(1),
                 occ: vec![0u8; total],
                 parent: vec![u32::MAX; total],
                 bfs_queue: Vec::with_capacity(total.min(256)),
@@ -641,6 +651,9 @@ impl IncrementalGenerator {
                 first_move_tasks: None,
                 fm_task_idx: 0,
                 fm_task_end: 0,
+                fm_s_idx: 0,
+                fm_s_end: None,
+                fm_n_idx: 0,
                 used: vec![0u64; ov_words.max(1)],
                 used0: 0,
                 chosen: vec![0usize; slot_count],
@@ -654,12 +667,15 @@ impl IncrementalGenerator {
                 use_fast_dedup: false,
                 canonical_tree_pruning: false,
                 rot_to_root: Vec::new(),
-                worst_saved_rank: (0, 0),
+                min_retain_rank: (0, 0),
                 direct_analysis,
                 direct_placements,
                 cached_ro_count: 0,
                 constructive: Some(state),
-                stats: GeneratorStats::default(),
+                stats: GeneratorStats {
+                    is_sampled: true,
+                    ..Default::default()
+                },
                 solutions: Vec::new(),
                 finished: false,
             });
@@ -825,9 +841,12 @@ impl IncrementalGenerator {
             slot_ov_mask0,
             root_slot,
             root_range: (0, root_len),
-            first_move_tasks,
+            first_move_tasks: first_move_tasks.map(std::sync::Arc::new),
             fm_task_idx: 0,
             fm_task_end: fm_len,
+            fm_s_idx: 0,
+            fm_s_end: None,
+            fm_n_idx: 0,
             used: vec![0u64; ov_words.max(1)],
             used0: 0,
             chosen: vec![0usize; slot_count],
@@ -841,7 +860,7 @@ impl IncrementalGenerator {
             use_fast_dedup,
             canonical_tree_pruning,
             rot_to_root,
-            worst_saved_rank: (0, 0),
+            min_retain_rank: (0, 0),
             direct_analysis,
             direct_placements,
             cached_ro_count,
@@ -890,6 +909,9 @@ impl IncrementalGenerator {
             let e = end.min(len).max(s);
             self.fm_task_idx = s;
             self.fm_task_end = e;
+            self.fm_s_idx = 0;
+            self.fm_s_end = None;
+            self.fm_n_idx = 0;
             if s >= e {
                 self.stats.progress = 100_000;
                 self.finished = true;
@@ -928,6 +950,9 @@ impl IncrementalGenerator {
             first_move_tasks: None,
             fm_task_idx: 0,
             fm_task_end: 0,
+            fm_s_idx: 0,
+            fm_s_end: None,
+            fm_n_idx: 0,
             used: vec![0u64; self.ov_words],
             used0: 0,
             chosen: vec![0usize; self.slot_count],
@@ -941,7 +966,7 @@ impl IncrementalGenerator {
             use_fast_dedup: self.use_fast_dedup,
             canonical_tree_pruning: self.canonical_tree_pruning,
             rot_to_root: self.rot_to_root.clone(),
-            worst_saved_rank: (0, 0),
+            min_retain_rank: (0, 0),
             direct_analysis: self.direct_analysis.clone(),
             direct_placements: self.direct_placements.clone(),
             cached_ro_count: self.cached_ro_count,
@@ -993,6 +1018,248 @@ impl IncrementalGenerator {
         true
     }
 
+    pub fn is_constructive(&self) -> bool {
+        self.constructive.is_some()
+    }
+
+    pub fn uses_first_move_tasks(&self) -> bool {
+        self.first_move_tasks.is_some()
+    }
+
+    pub fn uses_fast_dedup(&self) -> bool {
+        self.use_fast_dedup
+    }
+
+    pub fn uses_exact_canonical_dedup(&self) -> bool {
+        self.canonical_tree_pruning
+    }
+
+    /// Pre-initialize all solid first-move tasks once on `self` and return fine-grained
+    /// `(task_idx, s_start, s_end)` work slices plus the total leaf count.
+    /// Once prepared, `clone_fresh_worker()` shares `first_move_tasks` via `Arc` with zero cloning!
+    pub fn prepare_first_move_slices(&mut self) -> (Vec<(usize, usize, usize)>, u64) {
+        let Some(ref mut tasks_arc) = self.first_move_tasks else {
+            return (Vec::new(), 0);
+        };
+        let tasks = std::sync::Arc::make_mut(tasks_arc);
+        let mut slices = Vec::new();
+        let mut total_leaves = 0u64;
+        for (ti, t) in tasks.iter_mut().enumerate() {
+            if !t.initialized {
+                let s_combos = enumerate_exact_cover_u64(&self.slot_patterns, &t.s_slots, t.s_target);
+                let ns_combos = if s_combos.is_empty() {
+                    Vec::new()
+                } else {
+                    enumerate_exact_cover_u64(&self.slot_patterns, &t.ns_slots, t.ns_target)
+                };
+                t.s_combos = s_combos;
+                t.ns_combos = ns_combos;
+                t.initialized = true;
+            }
+            if t.s_combos.len() < t.ns_combos.len() {
+                std::mem::swap(&mut t.s_slots, &mut t.ns_slots);
+                std::mem::swap(&mut t.s_combos, &mut t.ns_combos);
+                std::mem::swap(&mut t.s_target, &mut t.ns_target);
+            }
+            let s_len = t.s_combos.len();
+            let n_len = t.ns_combos.len();
+            if s_len == 0 || n_len == 0 {
+                continue;
+            }
+            total_leaves = total_leaves.saturating_add((s_len as u64).saturating_mul(n_len as u64));
+            let chunk_s = (8_192 / n_len.max(1)).clamp(1, s_len);
+            let mut s0 = 0usize;
+            while s0 < s_len {
+                let s1 = (s0 + chunk_s).min(s_len);
+                slices.push((ti, s0, s1));
+                s0 = s1;
+            }
+        }
+        (slices, total_leaves)
+    }
+
+    /// Reset this worker to execute a single pre-initialized first-move slice `(ti, s_start..s_end)`.
+    pub fn reset_to_first_move_slice(&mut self, task_idx: usize, s_start: usize, s_end: usize) {
+        self.fm_task_idx = task_idx;
+        self.fm_task_end = task_idx + 1;
+        self.fm_s_idx = s_start;
+        self.fm_s_end = Some(s_end);
+        self.fm_n_idx = 0;
+        self.stats = GeneratorStats::default();
+        self.solutions.clear();
+        self.finished = s_start >= s_end;
+    }
+
+    pub fn supports_depth1_sharding(&self) -> bool {
+        self.constructive.is_none()
+            && self.single_word
+            && self.first_move_tasks.is_none()
+            && !self.slot_patterns.is_empty()
+            && !self.slot_patterns[self.root_slot].is_empty()
+    }
+
+    pub fn constructive_max_attempts(&self) -> u64 {
+        self.constructive.as_ref().map_or(0, |c| c.max_attempts)
+    }
+
+    pub fn constructive_attempts(&self) -> u64 {
+        self.constructive.as_ref().map_or(0, |c| c.attempts)
+    }
+
+    /// Override PRNG seed and attempt budget for a parallel constructive worker.
+    pub fn with_constructive_budget(mut self, seed: u64, max_attempts: u64) -> Self {
+        if let Some(ref mut c) = self.constructive {
+            c.rng = Rng::new(seed);
+            c.max_attempts = max_attempts.max(1);
+            c.attempts = 0;
+        }
+        self.finished = false;
+        self
+    }
+
+    /// Clone precomputed exhaustive search tables into a fresh worker instance (reuses precomputed
+    /// `slot_patterns` and `fast_rot` without re-analyzing the puzzle).
+    pub fn clone_fresh_worker(&self) -> Self {
+        let root_len = self
+            .slot_patterns
+            .get(self.root_slot)
+            .map_or(0, Vec::len);
+        let mut worker = Self {
+            options: self.options.clone(),
+            max: self.max,
+            slot_count: self.slot_count,
+            ov_offsets: self.ov_offsets.clone(),
+            ov_words: self.ov_words,
+            single_word: self.single_word,
+            required_mask: self.required_mask.clone(),
+            required_bit0: self.required_bit0,
+            slot_fixed: self.slot_fixed.clone(),
+            slot_patterns: self.slot_patterns.clone(),
+            slot_ov_mask0: self.slot_ov_mask0.clone(),
+            root_slot: self.root_slot,
+            root_range: (0, root_len),
+            first_move_tasks: self.first_move_tasks.clone(),
+            fm_task_idx: 0,
+            fm_task_end: self.first_move_tasks.as_ref().map_or(0, |t| t.len()),
+            fm_s_idx: 0,
+            fm_s_end: None,
+            fm_n_idx: 0,
+            used: vec![0u64; self.ov_words],
+            used0: 0,
+            chosen: vec![0usize; self.slot_count],
+            used_ov_count: 0,
+            max_empty_ov: self.max_empty_ov,
+            stack: Vec::with_capacity(self.slot_count + 1),
+            disasm: Disassembler::new(),
+            seen_fast: HashSet::with_hasher(GenFxBuildHasher),
+            seen_keys: HashSet::with_hasher(GenFxBuildHasher),
+            fast_rot: self.fast_rot.clone(),
+            use_fast_dedup: self.use_fast_dedup,
+            canonical_tree_pruning: self.canonical_tree_pruning,
+            rot_to_root: self.rot_to_root.clone(),
+            min_retain_rank: (0, 0),
+            direct_analysis: self.direct_analysis.clone(),
+            direct_placements: self.direct_placements.clone(),
+            cached_ro_count: self.cached_ro_count,
+            constructive: None,
+            stats: GeneratorStats::default(),
+            solutions: Vec::new(),
+            finished: false,
+        };
+        if !self.slot_patterns.is_empty() {
+            worker.reset_to_root_range(0, root_len);
+        }
+        worker
+    }
+
+    /// Reset this exhaustive worker to explore `start..end` at `depth == 0` while keeping
+    /// precomputed `slot_patterns` and reusable `Disassembler` buffers intact.
+    pub fn reset_to_root_range(&mut self, start: usize, end: usize) {
+        if self.slot_patterns.is_empty() || self.first_move_tasks.is_some() {
+            self.finished = true;
+            return;
+        }
+        let len = self.slot_patterns[self.root_slot].len();
+        let s = start.min(len);
+        let e = end.min(len).max(s);
+        self.root_range = (s, e);
+        self.used.fill(0);
+        self.used0 = 0;
+        self.used_ov_count = 0;
+        self.stack.clear();
+        self.stats = GeneratorStats::default();
+        self.solutions.clear();
+        self.finished = s >= e;
+        if !self.finished {
+            let all_cands: Vec<Vec<usize>> = (0..self.slot_count)
+                .map(|si| (0..self.slot_patterns[si].len()).collect())
+                .collect();
+            self.stack.push(ExactCoverFrame {
+                depth: 0,
+                slot_idx: self.root_slot,
+                next_idx: s,
+                slot_cands: all_cands,
+                assigned_slots_mask: 1u64 << self.root_slot,
+                placed: None,
+            });
+        }
+    }
+
+    /// Reset this single-word exhaustive worker to explore a single `(root_idx, child_idx)` branch
+    /// at `depth == 1`. Returns `false` if the branch is pruned immediately.
+    pub fn reset_to_root_child(&mut self, root_idx: usize, child_idx: usize) -> bool {
+        if !self.supports_depth1_sharding() {
+            return false;
+        }
+        self.reset_to_root_range(root_idx, root_idx + 1);
+        self.restrict_to_root_child(root_idx, child_idx)
+    }
+
+    /// Expand all unpruned `(root_idx, child_idx)` depth-1 branches using a single reusable probe
+    /// worker (fast fine-grained work-stealing list for parallel execution).
+    pub fn depth1_tasks(&self) -> Vec<(usize, usize)> {
+        if !self.supports_depth1_sharding() {
+            return Vec::new();
+        }
+        let root_count = self.root_pattern_count();
+        let mut probe = self.clone_fresh_worker();
+        let mut tasks = Vec::new();
+        for r in 0..root_count {
+            probe.reset_to_root_range(r, r + 1);
+            let _ = probe.step_budget_u64(1);
+            if let Some(f1) = probe.stack.get(1) {
+                let cc = f1.slot_cands[f1.slot_idx].len();
+                for c in 0..cc {
+                    tasks.push((r, c));
+                }
+            }
+        }
+        tasks
+    }
+
+    /// Raise the fast-reject rank cutoff `(level, shifts.len())` from a coordinator's global top-N
+    /// worst solution so parallel workers skip building and sending weaker candidates.
+    pub fn raise_min_retain_rank(&mut self, rank: (usize, usize)) {
+        if rank > self.min_retain_rank {
+            self.min_retain_rank = rank;
+        }
+    }
+
+    /// Drain incremental stats and newly retained solutions since the previous drain (preserving
+    /// `min_retain_rank` so workers continue fast-rejecting worse candidates).
+    pub fn take_delta_update(&mut self) -> (GeneratorStats, Vec<PuzzleSolution>) {
+        let is_sampled = self.constructive.is_some();
+        let stats = std::mem::replace(
+            &mut self.stats,
+            GeneratorStats {
+                is_sampled,
+                ..Default::default()
+            },
+        );
+        let sols = std::mem::take(&mut self.solutions);
+        (stats, sols)
+    }
+
     /// Merge another shard generator's stats and solutions into `self` (for parallel runs).
     pub fn merge_from(&mut self, other: IncrementalGenerator) {
         self.stats.checked += other.stats.checked;
@@ -1021,7 +1288,7 @@ impl IncrementalGenerator {
         }
         if self.solutions.len() >= cap {
             if let Some(last) = self.solutions.last() {
-                self.worst_saved_rank = (first_piece_shift_level(last), last.shifts.len());
+                self.min_retain_rank = (first_piece_shift_level(last), last.shifts.len());
             }
         }
     }
@@ -1112,21 +1379,6 @@ impl IncrementalGenerator {
         self.stats.valid_connected += 1;
 
         let piece_voxels = &self.constructive.as_ref().unwrap().piece_voxels;
-        let mut sol_grid = VoxelGrid::new(self.max);
-        for si in 0..self.slot_count {
-            let color = (si + 1) as u8;
-            for &off in &piece_voxels[si] {
-                sol_grid.data[off] = color;
-            }
-        }
-
-        if self.options.deduplicate {
-            let key = canonical_piece_set_key(&sol_grid, self.slot_count);
-            if !self.seen_keys.insert(key) {
-                self.stats.duplicates_skipped += 1;
-                return;
-            }
-        }
 
         let (shifts, level) = if self.options.disassemble_only {
             for si in 0..self.slot_count {
@@ -1188,8 +1440,34 @@ impl IncrementalGenerator {
         }
         let cap = self.options.max_saved.max(1);
         let rank = (level, shifts.len());
-        if self.solutions.len() >= cap && rank <= self.worst_saved_rank {
+        if rank <= self.min_retain_rank {
             return;
+        }
+
+        let piece_voxels = &self.constructive.as_ref().unwrap().piece_voxels;
+        let mut sol_grid = VoxelGrid::new(self.max);
+        for si in 0..self.slot_count {
+            let color = (si + 1) as u8;
+            for &off in &piece_voxels[si] {
+                sol_grid.data[off] = color;
+            }
+        }
+
+        if self.options.deduplicate {
+            let key = canonical_piece_set_key(&sol_grid, self.slot_count);
+            if !self.seen_keys.insert(key) {
+                self.stats.duplicates_skipped += 1;
+                return;
+            }
+            if self.seen_keys.len() > cap.saturating_mul(8).max(4_096) {
+                self.seen_keys.clear();
+                for s in &self.solutions {
+                    self.seen_keys
+                        .insert(canonical_piece_set_key(&s.grid, self.slot_count));
+                }
+                self.seen_keys
+                    .insert(canonical_piece_set_key(&sol_grid, self.slot_count));
+            }
         }
 
         let sol = PuzzleSolution::new(sol_grid, Vec::new(), shifts);
@@ -1203,7 +1481,7 @@ impl IncrementalGenerator {
         }
         if self.solutions.len() >= cap {
             if let Some(last) = self.solutions.last() {
-                self.worst_saved_rank = (first_piece_shift_level(last), last.shifts.len());
+                self.min_retain_rank = (first_piece_shift_level(last), last.shifts.len());
             }
         }
     }
@@ -1239,29 +1517,29 @@ impl IncrementalGenerator {
                 } else {
                     enumerate_exact_cover_u64(&self.slot_patterns, &ns_slots, ns_target)
                 };
-                if let Some(tasks) = self.first_move_tasks.as_mut() {
-                    let t = &mut tasks[ti];
+                if let Some(ref mut tasks_arc) = self.first_move_tasks {
+                    let t = &mut std::sync::Arc::make_mut(tasks_arc)[ti];
                     t.s_combos = s_combos;
                     t.ns_combos = ns_combos;
-                    t.s_idx = 0;
-                    t.ns_idx = 0;
                     t.initialized = true;
                 }
+                self.fm_s_idx = 0;
+                self.fm_n_idx = 0;
                 steps += 1;
             }
 
             let next_pair = {
-                let tasks = self.first_move_tasks.as_mut().unwrap();
-                let t = &mut tasks[ti];
-                if t.s_combos.is_empty() || t.ns_combos.is_empty() || t.s_idx >= t.s_combos.len() {
+                let t = &self.first_move_tasks.as_ref().unwrap()[ti];
+                let s_limit = self.fm_s_end.map_or(t.s_combos.len(), |e| e.min(t.s_combos.len()));
+                if t.s_combos.is_empty() || t.ns_combos.is_empty() || self.fm_s_idx >= s_limit {
                     None
                 } else {
-                    let si = t.s_idx;
-                    let ni = t.ns_idx;
-                    t.ns_idx += 1;
-                    if t.ns_idx >= t.ns_combos.len() {
-                        t.ns_idx = 0;
-                        t.s_idx += 1;
+                    let si = self.fm_s_idx;
+                    let ni = self.fm_n_idx;
+                    self.fm_n_idx += 1;
+                    if self.fm_n_idx >= t.ns_combos.len() {
+                        self.fm_n_idx = 0;
+                        self.fm_s_idx += 1;
                     }
                     Some((si, ni))
                 }
@@ -1269,6 +1547,9 @@ impl IncrementalGenerator {
 
             let Some((si, ni)) = next_pair else {
                 self.fm_task_idx += 1;
+                self.fm_s_idx = 0;
+                self.fm_s_end = None;
+                self.fm_n_idx = 0;
                 continue;
             };
 
@@ -1290,7 +1571,7 @@ impl IncrementalGenerator {
         let frac = if let Some(tasks) = self.first_move_tasks.as_ref() {
             if let Some(t) = tasks.get(self.fm_task_idx) {
                 if !t.s_combos.is_empty() {
-                    t.s_idx as f64 / t.s_combos.len() as f64
+                    self.fm_s_idx as f64 / t.s_combos.len() as f64
                 } else {
                     0.0
                 }
@@ -1750,17 +2031,16 @@ impl IncrementalGenerator {
         if move_count > self.stats.best_moves {
             self.stats.best_moves = move_count;
         }
-        // Only allocate full VoxelGrid for retained/unique solutions (or fallback dedup).
+        // Fast-reject candidates that cannot enter the top-N retained list BEFORE allocating a
+        // full `VoxelGrid` or computing fallback dedup keys (keeps memory strictly bounded!).
         let need_fallback_dedup = self.options.deduplicate && !self.use_fast_dedup;
         let cap = self.options.max_saved.max(1);
         let rank = (level, shifts.len());
-        if !need_fallback_dedup {
-            if self.options.disassemble_only && level < self.options.min_move_level {
-                return;
-            }
-            if self.solutions.len() >= cap && rank <= self.worst_saved_rank {
-                return;
-            }
+        if self.options.disassemble_only && level < self.options.min_move_level {
+            return;
+        }
+        if rank <= self.min_retain_rank {
+            return;
         }
 
         let mut sol_grid = VoxelGrid::new(self.max);
@@ -1777,22 +2057,25 @@ impl IncrementalGenerator {
             }
         }
 
-        // Fallback dedup when fast_rot wasn't complete/applicable.
+        // Fallback dedup when fast_rot wasn't complete/applicable (bounded to retained top-N).
         if need_fallback_dedup {
             let key = canonical_piece_set_key(&sol_grid, self.slot_count);
             if !self.seen_keys.insert(key) {
                 self.stats.duplicates_skipped += 1;
                 return;
             }
+            if self.seen_keys.len() > cap.saturating_mul(8).max(4_096) {
+                self.seen_keys.clear();
+                for s in &self.solutions {
+                    self.seen_keys
+                        .insert(canonical_piece_set_key(&s.grid, self.slot_count));
+                }
+                self.seen_keys
+                    .insert(canonical_piece_set_key(&sol_grid, self.slot_count));
+            }
             if self.options.disassemble_only {
                 self.stats.unique_disassemblable += 1;
             }
-        }
-        if self.options.disassemble_only && level < self.options.min_move_level {
-            return;
-        }
-        if self.solutions.len() >= cap && rank <= self.worst_saved_rank {
-            return;
         }
 
         let placements: Vec<PiecePlacement> = (0..self.slot_count)
@@ -1814,7 +2097,7 @@ impl IncrementalGenerator {
         }
         if self.solutions.len() >= cap {
             if let Some(last) = self.solutions.last() {
-                self.worst_saved_rank = (first_piece_shift_level(last), last.shifts.len());
+                self.min_retain_rank = (first_piece_shift_level(last), last.shifts.len());
             }
         }
     }
@@ -2344,8 +2627,6 @@ fn build_first_move_tasks(
                     ns_target: nsb,
                     s_combos: Vec::new(),
                     ns_combos: Vec::new(),
-                    s_idx: 0,
-                    ns_idx: 0,
                     initialized: false,
                 });
             }

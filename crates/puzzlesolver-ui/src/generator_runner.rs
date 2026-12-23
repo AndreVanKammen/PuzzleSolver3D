@@ -1,5 +1,7 @@
 #[cfg(not(target_arch = "wasm32"))]
-use puzzlesolver_core::{first_piece_shift_level, DEFAULT_UNIQUENESS_MAX_STEPS};
+use puzzlesolver_core::{
+    first_piece_shift_level, solution_quality_key, DEFAULT_UNIQUENESS_MAX_STEPS,
+};
 use puzzlesolver_core::{
     analyze_critical_path, effective_edge_grid, effective_result_grid, refine_to_unique,
     verify_solution_uniqueness, GeneratorOptions, GeneratorStats, IncrementalGenerator, Puzzle,
@@ -52,8 +54,15 @@ fn merge_worker_stats(dst: &mut GeneratorStats, src: &GeneratorStats) {
     dst.uniqueness_rejected += src.uniqueness_rejected;
     dst.unique_verified += src.unique_verified;
     dst.uniqueness_refined += src.uniqueness_refined;
-    dst.best_level = dst.best_level.max(src.best_level);
-    dst.best_moves = dst.best_moves.max(src.best_moves);
+    if src.best_level > dst.best_level
+        || (src.best_level == dst.best_level && src.best_moves > dst.best_moves)
+    {
+        dst.best_level = src.best_level;
+        dst.best_split_pieces = src.best_split_pieces;
+        dst.best_moves = src.best_moves;
+    } else if src.best_moves > dst.best_moves {
+        dst.best_moves = src.best_moves;
+    }
     for i in 0..16 {
         dst.level_counts[i] += src.level_counts[i];
     }
@@ -89,7 +98,19 @@ fn merge_worker_solutions(
         }
         let key_opt = if let Some(probe) = dedup_probe {
             let key = probe.solution_dedup_key(&sol);
-            if dst.iter().any(|(_, k)| k.as_deref() == Some(key.as_slice())) {
+            if let Some(dup_idx) = dst
+                .iter()
+                .position(|(_, k)| k.as_deref() == Some(key.as_slice()))
+            {
+                if solution_quality_key(&sol) > solution_quality_key(&dst[dup_idx].0) {
+                    dst[dup_idx] = (sol, Some(key));
+                    dst.sort_by(|(a, _), (b, _)| {
+                        let ka = (first_piece_shift_level(a), a.shifts.len());
+                        let kb = (first_piece_shift_level(b), b.shifts.len());
+                        kb.cmp(&ka).then_with(|| a.grid.data.cmp(&b.grid.data))
+                    });
+                    changed = true;
+                }
                 continue;
             }
             Some(key)
@@ -98,7 +119,7 @@ fn merge_worker_solutions(
         };
         let insert_at = dst.partition_point(|(existing, _)| {
             let erank = (first_piece_shift_level(existing), existing.shifts.len());
-            erank >= rank
+            erank > rank || (erank == rank && existing.grid.data < sol.grid.data)
         });
         dst.insert(insert_at, (sol, key_opt));
         if dst.len() > cap {
@@ -301,6 +322,66 @@ impl GeneratorRunner {
                                     return;
                                 }
                                 last_flush = Instant::now();
+                            }
+                        }));
+                    }
+                } else if probe.is_pattern_hill_climb() {
+                    let total_attempts = probe.constructive_max_attempts().max(1);
+                    total_progress_units = total_attempts;
+                    let base_budget = (total_attempts / num_workers as u64).max(1);
+                    let remainder = total_attempts % num_workers as u64;
+
+                    for wi in 0..num_workers {
+                        let budget = base_budget + u64::from((wi as u64) < remainder);
+                        let seed = options
+                            .seed
+                            .wrapping_add((wi as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+                        let mut gen = probe
+                            .clone_fresh_worker()
+                            .with_hill_climb_budget(seed, budget);
+                        let wtx = w_tx.clone();
+                        let cancel_w = cancel_bg.clone();
+                        let min_rank_w = global_min_rank.clone();
+                        handles.push(std::thread::spawn(move || {
+                            let mut prev_attempts = 0u64;
+                            let mut last_flush = Instant::now();
+                            loop {
+                                gen.raise_min_retain_rank(unpack_rank(
+                                    min_rank_w.load(Ordering::Relaxed),
+                                ));
+                                if cancel_w.load(Ordering::Relaxed) {
+                                    let (stats, solutions) = gen.take_delta_update();
+                                    let cur = gen.constructive_attempts();
+                                    let _ = wtx.send(WorkerMsg {
+                                        stats,
+                                        solutions,
+                                        progress_units: cur.saturating_sub(prev_attempts),
+                                    });
+                                    return;
+                                }
+                                let status = gen.step_budget(2048);
+                                if status == StepStatus::Finished
+                                    || last_flush.elapsed().as_millis() >= 60
+                                {
+                                    let (stats, solutions) = gen.take_delta_update();
+                                    let cur = gen.constructive_attempts();
+                                    let delta = cur.saturating_sub(prev_attempts);
+                                    prev_attempts = cur;
+                                    if wtx
+                                        .send(WorkerMsg {
+                                            stats,
+                                            solutions,
+                                            progress_units: delta,
+                                        })
+                                        .is_err()
+                                    {
+                                        return;
+                                    }
+                                    last_flush = Instant::now();
+                                }
+                                if status == StepStatus::Finished {
+                                    return;
+                                }
                             }
                         }));
                     }
@@ -523,10 +604,14 @@ impl GeneratorRunner {
                 drop(w_tx);
 
                 let cap = options.max_saved.max(1);
-                let need_solution_dedup =
-                    options.deduplicate && !probe.uses_exact_canonical_dedup();
+                // Always deduplicate retained top-N across workers when deduplicate or
+                // diverse_moves_only is enabled (fast because it only runs on solutions beating
+                // the top-N cutoff, and catches mirror twins, Hill-climb islands, and
+                // auto_refine_unique collisions).
+                let need_solution_dedup = options.deduplicate || options.diverse_moves_only;
                 let mut agg_stats = GeneratorStats {
-                    is_sampled: probe.is_constructive(),
+                    is_sampled: probe.is_constructive() || probe.is_pattern_hill_climb(),
+                    is_hill_climb: probe.is_hill_climb(),
                     ..Default::default()
                 };
                 let mut agg_solutions: Vec<(PuzzleSolution, Option<Vec<u8>>)> = Vec::new();
@@ -1106,14 +1191,27 @@ mod tests {
     use crate::samples::SAMPLE_PUZZLES;
     use puzzlesolver_io::parse_puz_bytes;
 
-    #[test]
-    fn parallel_generator_runner_matches_exact_holey_notchable_count() {
+    fn classic_6_piece_burr_with_placements() -> Puzzle {
         let sample = SAMPLE_PUZZLES
             .iter()
             .find(|s| s.filename == "dnorty.puz")
             .expect("dnorty sample");
         let mut puzzle = parse_puz_bytes(sample.bytes).expect("parse dnorty");
-        puzzle.placement_volumes = puzzle.generate_placements_from_solution(0, true);
+        if puzzle.placement_volumes.is_empty() {
+            if !puzzle.solutions.is_empty() {
+                puzzle.placement_volumes = puzzle.generate_placements_from_solution(0, true);
+            } else {
+                puzzle.placement_volumes =
+                    puzzlesolver_core::generate_placements_from_pieces(&puzzle)
+                        .expect("generate classic 6-piece burr placements");
+            }
+        }
+        puzzle
+    }
+
+    #[test]
+    fn parallel_generator_runner_matches_exact_holey_notchable_count() {
+        let puzzle = classic_6_piece_burr_with_placements();
 
         let opts = GeneratorOptions {
             outer_limits: true,
@@ -1144,9 +1242,10 @@ mod tests {
         }
 
         // Exact Bill Cutler holey notchable (max_empty = 1) counts from docs/generator.md
+        // Official first-separation level for max_empty=1 notchable is L2 (previously L3 counted post-split moves).
         assert_eq!(final_stats.checked, 14_482);
         assert_eq!(final_stats.unique_disassemblable, 3_056);
-        assert_eq!(final_stats.best_level, 3);
+        assert_eq!(final_stats.best_level, 2);
         assert_eq!(final_sols.len(), 20);
     }
 
@@ -1213,12 +1312,7 @@ mod tests {
 
     #[test]
     fn parallel_first_move_tasks_runs_general_solid_6_piece_burr() {
-        let sample = SAMPLE_PUZZLES
-            .iter()
-            .find(|s| s.filename == "dnorty.puz")
-            .expect("dnorty sample");
-        let mut puzzle = parse_puz_bytes(sample.bytes).expect("parse dnorty");
-        puzzle.placement_volumes = puzzle.generate_placements_from_solution(0, true);
+        let puzzle = classic_6_piece_burr_with_placements();
 
         let opts = GeneratorOptions {
             outer_limits: true,
@@ -1259,7 +1353,9 @@ mod tests {
         );
         assert!(!final_stats.is_sampled);
         assert_eq!(final_stats.checked, 189_703);
-        assert_eq!(final_stats.best_level, 3);
+        // Official first-separation level for any solid 6-piece burr is L1 (with multi-piece split on move 1, max 9 moves).
+        assert_eq!(final_stats.best_level, 1);
+        assert_eq!(final_stats.best_moves, 9);
         assert_eq!(final_sols.len(), 50);
     }
 
@@ -1303,14 +1399,9 @@ mod tests {
 
     #[test]
     fn uniqueness_filter_and_critical_path_refinement_work_on_6_piece_burr() {
-        let sample = SAMPLE_PUZZLES
-            .iter()
-            .find(|s| s.filename == "dnorty.puz")
-            .expect("dnorty sample");
-        let mut puzzle = parse_puz_bytes(sample.bytes).expect("parse dnorty");
-        puzzle.placement_volumes = puzzle.generate_placements_from_solution(0, true);
+        let puzzle = classic_6_piece_burr_with_placements();
 
-        // 1. Generator with inline uniqueness verification + auto-refine from level >= 3 on max_empty = 1.
+        // 1. Generator with inline uniqueness verification + auto-refine from official level >= 2 on max_empty = 1.
         let opts = GeneratorOptions {
             outer_limits: true,
             require_connected: true,
@@ -1318,10 +1409,10 @@ mod tests {
             notchable_only: true,
             allow_empty: true,
             max_empty_voxels: 1,
-            min_move_level: 3,
+            min_move_level: 2,
             max_saved: 10,
             verify_unique: true,
-            verify_unique_min_level: 3,
+            verify_unique_min_level: 2,
             reject_easier_solutions: true,
             auto_refine_unique: true,
             deduplicate: true,
@@ -1360,7 +1451,7 @@ mod tests {
             );
         }
 
-        // 2. Find a holey L4+ assembly that HAS easier solutions and run critical-path refinement!
+        // 2. Find a holey L3+ assembly that HAS easier solutions and run critical-path refinement!
         let opts_unfiltered = GeneratorOptions {
             outer_limits: true,
             require_connected: true,
@@ -1368,10 +1459,10 @@ mod tests {
             notchable_only: true,
             allow_empty: true,
             max_empty_voxels: 2,
-            min_move_level: 4,
+            min_move_level: 3,
             max_saved: 20,
             verify_unique: true,
-            verify_unique_min_level: 4,
+            verify_unique_min_level: 3,
             reject_easier_solutions: false,
             deduplicate: true,
             randomized: false,
@@ -1419,5 +1510,105 @@ mod tests {
             assert!(result.critical_path.critical_count > 0);
             assert!(result.candidates_tested > 0 || result.improved);
         }
+    }
+
+    #[test]
+    fn hill_climb_reaches_high_levels_fast_and_seed_is_reproducible_on_loves_dozen() {
+        let path = std::path::Path::new("../../test-data/LovesDozen.puz");
+        if !path.exists() {
+            return;
+        }
+        let bytes = std::fs::read(path).expect("read LovesDozen.puz");
+        let puzzle = parse_puz_bytes(&bytes).expect("parse LovesDozen.puz");
+        let opts = GeneratorOptions {
+            search_mode: puzzlesolver_core::GeneratorSearchMode::HillClimb,
+            outer_limits: true,
+            require_connected: true,
+            disassemble_only: true,
+            notchable_only: false,
+            max_non_notchable_voxels: 16,
+            allow_empty: true,
+            max_empty_voxels: 32,
+            deduplicate: true,
+            randomized: true,
+            seed: 42_777,
+            min_move_level: 1,
+            max_saved: 20,
+            max_sample_attempts: 400_000,
+            ..Default::default()
+        };
+
+        let run_once = |puz: Puzzle, o: GeneratorOptions, threads: usize| {
+            let t0 = std::time::Instant::now();
+            let mut runner = GeneratorRunner::start(puz, o, threads);
+            let mut final_stats = GeneratorStats::default();
+            let mut final_sols = Vec::new();
+            while runner.is_running() {
+                for upd in runner.poll() {
+                    assert!(upd.error.is_none(), "unexpected error: {:?}", upd.error);
+                    final_stats = upd.stats;
+                    if let Some(s) = upd.replace_solutions {
+                        final_sols = s;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            (final_stats, final_sols, t0.elapsed().as_millis())
+        };
+
+        let (stats1, sols1, ms1) = run_once(puzzle.clone(), opts.clone(), 8);
+        eprintln!(
+            "LovesDozen HillClimb (400k attempts, 8 threads, seed=42777): checked={}, disasm={}, best=L{}{} ({}m), elapsed={} ms",
+            stats1.checked,
+            stats1.valid_disassemblable,
+            stats1.best_level,
+            if stats1.best_split_pieces > 1 {
+                format!(".{}", stats1.best_split_pieces)
+            } else {
+                String::new()
+            },
+            stats1.best_moves,
+            ms1,
+        );
+        assert!(stats1.is_hill_climb);
+        assert!(
+            stats1.best_level >= 8,
+            "expected HillClimb on LovesDozen to quickly reach L8+, got L{}",
+            stats1.best_level
+        );
+        // Verify zero duplicate piece sets across parallel Hill-climb workers!
+        let probe_dedup =
+            IncrementalGenerator::new(&puzzle, opts.clone()).expect("probe for dedup check");
+        let mut seen_piece_sets = std::collections::HashSet::new();
+        for s in &sols1 {
+            assert!(
+                seen_piece_sets.insert(probe_dedup.solution_dedup_key(s)),
+                "parallel Hill-climb returned duplicate puzzle in top-N!"
+            );
+        }
+
+        // Verify diverse_moves_only keeps at most one puzzle per canonical move sequence!
+        let mut div_opts = opts.clone();
+        div_opts.diverse_moves_only = true;
+        div_opts.max_sample_attempts = 40_000;
+        let (_div_stats, div_sols, _) = run_once(puzzle.clone(), div_opts, 4);
+        assert!(!div_sols.is_empty());
+        let mut seen_moves = std::collections::HashSet::new();
+        for s in &div_sols {
+            assert!(
+                seen_moves.insert(puzzlesolver_core::canonical_move_signature(&s.shifts)),
+                "diverse_moves_only returned two puzzles with identical canonical moves!"
+            );
+        }
+
+        // Verify lucky seed reproducibility on identical config!
+        let mut small_opts = opts;
+        small_opts.max_sample_attempts = 20_000;
+        let (r1_stats, r1_sols, _) = run_once(puzzle.clone(), small_opts.clone(), 4);
+        let (r2_stats, r2_sols, _) = run_once(puzzle, small_opts, 4);
+        assert_eq!(r1_stats.checked, r2_stats.checked);
+        assert_eq!(r1_stats.best_level, r2_stats.best_level);
+        assert_eq!(r1_sols.len(), r2_sols.len());
+        assert_eq!(r1_sols[0].grid.data, r2_sols[0].grid.data);
     }
 }

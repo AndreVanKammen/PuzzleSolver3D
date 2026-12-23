@@ -1,6 +1,6 @@
 use puzzlesolver_core::{
-    GeneratorOptions, SolutionLimits, SolveOptions, DEFAULT_MAX_EASIEST_SOLUTIONS,
-    DEFAULT_MAX_HARDEST_SOLUTIONS,
+    GeneratorOptions, GeneratorSearchMode, SolutionLimits, SolveOptions,
+    DEFAULT_MAX_EASIEST_SOLUTIONS, DEFAULT_MAX_HARDEST_SOLUTIONS,
 };
 
 use crate::renderer_3d::{MaterialMode, VoxelRenderOptions};
@@ -12,6 +12,7 @@ pub const MAX_SAMPLE_ATTEMPTS_LIMIT: u64 = 10_000_000_000;
 pub const MAX_EMPTY_VOXELS_LIMIT: usize = 10_000;
 pub const MAX_NOTCHABLE_LIMIT: usize = 10_000_000;
 pub const MAX_NON_NOTCHABLE_VOXELS_LIMIT: usize = 256;
+pub const MAX_EXPLODED_LIMIT: f32 = 20.0;
 pub const DEFAULT_MAX_THREADS: usize = 32;
 pub const MAX_THREADS_LIMIT: usize = 256;
 
@@ -42,12 +43,11 @@ impl SolvingPreferences {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GeneratingPreferences {
+    pub search_mode: GeneratorSearchMode,
     pub outer_limits: bool,
-    pub require_connected: bool,
     pub disassemble_only: bool,
     pub notchable_only: bool,
     pub max_notchable_combinations: usize,
-    pub max_non_notchable_voxels: usize,
     pub allow_empty: bool,
     pub max_empty_voxels: usize,
     pub min_move_level: usize,
@@ -57,9 +57,10 @@ pub struct GeneratingPreferences {
     pub verify_unique_min_level: usize,
     pub reject_easier_solutions: bool,
     pub auto_refine_unique: bool,
+    pub diverse_moves_only: bool,
     pub max_threads: usize,
-    pub deduplicate: bool,
     pub randomized: bool,
+    pub seed: u64,
 }
 
 impl Default for GeneratingPreferences {
@@ -71,12 +72,11 @@ impl Default for GeneratingPreferences {
 impl GeneratingPreferences {
     pub fn from_options(opts: &GeneratorOptions) -> Self {
         Self {
+            search_mode: opts.search_mode,
             outer_limits: opts.outer_limits,
-            require_connected: opts.require_connected,
             disassemble_only: opts.disassemble_only,
             notchable_only: opts.notchable_only,
             max_notchable_combinations: opts.max_notchable_combinations,
-            max_non_notchable_voxels: opts.max_non_notchable_voxels,
             allow_empty: opts.allow_empty,
             max_empty_voxels: opts.max_empty_voxels,
             min_move_level: opts.min_move_level,
@@ -86,23 +86,23 @@ impl GeneratingPreferences {
             verify_unique_min_level: opts.verify_unique_min_level,
             reject_easier_solutions: opts.reject_easier_solutions,
             auto_refine_unique: opts.auto_refine_unique,
+            diverse_moves_only: opts.diverse_moves_only,
             max_threads: DEFAULT_MAX_THREADS,
-            deduplicate: opts.deduplicate,
             randomized: opts.randomized,
+            seed: opts.seed,
         }
     }
 
     pub fn apply_to(&self, opts: &mut GeneratorOptions) {
+        opts.search_mode = self.search_mode;
         opts.outer_limits = self.outer_limits;
-        opts.require_connected = self.require_connected;
+        opts.require_connected = true;
         opts.disassemble_only = self.disassemble_only;
         opts.notchable_only = self.notchable_only;
         opts.max_notchable_combinations = self
             .max_notchable_combinations
             .clamp(1, MAX_NOTCHABLE_LIMIT);
-        opts.max_non_notchable_voxels = self
-            .max_non_notchable_voxels
-            .clamp(1, MAX_NON_NOTCHABLE_VOXELS_LIMIT);
+        opts.max_non_notchable_voxels = MAX_NON_NOTCHABLE_VOXELS_LIMIT;
         opts.allow_empty = self.allow_empty;
         opts.max_empty_voxels = self.max_empty_voxels.min(MAX_EMPTY_VOXELS_LIMIT);
         opts.min_move_level = self.min_move_level.clamp(1, 10);
@@ -114,8 +114,10 @@ impl GeneratingPreferences {
         opts.verify_unique_min_level = self.verify_unique_min_level.clamp(1, 20);
         opts.reject_easier_solutions = self.reject_easier_solutions;
         opts.auto_refine_unique = self.auto_refine_unique;
-        opts.deduplicate = self.deduplicate;
+        opts.deduplicate = true;
+        opts.diverse_moves_only = self.diverse_moves_only;
         opts.randomized = self.randomized;
+        opts.seed = self.seed;
     }
 }
 
@@ -165,7 +167,7 @@ impl ViewPreferences {
         opts.checkered = self.checkered;
         opts.shadows = self.shadows;
         opts.show_result_overlay = self.show_result_overlay;
-        opts.exploded = self.exploded.clamp(0.0, 3.0);
+        opts.exploded = self.exploded.clamp(0.0, MAX_EXPLODED_LIMIT);
     }
 }
 
@@ -188,10 +190,6 @@ impl AppPreferences {
             .generating
             .max_notchable_combinations
             .clamp(1, MAX_NOTCHABLE_LIMIT);
-        self.generating.max_non_notchable_voxels = self
-            .generating
-            .max_non_notchable_voxels
-            .clamp(1, MAX_NON_NOTCHABLE_VOXELS_LIMIT);
         self.generating.max_empty_voxels =
             self.generating.max_empty_voxels.min(MAX_EMPTY_VOXELS_LIMIT);
         self.generating.min_move_level = self.generating.min_move_level.clamp(1, 10);
@@ -212,7 +210,7 @@ impl AppPreferences {
         self.view.wood_tint_amount = sanitize_f32(self.view.wood_tint_amount, 0.0, 0.0, 1.0);
         self.view.open_amount = sanitize_f32(self.view.open_amount, 0.03, 0.0, 1.0);
         self.view.chamfer_amount = sanitize_f32(self.view.chamfer_amount, 0.03, 0.0, 0.16);
-        self.view.exploded = sanitize_f32(self.view.exploded, 0.0, 0.0, 3.0);
+        self.view.exploded = sanitize_f32(self.view.exploded, 0.0, 0.0, MAX_EXPLODED_LIMIT);
     }
 
     pub fn to_ini_string(&self) -> String {
@@ -248,12 +246,12 @@ impl AppPreferences {
 
         out.push_str("\n[generating]\n");
         out.push_str(&format!(
-            "outer_limits = {}\n",
-            self.generating.outer_limits
+            "search_mode = {}\n",
+            self.generating.search_mode.as_str()
         ));
         out.push_str(&format!(
-            "require_connected = {}\n",
-            self.generating.require_connected
+            "outer_limits = {}\n",
+            self.generating.outer_limits
         ));
         out.push_str(&format!(
             "disassemble_only = {}\n",
@@ -266,10 +264,6 @@ impl AppPreferences {
         out.push_str(&format!(
             "max_notchable_combinations = {}\n",
             self.generating.max_notchable_combinations
-        ));
-        out.push_str(&format!(
-            "max_non_notchable_voxels = {}\n",
-            self.generating.max_non_notchable_voxels
         ));
         out.push_str(&format!("allow_empty = {}\n", self.generating.allow_empty));
         out.push_str(&format!(
@@ -301,9 +295,13 @@ impl AppPreferences {
             "auto_refine_unique = {}\n",
             self.generating.auto_refine_unique
         ));
+        out.push_str(&format!(
+            "diverse_moves_only = {}\n",
+            self.generating.diverse_moves_only
+        ));
         out.push_str(&format!("max_threads = {}\n", self.generating.max_threads));
-        out.push_str(&format!("deduplicate = {}\n", self.generating.deduplicate));
         out.push_str(&format!("randomized = {}\n", self.generating.randomized));
+        out.push_str(&format!("seed = {}\n", self.generating.seed));
 
         out.push_str("\n[view]\n");
         out.push_str(&format!(
@@ -390,14 +388,14 @@ impl AppPreferences {
                     _ => {}
                 },
                 "generating" => match key {
+                    "search_mode" => {
+                        if let Some(m) = GeneratorSearchMode::from_str_lossy(val) {
+                            prefs.generating.search_mode = m;
+                        }
+                    }
                     "outer_limits" => {
                         if let Some(b) = parse_bool(val) {
                             prefs.generating.outer_limits = b;
-                        }
-                    }
-                    "require_connected" => {
-                        if let Some(b) = parse_bool(val) {
-                            prefs.generating.require_connected = b;
                         }
                     }
                     "disassemble_only" => {
@@ -413,11 +411,6 @@ impl AppPreferences {
                     "max_notchable_combinations" => {
                         if let Ok(n) = val.parse::<usize>() {
                             prefs.generating.max_notchable_combinations = n;
-                        }
-                    }
-                    "max_non_notchable_voxels" => {
-                        if let Ok(n) = val.parse::<usize>() {
-                            prefs.generating.max_non_notchable_voxels = n;
                         }
                     }
                     "allow_empty" => {
@@ -465,19 +458,24 @@ impl AppPreferences {
                             prefs.generating.auto_refine_unique = b;
                         }
                     }
+                    "diverse_moves_only" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.generating.diverse_moves_only = b;
+                        }
+                    }
                     "max_threads" => {
                         if let Ok(n) = val.parse::<usize>() {
                             prefs.generating.max_threads = n;
                         }
                     }
-                    "deduplicate" => {
-                        if let Some(b) = parse_bool(val) {
-                            prefs.generating.deduplicate = b;
-                        }
-                    }
                     "randomized" => {
                         if let Some(b) = parse_bool(val) {
                             prefs.generating.randomized = b;
+                        }
+                    }
+                    "seed" => {
+                        if let Ok(n) = val.parse::<u64>() {
+                            prefs.generating.seed = n;
                         }
                     }
                     _ => {}
@@ -696,9 +694,9 @@ mod tests {
         prefs.solving.default_options.outer_limits = false;
         prefs.solving.default_options.allow_doubles = true;
 
+        prefs.generating.search_mode = GeneratorSearchMode::HillClimb;
         prefs.generating.notchable_only = false;
         prefs.generating.max_notchable_combinations = 500_000;
-        prefs.generating.max_non_notchable_voxels = 32;
         prefs.generating.allow_empty = true;
         prefs.generating.max_empty_voxels = 128;
         prefs.generating.min_move_level = 4;
@@ -708,8 +706,10 @@ mod tests {
         prefs.generating.verify_unique_min_level = 6;
         prefs.generating.reject_easier_solutions = false;
         prefs.generating.auto_refine_unique = true;
+        prefs.generating.diverse_moves_only = true;
         prefs.generating.max_threads = 8;
         prefs.generating.randomized = true;
+        prefs.generating.seed = 777_12345;
 
         prefs.view.material = MaterialMode::Wood(2);
         prefs.view.wood_tint_amount = 0.35;
@@ -720,12 +720,22 @@ mod tests {
         prefs.view.checkered = true;
         prefs.view.shadows = false;
         prefs.view.show_result_overlay = true;
-        prefs.view.exploded = 1.25;
+        prefs.view.exploded = 8.5;
 
         let encoded = prefs.to_ini_string();
         let decoded = AppPreferences::from_ini_str(&encoded);
         assert_eq!(decoded.solving, prefs.solving);
         assert_eq!(decoded.generating, prefs.generating);
+        let mut gen_opts = GeneratorOptions {
+            require_connected: false,
+            deduplicate: false,
+            max_non_notchable_voxels: 1,
+            ..Default::default()
+        };
+        decoded.generating.apply_to(&mut gen_opts);
+        assert!(gen_opts.require_connected);
+        assert!(gen_opts.deduplicate);
+        assert_eq!(gen_opts.max_non_notchable_voxels, MAX_NON_NOTCHABLE_VOXELS_LIMIT);
         assert_eq!(decoded.view.material, prefs.view.material);
         assert!((decoded.view.wood_tint_amount - prefs.view.wood_tint_amount).abs() < 1e-3);
         assert_eq!(decoded.view.show_edges, prefs.view.show_edges);
@@ -769,10 +779,6 @@ mod tests {
         assert_eq!(prefs.solving.max_threads, 1);
         assert_eq!(prefs.generating.min_move_level, 1);
         assert_eq!(prefs.generating.max_notchable_combinations, 1);
-        assert_eq!(
-            prefs.generating.max_non_notchable_voxels,
-            MAX_NON_NOTCHABLE_VOXELS_LIMIT
-        );
         assert_eq!(prefs.generating.max_empty_voxels, MAX_EMPTY_VOXELS_LIMIT);
         assert_eq!(prefs.generating.max_saved, 1);
         assert_eq!(prefs.generating.max_sample_attempts, 100);

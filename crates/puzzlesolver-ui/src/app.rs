@@ -2397,13 +2397,6 @@ impl PuzzleSolverApp {
             }
             checkbox_row_info(
                 ui,
-                &mut self.gen_options.diverse_moves_only,
-                "Diverse moves only (unique move seq)",
-                INFO_GEN_DIVERSE_MOVES,
-                compact,
-            );
-            checkbox_row_info(
-                ui,
                 &mut self.gen_options.randomized,
                 "Random search order",
                 INFO_GEN_RANDOMIZED,
@@ -2483,6 +2476,14 @@ impl PuzzleSolverApp {
                     compact,
                 );
             }
+            ui.add_space(4.0);
+            checkbox_row_info(
+                ui,
+                &mut self.gen_options.diverse_moves_only,
+                "Diverse moves only (unique move seq)",
+                INFO_GEN_DIVERSE_MOVES,
+                compact,
+            );
         });
 
         ui.separator();
@@ -2902,9 +2903,6 @@ impl PuzzleSolverApp {
 
             if let Some(i) = select_idx {
                 self.selected_generated = i;
-                if self.render_options.exploded < 0.01 {
-                    self.render_options.exploded = 4.0;
-                }
             }
             if let Some(i) = play_idx {
                 if let Some(mut sol) = self.puzzle.generated_solutions.get(i).cloned() {
@@ -4221,16 +4219,16 @@ impl PuzzleSolverApp {
                 }
                 checkbox_row_info(
                     ui,
-                    &mut self.prefs_draft.generating.diverse_moves_only,
-                    "Diverse moves only (unique move seq)",
-                    INFO_GEN_DIVERSE_MOVES,
+                    &mut self.prefs_draft.generating.randomized,
+                    "Random search order",
+                    INFO_GEN_RANDOMIZED,
                     compact,
                 );
                 checkbox_row_info(
                     ui,
-                    &mut self.prefs_draft.generating.randomized,
-                    "Random search order",
-                    INFO_GEN_RANDOMIZED,
+                    &mut self.prefs_draft.generating.diverse_moves_only,
+                    "Diverse moves only (unique move seq)",
+                    INFO_GEN_DIVERSE_MOVES,
                     compact,
                 );
             }

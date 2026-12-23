@@ -634,8 +634,9 @@ pub struct IncrementalGenerator {
     pub stats: GeneratorStats,
     /// Generated puzzles stored as playable `PuzzleSolution`s, ranked by highest `(shift_level, shifts.len())`.
     pub solutions: Vec<PuzzleSolution>,
-    /// Cached `solution_dedup_key` parallel to `solutions` so `retain_solution` never recomputes keys.
-    retained_keys: Vec<Vec<u8>>,
+    /// Cached `(piece_set_key, move_sig_key)` parallel to `solutions` so `retain_solution`
+    /// always enforces 48-symmetry piece-set dedup AND optional diverse-move dedup without recomputing keys.
+    retained_keys: Vec<(Vec<u8>, Vec<u8>)>,
     finished: bool,
 }
 
@@ -1711,19 +1712,21 @@ impl IncrementalGenerator {
         }
     }
 
-    /// Compute the exact canonical dedup key for a `PuzzleSolution` (used when retaining and
-    /// merging parallel shards). Uses 48-symmetry piece-set identity by default, or the
-    /// rotation/relabel-invariant disassembly move signature when `diverse_moves_only` is on.
-    pub fn solution_dedup_key(&self, sol: &PuzzleSolution) -> Vec<u8> {
-        if self.options.diverse_moves_only && !sol.shifts.is_empty() {
-            canonical_move_signature(&sol.shifts)
-        } else {
-            canonical_piece_set_key(&sol.grid, self.slot_count)
-        }
+    /// Compute the 48-symmetry canonical piece-set key for a `PuzzleSolution` (always used for
+    /// piece-set deduplication so rotated or mirror-twin puzzles are never duplicated).
+    pub fn piece_set_dedup_key(&self, sol: &PuzzleSolution) -> Vec<u8> {
+        canonical_piece_set_key(&sol.grid, self.slot_count)
     }
 
-    /// Insert `sol` into `self.solutions`, enforcing deduplication (48-symmetry piece set, and
-    /// canonical move signature when `diverse_moves_only` is enabled) and top-`cap` ranking.
+    /// Compute the canonical dedup key for a `PuzzleSolution` (piece-set key; kept for callers
+    /// that only need piece-set identity).
+    pub fn solution_dedup_key(&self, sol: &PuzzleSolution) -> Vec<u8> {
+        self.piece_set_dedup_key(sol)
+    }
+
+    /// Insert `sol` into `self.solutions`, ALWAYS enforcing 48-symmetry piece-set deduplication
+    /// (when `deduplicate` is enabled) and additionally enforcing `canonical_move_signature`
+    /// uniqueness when `diverse_moves_only` is enabled, before adding to the retained top-`cap` list.
     fn retain_solution(&mut self, sol: PuzzleSolution, cap: usize) {
         let final_dl = disassembly_level(&sol);
         let final_level = final_dl.first_separation;
@@ -1738,12 +1741,10 @@ impl IncrementalGenerator {
             self.stats.best_moves = final_dl.total_moves;
         }
 
-        let new_key = if self.options.deduplicate || self.options.diverse_moves_only {
-            let k = self.solution_dedup_key(&sol);
-            if let Some(dup_idx) = self.retained_keys.iter().position(|ek| ek == &k) {
-                if self.options.diverse_moves_only
-                    && solution_quality_key(&sol) > solution_quality_key(&self.solutions[dup_idx])
-                {
+        let piece_key = if self.options.deduplicate {
+            let pk = self.piece_set_dedup_key(&sol);
+            if let Some(dup_idx) = self.retained_keys.iter().position(|(epk, _)| epk == &pk) {
+                if solution_quality_key(&sol) > solution_quality_key(&self.solutions[dup_idx]) {
                     self.solutions.remove(dup_idx);
                     self.retained_keys.remove(dup_idx);
                 } else {
@@ -1751,7 +1752,25 @@ impl IncrementalGenerator {
                     return;
                 }
             }
-            k
+            pk
+        } else {
+            Vec::new()
+        };
+
+        let move_key = if self.options.diverse_moves_only && !sol.shifts.is_empty() {
+            let mk = canonical_move_signature(&sol.shifts);
+            if !mk.is_empty() {
+                if let Some(dup_idx) = self.retained_keys.iter().position(|(_, emk)| emk == &mk) {
+                    if solution_quality_key(&sol) > solution_quality_key(&self.solutions[dup_idx]) {
+                        self.solutions.remove(dup_idx);
+                        self.retained_keys.remove(dup_idx);
+                    } else {
+                        self.stats.duplicates_skipped += 1;
+                        return;
+                    }
+                }
+            }
+            mk
         } else {
             Vec::new()
         };
@@ -1761,7 +1780,7 @@ impl IncrementalGenerator {
             erank > final_rank || (erank == final_rank && existing.grid.data < sol.grid.data)
         });
         self.solutions.insert(insert_at, sol);
-        self.retained_keys.insert(insert_at, new_key);
+        self.retained_keys.insert(insert_at, (piece_key, move_key));
         if self.solutions.len() > cap {
             self.solutions.truncate(cap);
             self.retained_keys.truncate(cap);
@@ -4938,48 +4957,70 @@ pub fn solution_quality_key(sol: &PuzzleSolution) -> (usize, usize, u8, usize) {
 }
 
 /// Canonical signature of a disassembly move sequence, invariant under all 48 3D
-/// rotations/reflections of `(X, Y, Z)` and arbitrary piece renumbering.
+/// rotations/reflections of `(X, Y, Z)`, arbitrary piece renumbering, and arbitrary free-exit
+/// directions/ordering at the end of disassembly.
 ///
 /// Used when `diverse_moves_only` is enabled to collapse puzzles that share the exact same
 /// disassembly mechanics (such as 1-voxel decorative cousins around the same hill-climb peak).
 pub fn canonical_move_signature(shifts: &[ShiftEntry]) -> Vec<u8> {
-    let mut axis_map = [u8::MAX; 3];
-    let mut axis_sign = [0i16; 3];
-    let mut next_axis = 0u8;
-    let mut active_moves: Vec<(u8, i16, &[u8])> = Vec::with_capacity(shifts.len());
-    let mut seen_pieces: Vec<u8> = Vec::new();
-
+    let mut raw_moves: Vec<(usize, i16, &[u8])> = Vec::with_capacity(shifts.len());
     for sh in shifts {
         let d = [sh.delta.x, sh.delta.y, sh.delta.z];
         let Some((a, val)) = d.into_iter().enumerate().find(|&(_, v)| v != 0) else {
             continue;
         };
+        raw_moves.push((a, val, sh.pieces.as_slice()));
+    }
+
+    if raw_moves.is_empty() {
+        return Vec::new();
+    }
+
+    // Trailing single-piece free exits (`|d| >= 25`, `pieces.len() == 1`) after the final
+    // mechanical stage have arbitrary piece-ID ordering and axis/sign chosen by `Disassembler`.
+    // Keep all moves up through the last internal shift (+ its immediately following separation
+    // exit) or last multi-piece split, and encode `total_moves` separately.
+    let total_moves = raw_moves.len();
+    let keep_len = match raw_moves
+        .iter()
+        .rposition(|&(_, val, pcs)| val.abs() < 25 || pcs.len() > 1)
+    {
+        Some(lm) => {
+            if raw_moves[lm].1.abs() < 25 && lm + 1 < total_moves {
+                lm + 2
+            } else {
+                lm + 1
+            }
+        }
+        None => 1,
+    };
+
+    let mut axis_map = [u8::MAX; 3];
+    let mut axis_sign = [0i16; 3];
+    let mut next_axis = 0u8;
+    let mut active_moves: Vec<(u8, i16, &[u8])> = Vec::with_capacity(keep_len);
+    let mut seen_pieces: Vec<u8> = Vec::new();
+
+    for &(a, val, pcs) in &raw_moves[..keep_len] {
         if axis_map[a] == u8::MAX {
             axis_map[a] = next_axis;
             axis_sign[a] = if val > 0 { 1 } else { -1 };
             next_axis += 1;
         }
         let ca = axis_map[a];
-        let mut cd = val * axis_sign[a];
-        // Any shift magnitude >= 25 (above MAX_DIM = 24) is an exit shift; normalize so exit
-        // offsets (e.g. 41 vs 42) compare identically.
-        if cd.abs() >= 25 {
-            cd = if cd > 0 {
-                OUT_OF_PUZ_POS
-            } else {
-                -OUT_OF_PUZ_POS
-            };
-        }
-        for &p in &sh.pieces {
+        // Any shift magnitude >= 25 (above MAX_DIM = 24) is an exit shift; normalize to
+        // unsigned OUT_OF_PUZ_POS so arbitrary free-exit signs (+/-41 vs +/-42) match identically.
+        let cd = if val.abs() >= 25 {
+            OUT_OF_PUZ_POS
+        } else {
+            val * axis_sign[a]
+        };
+        for &p in pcs {
             if !seen_pieces.contains(&p) {
                 seen_pieces.push(p);
             }
         }
-        active_moves.push((ca, cd, sh.pieces.as_slice()));
-    }
-
-    if active_moves.is_empty() {
-        return Vec::new();
+        active_moves.push((ca, cd, pcs));
     }
 
     let mut piece_sigs: Vec<(Vec<u16>, u8)> = seen_pieces
@@ -5004,7 +5045,8 @@ pub fn canonical_move_signature(shifts: &[ShiftEntry]) -> Vec<u8> {
         }
     }
 
-    let mut out = Vec::with_capacity(active_moves.len() * 6 + 2);
+    let mut out = Vec::with_capacity(active_moves.len() * 6 + 4);
+    out.extend_from_slice(&(total_moves as u16).to_le_bytes());
     out.extend_from_slice(&(active_moves.len() as u16).to_le_bytes());
     let mut cpcs = Vec::with_capacity(MAX_PIECES);
     for (ca, cd, pcs) in active_moves {

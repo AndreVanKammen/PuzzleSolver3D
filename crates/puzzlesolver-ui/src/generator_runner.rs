@@ -1,6 +1,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 use puzzlesolver_core::{
-    first_piece_shift_level, solution_quality_key, DEFAULT_UNIQUENESS_MAX_STEPS,
+    canonical_move_signature, first_piece_shift_level, solution_quality_key,
+    DEFAULT_UNIQUENESS_MAX_STEPS,
 };
 use puzzlesolver_core::{
     analyze_critical_path, effective_edge_grid, effective_result_grid, refine_to_unique,
@@ -72,11 +73,20 @@ fn merge_worker_stats(dst: &mut GeneratorStats, src: &GeneratorStats) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+struct MergedEntry {
+    sol: PuzzleSolution,
+    piece_key: Option<Vec<u8>>,
+    move_key: Option<Vec<u8>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn merge_worker_solutions(
-    dst: &mut Vec<(PuzzleSolution, Option<Vec<u8>>)>,
+    dst: &mut Vec<MergedEntry>,
     incoming: Vec<PuzzleSolution>,
     cap: usize,
     dedup_probe: Option<&IncrementalGenerator>,
+    dedup_piece_sets: bool,
+    diverse_moves_only: bool,
     global_min_rank: &std::sync::atomic::AtomicU64,
 ) -> bool {
     use std::sync::atomic::Ordering;
@@ -89,45 +99,102 @@ fn merge_worker_solutions(
         let rank = (first_piece_shift_level(&sol), sol.shifts.len());
         // Fast-reject before computing expensive canonical dedup keys!
         if dst.len() >= cap {
-            if let Some((last, _)) = dst.last() {
-                let last_rank = (first_piece_shift_level(last), last.shifts.len());
+            if let Some(last) = dst.last() {
+                let last_rank = (first_piece_shift_level(&last.sol), last.sol.shifts.len());
                 if rank <= last_rank {
                     continue;
                 }
             }
         }
-        let key_opt = if let Some(probe) = dedup_probe {
-            let key = probe.solution_dedup_key(&sol);
-            if let Some(dup_idx) = dst
-                .iter()
-                .position(|(_, k)| k.as_deref() == Some(key.as_slice()))
-            {
-                if solution_quality_key(&sol) > solution_quality_key(&dst[dup_idx].0) {
-                    dst[dup_idx] = (sol, Some(key));
-                    dst.sort_by(|(a, _), (b, _)| {
-                        let ka = (first_piece_shift_level(a), a.shifts.len());
-                        let kb = (first_piece_shift_level(b), b.shifts.len());
-                        kb.cmp(&ka).then_with(|| a.grid.data.cmp(&b.grid.data))
-                    });
-                    changed = true;
+        let piece_key = if dedup_piece_sets {
+            if let Some(probe) = dedup_probe {
+                let pk = probe.piece_set_dedup_key(&sol);
+                if let Some(dup_idx) = dst
+                    .iter()
+                    .position(|e| e.piece_key.as_deref() == Some(pk.as_slice()))
+                {
+                    if solution_quality_key(&sol) > solution_quality_key(&dst[dup_idx].sol) {
+                        let mk = if diverse_moves_only && !sol.shifts.is_empty() {
+                            Some(canonical_move_signature(&sol.shifts))
+                        } else {
+                            None
+                        };
+                        dst.remove(dup_idx);
+                        let insert_at = dst.partition_point(|e| {
+                            let erank = (first_piece_shift_level(&e.sol), e.sol.shifts.len());
+                            erank > rank || (erank == rank && e.sol.grid.data < sol.grid.data)
+                        });
+                        dst.insert(
+                            insert_at,
+                            MergedEntry {
+                                sol,
+                                piece_key: Some(pk),
+                                move_key: mk,
+                            },
+                        );
+                        changed = true;
+                    }
+                    continue;
                 }
-                continue;
+                Some(pk)
+            } else {
+                None
             }
-            Some(key)
         } else {
             None
         };
-        let insert_at = dst.partition_point(|(existing, _)| {
-            let erank = (first_piece_shift_level(existing), existing.shifts.len());
-            erank > rank || (erank == rank && existing.grid.data < sol.grid.data)
+
+        let move_key = if diverse_moves_only && !sol.shifts.is_empty() {
+            let mk = canonical_move_signature(&sol.shifts);
+            if !mk.is_empty() {
+                if let Some(dup_idx) = dst
+                    .iter()
+                    .position(|e| e.move_key.as_deref() == Some(mk.as_slice()))
+                {
+                    if solution_quality_key(&sol) > solution_quality_key(&dst[dup_idx].sol) {
+                        dst.remove(dup_idx);
+                        let insert_at = dst.partition_point(|e| {
+                            let erank = (first_piece_shift_level(&e.sol), e.sol.shifts.len());
+                            erank > rank || (erank == rank && e.sol.grid.data < sol.grid.data)
+                        });
+                        dst.insert(
+                            insert_at,
+                            MergedEntry {
+                                sol,
+                                piece_key,
+                                move_key: Some(mk),
+                            },
+                        );
+                        changed = true;
+                    }
+                    continue;
+                }
+                Some(mk)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let insert_at = dst.partition_point(|e| {
+            let erank = (first_piece_shift_level(&e.sol), e.sol.shifts.len());
+            erank > rank || (erank == rank && e.sol.grid.data < sol.grid.data)
         });
-        dst.insert(insert_at, (sol, key_opt));
+        dst.insert(
+            insert_at,
+            MergedEntry {
+                sol,
+                piece_key,
+                move_key,
+            },
+        );
         if dst.len() > cap {
             dst.truncate(cap);
         }
         if dst.len() >= cap {
-            if let Some((last, _)) = dst.last() {
-                let last_rank = (first_piece_shift_level(last), last.shifts.len());
+            if let Some(last) = dst.last() {
+                let last_rank = (first_piece_shift_level(&last.sol), last.sol.shifts.len());
                 let packed = pack_rank(last_rank);
                 global_min_rank.fetch_max(packed, Ordering::Relaxed);
             }
@@ -604,17 +671,17 @@ impl GeneratorRunner {
                 drop(w_tx);
 
                 let cap = options.max_saved.max(1);
-                // Always deduplicate retained top-N across workers when deduplicate or
-                // diverse_moves_only is enabled (fast because it only runs on solutions beating
-                // the top-N cutoff, and catches mirror twins, Hill-climb islands, and
-                // auto_refine_unique collisions).
-                let need_solution_dedup = options.deduplicate || options.diverse_moves_only;
+                // Always enforce 48-symmetry piece-set deduplication across workers when
+                // `options.deduplicate` is enabled, AND additionally enforce `diverse_moves_only`
+                // on top (never replacing piece-set dedup).
+                let dedup_piece_sets = options.deduplicate;
+                let diverse_moves_only = options.diverse_moves_only;
                 let mut agg_stats = GeneratorStats {
                     is_sampled: probe.is_constructive() || probe.is_pattern_hill_climb(),
                     is_hill_climb: probe.is_hill_climb(),
                     ..Default::default()
                 };
-                let mut agg_solutions: Vec<(PuzzleSolution, Option<Vec<u8>>)> = Vec::new();
+                let mut agg_solutions: Vec<MergedEntry> = Vec::new();
                 let mut completed_units: u64 = 0;
                 let mut dirty_solutions = false;
                 let mut last_send = Instant::now();
@@ -628,7 +695,9 @@ impl GeneratorRunner {
                                 &mut agg_solutions,
                                 msg.solutions,
                                 cap,
-                                need_solution_dedup.then_some(&probe),
+                                dedup_piece_sets.then_some(&probe),
+                                dedup_piece_sets,
+                                diverse_moves_only,
                                 &global_min_rank,
                             ) {
                                 dirty_solutions = true;
@@ -644,7 +713,9 @@ impl GeneratorRunner {
                                             &mut agg_solutions,
                                             more.solutions,
                                             cap,
-                                            need_solution_dedup.then_some(&probe),
+                                            dedup_piece_sets.then_some(&probe),
+                                            dedup_piece_sets,
+                                            diverse_moves_only,
                                             &global_min_rank,
                                         ) {
                                             dirty_solutions = true;
@@ -665,7 +736,7 @@ impl GeneratorRunner {
                         agg_stats.progress = prog.clamp(0.0, 99_999.0) as i32;
                         let replace_solutions = if dirty_solutions {
                             dirty_solutions = false;
-                            Some(agg_solutions.iter().map(|(s, _)| s.clone()).collect())
+                            Some(agg_solutions.iter().map(|e| e.sol.clone()).collect())
                         } else {
                             None
                         };
@@ -690,7 +761,7 @@ impl GeneratorRunner {
                 }
                 let _ = tx.send(GeneratorUpdate {
                     stats: agg_stats,
-                    replace_solutions: Some(agg_solutions.into_iter().map(|(s, _)| s).collect()),
+                    replace_solutions: Some(agg_solutions.into_iter().map(|e| e.sol).collect()),
                     finished: true,
                     cancelled: was_cancelled,
                     error: None,
@@ -1610,5 +1681,78 @@ mod tests {
         assert_eq!(r1_stats.best_level, r2_stats.best_level);
         assert_eq!(r1_sols.len(), r2_sols.len());
         assert_eq!(r1_sols[0].grid.data, r2_sols[0].grid.data);
+    }
+
+    #[test]
+    fn simple_burr_deduplicates_rotations_in_exhaustive_and_sampled_modes() {
+        let path = std::path::Path::new("../../test-data/simple_burr.puz");
+        if !path.exists() {
+            return;
+        }
+        let bytes = std::fs::read(path).expect("read simple_burr.puz");
+        let puzzle = parse_puz_bytes(&bytes).expect("parse simple_burr.puz");
+
+        let run_case = |mode: puzzlesolver_core::GeneratorSearchMode, diverse: bool| {
+            let opts = GeneratorOptions {
+                search_mode: mode,
+                outer_limits: true,
+                require_connected: true,
+                disassemble_only: true,
+                notchable_only: false,
+                allow_empty: true,
+                max_empty_voxels: 32,
+                deduplicate: true,
+                diverse_moves_only: diverse,
+                max_saved: 100,
+                max_sample_attempts: 50_000,
+                seed: 12345,
+                ..Default::default()
+            };
+            let probe = IncrementalGenerator::new(&puzzle, opts.clone()).expect("probe");
+            let mut runner = GeneratorRunner::start(puzzle.clone(), opts, 8);
+            let mut sols = Vec::new();
+            while runner.is_running() {
+                for upd in runner.poll() {
+                    assert!(upd.error.is_none(), "unexpected error: {:?}", upd.error);
+                    if let Some(s) = upd.replace_solutions {
+                        sols = s;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            // Verify zero duplicate piece sets (48 symmetries) across all saved results!
+            let mut seen_p = std::collections::HashSet::new();
+            for s in &sols {
+                assert!(
+                    seen_p.insert(probe.piece_set_dedup_key(s)),
+                    "mode={mode:?} diverse={diverse}: duplicate piece set in results!"
+                );
+            }
+            if diverse {
+                let mut seen_m = std::collections::HashSet::new();
+                for s in &sols {
+                    assert!(
+                        seen_m.insert(puzzlesolver_core::canonical_move_signature(&s.shifts)),
+                        "mode={mode:?} diverse={diverse}: duplicate move sequence in results!"
+                    );
+                }
+            }
+            sols
+        };
+
+        let exh_all = run_case(puzzlesolver_core::GeneratorSearchMode::Exhaustive, false);
+        let exh_div = run_case(puzzlesolver_core::GeneratorSearchMode::Exhaustive, true);
+        let smp_all = run_case(puzzlesolver_core::GeneratorSearchMode::Sampled, false);
+        let smp_div = run_case(puzzlesolver_core::GeneratorSearchMode::Sampled, true);
+        eprintln!(
+            "simple_burr.puz saved counts: Exhaustive(all)={}, Exhaustive(diverse)={}, Sampled(all)={}, Sampled(diverse)={}",
+            exh_all.len(),
+            exh_div.len(),
+            smp_all.len(),
+            smp_div.len()
+        );
+        // All L2 (4m) solutions on simple_burr.puz share one canonical move sequence -> diverse must keep 1!
+        assert_eq!(exh_div.len(), 1, "expected 1 diverse move solution in Exhaustive");
+        assert_eq!(smp_div.len(), 1, "expected 1 diverse move solution in Sampled");
     }
 }

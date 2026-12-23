@@ -657,13 +657,16 @@ fn planar_crossing_placements_report_conflict_and_dd_generate_produces_puzzles()
     // 2. Updated test-data/dd_generate.puz (12 full 3x2x7 placements, 30 removable voxels/slot).
     let puzzle = parse_puz_file(test_data_path("dd_generate.puz")).expect("parse dd_generate.puz");
 
-    // Verify default non-notchable limit (16) rejects cleanly when Notchable only is off.
+    // Verify an explicit tight non-notchable limit (16) rejects cleanly when Notchable only is off,
+    // and that check_generator_workload warns on the 30-voxel overlap.
     let tight_non_notch = GeneratorOptions {
         notchable_only: false,
+        max_non_notchable_voxels: 16,
         ..Default::default()
     };
+    assert!(puzzlesolver_core::check_generator_workload(&puzzle, &tight_non_notch).is_some());
     let err_nn = match IncrementalGenerator::new(&puzzle, tight_non_notch) {
-        Ok(_) => panic!("expected 30 removable voxels to exceed default limit 16"),
+        Ok(_) => panic!("expected 30 removable voxels to exceed explicit limit 16"),
         Err(e) => e,
     };
     assert!(

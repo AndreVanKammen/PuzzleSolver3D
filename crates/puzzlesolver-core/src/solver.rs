@@ -3,8 +3,9 @@ use std::hash::{BuildHasher, Hash, Hasher};
 
 use crate::analysis::{analyze_puzzle, AnalysisError, AnalysisResult, RotationOffsets};
 use crate::types::{
-    offset_for_max, xyz_from_offset, Int3D, PiecePlacement, Puzzle, PuzzleSolution, PuzzleStats,
-    ShiftEntry, SolveOptions, VoxelGrid, MAX_MOVES_PER_PIECE, MAX_PIECES, OUT_OF_PUZ_POS,
+    disassembly_level_of_shifts, offset_for_max, xyz_from_offset, Int3D, PiecePlacement, Puzzle,
+    PuzzleSolution, PuzzleStats, ShiftEntry, SolveOptions, VoxelGrid, MAX_MOVES_PER_PIECE,
+    MAX_PIECES, OUT_OF_PUZ_POS,
 };
 
 /// Default number of easiest (fewest-move) solutions retained in interactive UI mode.
@@ -43,28 +44,17 @@ impl SolutionLimits {
 }
 
 #[inline]
-fn shift_level_of_entries(shifts: &[ShiftEntry]) -> usize {
-    let mut level = 0usize;
-    for sh in shifts.iter().skip(1) {
-        level += 1;
-        if sh.pieces.len() == 1
-            && (sh.delta.x.abs() >= 20 || sh.delta.y.abs() >= 20 || sh.delta.z.abs() >= 20)
-        {
-            return level;
-        }
-    }
-    level
+fn shifts_difficulty_key(shifts: &[ShiftEntry], grid_max: Int3D) -> (usize, usize) {
+    (
+        shifts.len(),
+        disassembly_level_of_shifts(shifts, grid_max).first_separation,
+    )
 }
 
-#[inline]
-fn shifts_difficulty_key(shifts: &[ShiftEntry]) -> (usize, usize) {
-    (shifts.len(), shift_level_of_entries(shifts))
-}
-
-/// Difficulty ordering key for a solution: total move count first, then first-piece shift level.
+/// Difficulty ordering key for a solution: total move count first, then official separation level.
 #[inline]
 pub fn solution_difficulty_key(sol: &PuzzleSolution) -> (usize, usize) {
-    shifts_difficulty_key(&sol.shifts)
+    shifts_difficulty_key(&sol.shifts, sol.grid.max)
 }
 
 /// Fast non-cryptographic hasher (FxHash-style) for short integer BFS/dedup keys.
@@ -274,7 +264,7 @@ impl SolutionCollector {
             if cap == 0 {
                 return;
             }
-            let key = shifts_difficulty_key(&shifts);
+            let key = shifts_difficulty_key(&shifts, sol_grid.max);
             if self.solutions.len() < cap {
                 let sol = PuzzleSolution::new(sol_grid, placements, shifts);
                 let insert_at = self
@@ -1012,6 +1002,7 @@ pub(crate) struct Disassembler {
     visited: HashSet<RelKey, FxBuildHasher>,
     cur_frontier: Vec<BfsNode>,
     next_frontier: Vec<BfsNode>,
+    history: Vec<[Int3D; MAX_PIECES]>,
 }
 
 impl Disassembler {
@@ -1027,6 +1018,7 @@ impl Disassembler {
             visited: HashSet::with_hasher(FxBuildHasher),
             cur_frontier: Vec::with_capacity(128),
             next_frontier: Vec::with_capacity(128),
+            history: Vec::with_capacity(64),
         }
     }
 
@@ -1089,13 +1081,57 @@ impl Disassembler {
         piece_count: usize,
         stats: &mut PuzzleStats,
     ) -> Option<Vec<ShiftEntry>> {
-        self.reset_cache();
         let mut out_of_puzzle = [false; MAX_PIECES];
         let mut sub_move_level = [0u8; MAX_PIECES];
         let mut pieces_remaining = piece_count;
         let mut current_pos = [Int3D::ZERO; MAX_PIECES];
-        let mut history: Vec<[Int3D; MAX_PIECES]> = Vec::with_capacity(piece_count * 4);
-        history.push(current_pos);
+
+        // Fast-fail for immediately locked assemblies (~85-99% of generated candidates):
+        // compute initial pairwise distances once and bail before seeding BFS/history if no
+        // piece or movable group can slide even 1 voxel in any of the 6 directions.
+        if piece_count > 1 {
+            self.reset_cache();
+            self.update_distance_array(
+                analysis,
+                placements,
+                &current_pos,
+                &out_of_puzzle,
+                piece_count,
+                stats,
+            );
+            let init_max_move = (piece_count / 2).max(1);
+            let mut any_movable = false;
+            'check_locked: for angle in [-3i8, -2, -1, 1, 2, 3] {
+                for piece_nr in 0..piece_count {
+                    let mut move_piece = [false; MAX_PIECES];
+                    let mut max_move_len: i16 = OUT_OF_PUZ_POS;
+                    let mut move_count = 0usize;
+                    self.collect_move_group(
+                        piece_nr,
+                        angle,
+                        piece_count,
+                        init_max_move,
+                        &out_of_puzzle,
+                        &mut move_piece,
+                        &mut move_count,
+                        &mut max_move_len,
+                    );
+                    if move_count <= init_max_move {
+                        any_movable = true;
+                        break 'check_locked;
+                    }
+                }
+            }
+            if !any_movable {
+                return None;
+            }
+        } else {
+            self.reset_cache();
+        }
+
+        self.history.clear();
+        self.history.push(current_pos);
+        let mut first_wave = true;
 
         while pieces_remaining > 0 {
             let mut inactive = [false; MAX_PIECES];
@@ -1104,7 +1140,10 @@ impl Disassembler {
             }
             let piece1_index = (0..piece_count).find(|&i| !inactive[i])?;
             let max_pieces_to_move = (pieces_remaining / 2).max(1);
-            self.reset_cache();
+            if !first_wave {
+                self.reset_cache();
+            }
+            first_wave = false;
 
             self.prev_nodes.clear();
             self.visited.clear();
@@ -1281,9 +1320,9 @@ impl Disassembler {
             };
 
             // Reconstruct wave path in reverse.
-            let base_idx = history.len();
-            let base_pos = history[base_idx - 1];
-            history.resize(base_idx + tree_depth, base_pos);
+            let base_idx = self.history.len();
+            let base_pos = self.history[base_idx - 1];
+            self.history.resize(base_idx + tree_depth, base_pos);
             for slot in (0..tree_depth).rev() {
                 let pnode = self.prev_nodes[exit_idx];
                 let mut pos = base_pos;
@@ -1293,7 +1332,7 @@ impl Disassembler {
                         pos[t] = pnode.rel_positions[t].add(pnode.piece1_ofs);
                     }
                 }
-                history[base_idx + slot] = pos;
+                self.history[base_idx + slot] = pos;
                 exit_idx = pnode.from_idx;
             }
             current_pos = exit_pos;
@@ -1316,18 +1355,18 @@ impl Disassembler {
         }
 
         // Convert cumulative positions into relative ShiftEntry list.
-        let mut shifts = Vec::with_capacity(history.len());
+        let mut shifts = Vec::with_capacity(self.history.len());
         shifts.push(ShiftEntry {
             delta: Int3D::ZERO,
             pieces: Vec::new(),
             camera: None,
         });
-        for t in 1..history.len() {
+        for t in 1..self.history.len() {
             let mut delta = Int3D::ZERO;
             let mut pieces = Vec::new();
             for p in 0..piece_count {
-                if history[t][p] != history[t - 1][p] {
-                    delta = history[t][p].sub(history[t - 1][p]);
+                if self.history[t][p] != self.history[t - 1][p] {
+                    delta = self.history[t][p].sub(self.history[t - 1][p]);
                     pieces.push((p + 1) as u8);
                 }
             }

@@ -4,8 +4,9 @@ use std::io;
 use std::path::Path;
 
 use puzzlesolver_core::{
-    Int3D, PiecePlacement, Puzzle, PuzzleSolution, SavedCameraPose, ShiftEntry, VoxelGrid,
-    MAX_PIECES, MAX_PLACEMENTS, SOLVE_ENGINE_VERSION,
+    GeneratorOptions, GeneratorStats, Int3D, PiecePlacement, Puzzle, PuzzleSolution,
+    SavedCameraPose, ShiftEntry, UniquenessReport, VoxelGrid, MAX_PIECES, MAX_PLACEMENTS,
+    SOLVE_ENGINE_VERSION,
 };
 
 use crate::cp1252::{decode_cp1252, encode_cp1252};
@@ -83,6 +84,13 @@ fn parse_i64(line: usize, tok: &str) -> Result<i64, ParseError> {
     })
 }
 
+fn parse_u64(line: usize, tok: &str) -> Result<u64, ParseError> {
+    tok.trim().parse::<u64>().map_err(|_| ParseError::InvalidNumber {
+        line,
+        token: tok.to_string(),
+    })
+}
+
 fn parse_usize(line: usize, tok: &str) -> Result<usize, ParseError> {
     tok.trim()
         .parse::<usize>()
@@ -148,6 +156,252 @@ fn read_grid<'a>(
     }
 
     Ok(grid)
+}
+
+fn read_solution_directive(
+    keyword: &str,
+    tokens: &[&str],
+    line_no: usize,
+    lines: &[&str],
+    cursor: &mut usize,
+) -> Result<PuzzleSolution, ParseError> {
+    if tokens.len() < 5 {
+        return Err(ParseError::InvalidSyntax {
+            line: line_no,
+            message: format!("{keyword} requires X,Y,Z,OplCount"),
+        });
+    }
+    let dims = Int3D::new(
+        parse_i16(line_no, tokens[1])?,
+        parse_i16(line_no, tokens[2])?,
+        parse_i16(line_no, tokens[3])?,
+    );
+    let opl_count = parse_usize(line_no, tokens[4])?;
+
+    let pair_count = (tokens.len() - 5) / 2;
+    let mut placements = Vec::with_capacity(pair_count);
+    for i in 0..pair_count {
+        let rotation = parse_u8(line_no, tokens[5 + i * 2])?;
+        let offset = parse_u16(line_no, tokens[6 + i * 2])?;
+        placements.push(PiecePlacement { offset, rotation });
+    }
+
+    let grid = read_grid(lines, cursor, dims, 0)?;
+
+    let mut shifts = Vec::with_capacity(opl_count);
+    for _ in 0..opl_count {
+        if *cursor >= lines.len() {
+            return Err(ParseError::UnexpectedEof {
+                line: *cursor + 1,
+                context: "solution shift line",
+            });
+        }
+        let shift_line_no = *cursor + 1;
+        let sline = lines[*cursor];
+        *cursor += 1;
+
+        let parts: Vec<&str> = sline
+            .split(',')
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .collect();
+        if parts.len() < 4 {
+            return Err(ParseError::InvalidSyntax {
+                line: shift_line_no,
+                message: format!("invalid shift line: '{sline}'"),
+            });
+        }
+        let delta = Int3D::new(
+            parse_i16(shift_line_no, parts[0])?,
+            parse_i16(shift_line_no, parts[1])?,
+            parse_i16(shift_line_no, parts[2])?,
+        );
+        let count = parse_usize(shift_line_no, parts[3])?;
+        if parts.len() < 4 + count {
+            return Err(ParseError::InvalidSyntax {
+                line: shift_line_no,
+                message: format!(
+                    "shift line declares {count} pieces but only {} provided",
+                    parts.len() - 4
+                ),
+            });
+        }
+        let mut pieces = Vec::with_capacity(count);
+        for p_tok in parts.iter().skip(4).take(count) {
+            pieces.push(parse_u8(shift_line_no, p_tok)?);
+        }
+        shifts.push(ShiftEntry {
+            delta,
+            pieces,
+            camera: None,
+        });
+    }
+
+    // Optional per-move saved camera poses (Rust-edition extension, backward compatible).
+    if *cursor < lines.len() {
+        let peek_tokens: Vec<&str> = lines[*cursor]
+            .split(|c: char| c == ' ' || c == '\t' || c == ',')
+            .filter(|s| !s.is_empty())
+            .collect();
+        if peek_tokens
+            .first()
+            .is_some_and(|t| t.eq_ignore_ascii_case("CAMERAS"))
+        {
+            let cam_header_line = *cursor + 1;
+            *cursor += 1;
+            let cam_count = if peek_tokens.len() >= 2 {
+                parse_usize(cam_header_line, peek_tokens[1])?
+            } else {
+                0
+            };
+            for _ in 0..cam_count {
+                if *cursor >= lines.len() {
+                    return Err(ParseError::UnexpectedEof {
+                        line: *cursor + 1,
+                        context: "CAMERAS entry",
+                    });
+                }
+                let cline_no = *cursor + 1;
+                let cline = lines[*cursor];
+                *cursor += 1;
+                let parts: Vec<&str> = cline
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|p| !p.is_empty())
+                    .collect();
+                if parts.len() >= 7 {
+                    let step_idx = parse_usize(cline_no, parts[0])?;
+                    let parse_f = |s: &str| -> Result<f32, ParseError> {
+                        s.parse::<f32>().map_err(|_| ParseError::InvalidNumber {
+                            line: cline_no,
+                            token: s.to_string(),
+                        })
+                    };
+                    let yaw = parse_f(parts[1])?;
+                    let pitch = parse_f(parts[2])?;
+                    let distance = parse_f(parts[3])?;
+                    let tx = parse_f(parts[4])?;
+                    let ty = parse_f(parts[5])?;
+                    let tz = parse_f(parts[6])?;
+                    if let Some(sh) = shifts.get_mut(step_idx) {
+                        sh.camera = Some(SavedCameraPose::from_f32(
+                            yaw,
+                            pitch,
+                            distance,
+                            [tx, ty, tz],
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    // Optional uniqueness report (Rust-edition extension, backward compatible).
+    let mut uniqueness = None;
+    if *cursor < lines.len() {
+        let peek_tokens: Vec<&str> = lines[*cursor]
+            .split(|c: char| c == ' ' || c == '\t' || c == ',')
+            .filter(|s| !s.is_empty())
+            .collect();
+        if peek_tokens
+            .first()
+            .is_some_and(|t| t.eq_ignore_ascii_case("UNIQUENESS"))
+        {
+            let uline_no = *cursor + 1;
+            *cursor += 1;
+            if peek_tokens.len() < 8 {
+                return Err(ParseError::InvalidSyntax {
+                    line: uline_no,
+                    message: "UNIQUENESS requires 7 fields".to_string(),
+                });
+            }
+            let target_level = parse_usize(uline_no, peek_tokens[1])?;
+            let disassemblable_count = parse_usize(uline_no, peek_tokens[2])?;
+            let easier_count = parse_usize(uline_no, peek_tokens[3])?;
+            let min_raw = parse_i64(uline_no, peek_tokens[4])?;
+            let min_level = (min_raw >= 0).then_some(min_raw as usize);
+            let exhaustive = parse_u8(uline_no, peek_tokens[5])? != 0;
+            let is_unique_assembly = parse_u8(uline_no, peek_tokens[6])? != 0;
+            let has_no_easier_solution = parse_u8(uline_no, peek_tokens[7])? != 0;
+            uniqueness = Some(UniquenessReport {
+                target_level,
+                disassemblable_count,
+                easier_count,
+                min_level,
+                exhaustive,
+                is_unique_assembly,
+                has_no_easier_solution,
+            });
+        }
+    }
+
+    let mut sol = PuzzleSolution::new(grid, placements, shifts);
+    sol.uniqueness = uniqueness;
+    sol.make_positions_from_shifts();
+    Ok(sol)
+}
+
+fn write_solution_directive(
+    out: &mut String,
+    keyword: &str,
+    sol: &PuzzleSolution,
+    piece_count: usize,
+) {
+    let mut extra = sol.shifts.len().to_string();
+    if sol.has_placement_metadata() {
+        for pl in sol.placements.iter().take(piece_count) {
+            extra.push_str(&format!(",{},{}", pl.rotation, pl.offset));
+        }
+    }
+    write_grid(out, keyword, &sol.grid, 0, &extra);
+    for sh in &sol.shifts {
+        out.push_str(&format!(
+            "{},{},{},{}",
+            sh.delta.x,
+            sh.delta.y,
+            sh.delta.z,
+            sh.pieces.len()
+        ));
+        for &p in &sh.pieces {
+            out.push(',');
+            out.push_str(&p.to_string());
+        }
+        out.push_str("\r\n");
+    }
+    let saved_cams: Vec<(usize, SavedCameraPose)> = sol
+        .shifts
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, sh)| sh.camera.map(|c| (idx, c)))
+        .collect();
+    if !saved_cams.is_empty() {
+        out.push_str(&format!("CAMERAS {}\r\n", saved_cams.len()));
+        for (idx, cam) in saved_cams {
+            let t = cam.target();
+            out.push_str(&format!(
+                "{idx},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}\r\n",
+                cam.yaw(),
+                cam.pitch(),
+                cam.distance(),
+                t[0],
+                t[1],
+                t[2]
+            ));
+        }
+    }
+    if let Some(u) = sol.uniqueness {
+        let min_lvl = u.min_level.map_or(-1i64, |v| v as i64);
+        out.push_str(&format!(
+            "UNIQUENESS {},{},{},{},{},{},{}\r\n",
+            u.target_level,
+            u.disassemblable_count,
+            u.easier_count,
+            min_lvl,
+            u8::from(u.exhaustive),
+            u8::from(u.is_unique_assembly),
+            u8::from(u.has_no_easier_solution),
+        ));
+    }
 }
 
 fn write_grid(out: &mut String, keyword: &str, grid: &VoxelGrid, forced_color: u8, extra: &str) {
@@ -284,140 +538,125 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
                 puzzle.placement_volumes.push(pv);
             }
             "SOLUTION" => {
-                if tokens.len() < 5 {
-                    return Err(ParseError::InvalidSyntax {
-                        line: line_no,
-                        message: "SOLUTION requires X,Y,Z,OplCount".to_string(),
-                    });
-                }
-                let dims = Int3D::new(
-                    parse_i16(line_no, tokens[1])?,
-                    parse_i16(line_no, tokens[2])?,
-                    parse_i16(line_no, tokens[3])?,
-                );
-                let opl_count = parse_usize(line_no, tokens[4])?;
-
-                let pair_count = (tokens.len() - 5) / 2;
-                let mut placements = Vec::with_capacity(pair_count);
-                for i in 0..pair_count {
-                    let rotation = parse_u8(line_no, tokens[5 + i * 2])?;
-                    let offset = parse_u16(line_no, tokens[6 + i * 2])?;
-                    placements.push(PiecePlacement { offset, rotation });
-                }
-
-                let grid = read_grid(&lines, &mut cursor, dims, 0)?;
-
-                let mut shifts = Vec::with_capacity(opl_count);
-                for _ in 0..opl_count {
-                    if cursor >= lines.len() {
-                        return Err(ParseError::UnexpectedEof {
-                            line: cursor + 1,
-                            context: "solution shift line",
-                        });
-                    }
-                    let shift_line_no = cursor + 1;
-                    let sline = lines[cursor];
-                    cursor += 1;
-
-                    let parts: Vec<&str> = sline
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|p| !p.is_empty())
-                        .collect();
-                    if parts.len() < 4 {
-                        return Err(ParseError::InvalidSyntax {
-                            line: shift_line_no,
-                            message: format!("invalid shift line: '{sline}'"),
-                        });
-                    }
-                    let delta = Int3D::new(
-                        parse_i16(shift_line_no, parts[0])?,
-                        parse_i16(shift_line_no, parts[1])?,
-                        parse_i16(shift_line_no, parts[2])?,
-                    );
-                    let count = parse_usize(shift_line_no, parts[3])?;
-                    if parts.len() < 4 + count {
-                        return Err(ParseError::InvalidSyntax {
-                            line: shift_line_no,
-                            message: format!(
-                                "shift line declares {count} pieces but only {} provided",
-                                parts.len() - 4
-                            ),
-                        });
-                    }
-                    let mut pieces = Vec::with_capacity(count);
-                    for p_tok in parts.iter().skip(4).take(count) {
-                        pieces.push(parse_u8(shift_line_no, p_tok)?);
-                    }
-                    shifts.push(ShiftEntry {
-                        delta,
-                        pieces,
-                        camera: None,
-                    });
-                }
-
-                // Optional per-move saved camera poses (Rust-edition extension, backward compatible).
-                if cursor < lines.len() {
-                    let peek_tokens: Vec<&str> = lines[cursor]
-                        .split(|c: char| c == ' ' || c == '\t' || c == ',')
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                    if peek_tokens
-                        .first()
-                        .is_some_and(|t| t.eq_ignore_ascii_case("CAMERAS"))
-                    {
-                        let cam_header_line = cursor + 1;
-                        cursor += 1;
-                        let cam_count = if peek_tokens.len() >= 2 {
-                            parse_usize(cam_header_line, peek_tokens[1])?
-                        } else {
-                            0
-                        };
-                        for _ in 0..cam_count {
-                            if cursor >= lines.len() {
-                                return Err(ParseError::UnexpectedEof {
-                                    line: cursor + 1,
-                                    context: "CAMERAS entry",
-                                });
+                let sol = read_solution_directive("SOLUTION", &tokens, line_no, &lines, &mut cursor)?;
+                puzzle.solutions.push(sol);
+            }
+            "GENERATED" => {
+                let sol =
+                    read_solution_directive("GENERATED", &tokens, line_no, &lines, &mut cursor)?;
+                puzzle.generated_solutions.push(sol);
+            }
+            "GENOPTIONS" => {
+                let opts = puzzle
+                    .generator_options
+                    .get_or_insert_with(GeneratorOptions::default);
+                for tok in tokens.iter().skip(1) {
+                    if let Some((k, v)) = tok.split_once('=') {
+                        match k.trim() {
+                            "outer_limits" => opts.outer_limits = parse_u8(line_no, v)? != 0,
+                            "require_connected" => {
+                                opts.require_connected = parse_u8(line_no, v)? != 0
                             }
-                            let cline_no = cursor + 1;
-                            let cline = lines[cursor];
-                            cursor += 1;
-                            let parts: Vec<&str> = cline
-                                .split(',')
-                                .map(str::trim)
-                                .filter(|p| !p.is_empty())
-                                .collect();
-                            if parts.len() >= 7 {
-                                let step_idx = parse_usize(cline_no, parts[0])?;
-                                let parse_f = |s: &str| -> Result<f32, ParseError> {
-                                    s.parse::<f32>().map_err(|_| ParseError::InvalidNumber {
-                                        line: cline_no,
-                                        token: s.to_string(),
-                                    })
-                                };
-                                let yaw = parse_f(parts[1])?;
-                                let pitch = parse_f(parts[2])?;
-                                let distance = parse_f(parts[3])?;
-                                let tx = parse_f(parts[4])?;
-                                let ty = parse_f(parts[5])?;
-                                let tz = parse_f(parts[6])?;
-                                if let Some(sh) = shifts.get_mut(step_idx) {
-                                    sh.camera = Some(SavedCameraPose::from_f32(
-                                        yaw,
-                                        pitch,
-                                        distance,
-                                        [tx, ty, tz],
-                                    ));
+                            "disassemble_only" => {
+                                opts.disassemble_only = parse_u8(line_no, v)? != 0
+                            }
+                            "notchable_only" => opts.notchable_only = parse_u8(line_no, v)? != 0,
+                            "max_notchable_combinations" => {
+                                opts.max_notchable_combinations = parse_usize(line_no, v)?
+                            }
+                            "max_non_notchable_voxels" => {
+                                opts.max_non_notchable_voxels = parse_usize(line_no, v)?
+                            }
+                            "allow_empty" => opts.allow_empty = parse_u8(line_no, v)? != 0,
+                            "max_empty_voxels" => opts.max_empty_voxels = parse_usize(line_no, v)?,
+                            "min_piece_voxels" => opts.min_piece_voxels = parse_usize(line_no, v)?,
+                            "min_move_level" => opts.min_move_level = parse_usize(line_no, v)?,
+                            "max_saved" => opts.max_saved = parse_usize(line_no, v)?,
+                            "max_sample_attempts" => {
+                                opts.max_sample_attempts = parse_u64(line_no, v)?
+                            }
+                            "verify_unique" => opts.verify_unique = parse_u8(line_no, v)? != 0,
+                            "verify_unique_min_level" => {
+                                opts.verify_unique_min_level = parse_usize(line_no, v)?
+                            }
+                            "reject_easier_solutions" => {
+                                opts.reject_easier_solutions = parse_u8(line_no, v)? != 0
+                            }
+                            "auto_refine_unique" => {
+                                opts.auto_refine_unique = parse_u8(line_no, v)? != 0
+                            }
+                            "deduplicate" => opts.deduplicate = parse_u8(line_no, v)? != 0,
+                            "diverse_moves_only" => {
+                                opts.diverse_moves_only = parse_u8(line_no, v)? != 0
+                            }
+                            "randomized" => opts.randomized = parse_u8(line_no, v)? != 0,
+                            "seed" => opts.seed = parse_u64(line_no, v)?,
+                            "search_mode" => {
+                                if let Some(m) =
+                                    puzzlesolver_core::GeneratorSearchMode::from_str_lossy(v)
+                                {
+                                    opts.search_mode = m;
                                 }
                             }
+                            _ => {}
                         }
                     }
                 }
-
-                let mut sol = PuzzleSolution::new(grid, placements, shifts);
-                sol.make_positions_from_shifts();
-                puzzle.solutions.push(sol);
+            }
+            "GENSTATS" => {
+                let st = puzzle
+                    .generator_stats
+                    .get_or_insert_with(GeneratorStats::default);
+                for tok in tokens.iter().skip(1) {
+                    if let Some((k, v)) = tok.split_once('=') {
+                        match k.trim() {
+                            "checked" => st.checked = parse_u64(line_no, v)?,
+                            "pruned" => st.pruned = parse_u64(line_no, v)?,
+                            "valid_connected" => st.valid_connected = parse_u64(line_no, v)?,
+                            "valid_disassemblable" => {
+                                st.valid_disassemblable = parse_u64(line_no, v)?
+                            }
+                            "unique_disassemblable" => {
+                                st.unique_disassemblable = parse_u64(line_no, v)?
+                            }
+                            "duplicates_skipped" => st.duplicates_skipped = parse_u64(line_no, v)?,
+                            "uniqueness_checked" => st.uniqueness_checked = parse_u64(line_no, v)?,
+                            "uniqueness_rejected" => {
+                                st.uniqueness_rejected = parse_u64(line_no, v)?
+                            }
+                            "unique_verified" => st.unique_verified = parse_u64(line_no, v)?,
+                            "uniqueness_refined" => st.uniqueness_refined = parse_u64(line_no, v)?,
+                            "best_level" => st.best_level = parse_usize(line_no, v)?,
+                            "best_split_pieces" => st.best_split_pieces = parse_usize(line_no, v)?,
+                            "best_moves" => st.best_moves = parse_usize(line_no, v)?,
+                            "progress" => st.progress = parse_i64(line_no, v)? as i32,
+                            "elapsed_ms" => st.elapsed_ms = parse_u64(line_no, v)?,
+                            "is_sampled" => st.is_sampled = parse_u8(line_no, v)? != 0,
+                            "is_hill_climb" => st.is_hill_climb = parse_u8(line_no, v)? != 0,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            "GENLEVELS" => {
+                let st = puzzle
+                    .generator_stats
+                    .get_or_insert_with(GeneratorStats::default);
+                for (i, tok) in tokens.iter().skip(1).enumerate() {
+                    if i < st.level_counts.len() {
+                        st.level_counts[i] = parse_u64(line_no, tok)?;
+                    }
+                }
+            }
+            "GENHOLES" => {
+                let st = puzzle
+                    .generator_stats
+                    .get_or_insert_with(GeneratorStats::default);
+                for (i, tok) in tokens.iter().skip(1).enumerate() {
+                    if i < st.hole_counts.len() {
+                        st.hole_counts[i] = parse_u64(line_no, tok)?;
+                    }
+                }
             }
             "FINISHED" => {
                 puzzle.solve_analyzed = true;
@@ -653,48 +892,7 @@ pub fn serialize_puz(puzzle: &Puzzle) -> String {
         ));
 
         for sol in &puzzle.solutions {
-            let mut extra = sol.shifts.len().to_string();
-            if sol.has_placement_metadata() {
-                for pl in sol.placements.iter().take(puzzle.pieces.len()) {
-                    extra.push_str(&format!(",{},{}", pl.rotation, pl.offset));
-                }
-            }
-            write_grid(&mut out, "SOLUTION", &sol.grid, 0, &extra);
-            for sh in &sol.shifts {
-                out.push_str(&format!(
-                    "{},{},{},{}",
-                    sh.delta.x,
-                    sh.delta.y,
-                    sh.delta.z,
-                    sh.pieces.len()
-                ));
-                for &p in &sh.pieces {
-                    out.push(',');
-                    out.push_str(&p.to_string());
-                }
-                out.push_str("\r\n");
-            }
-            let saved_cams: Vec<(usize, SavedCameraPose)> = sol
-                .shifts
-                .iter()
-                .enumerate()
-                .filter_map(|(idx, sh)| sh.camera.map(|c| (idx, c)))
-                .collect();
-            if !saved_cams.is_empty() {
-                out.push_str(&format!("CAMERAS {}\r\n", saved_cams.len()));
-                for (idx, cam) in saved_cams {
-                    let t = cam.target();
-                    out.push_str(&format!(
-                        "{idx},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}\r\n",
-                        cam.yaw(),
-                        cam.pitch(),
-                        cam.distance(),
-                        t[0],
-                        t[1],
-                        t[2]
-                    ));
-                }
-            }
+            write_solution_directive(&mut out, "SOLUTION", sol, puzzle.pieces.len());
         }
 
         if !puzzle.solve_log.is_empty() {
@@ -704,6 +902,80 @@ pub fn serialize_puz(puzzle: &Puzzle) -> String {
                 out.push_str("\r\n");
             }
         }
+    }
+
+    if let Some(opts) = &puzzle.generator_options {
+        out.push_str(&format!(
+            "GENOPTIONS search_mode={},outer_limits={},require_connected={},disassemble_only={},notchable_only={},max_notchable_combinations={},max_non_notchable_voxels={},allow_empty={},max_empty_voxels={},min_piece_voxels={},min_move_level={},max_saved={},max_sample_attempts={},verify_unique={},verify_unique_min_level={},reject_easier_solutions={},auto_refine_unique={},deduplicate={},diverse_moves_only={},randomized={},seed={}\r\n",
+            opts.search_mode.as_str(),
+            u8::from(opts.outer_limits),
+            u8::from(opts.require_connected),
+            u8::from(opts.disassemble_only),
+            u8::from(opts.notchable_only),
+            opts.max_notchable_combinations,
+            opts.max_non_notchable_voxels,
+            u8::from(opts.allow_empty),
+            opts.max_empty_voxels,
+            opts.min_piece_voxels,
+            opts.min_move_level,
+            opts.max_saved,
+            opts.max_sample_attempts,
+            u8::from(opts.verify_unique),
+            opts.verify_unique_min_level,
+            u8::from(opts.reject_easier_solutions),
+            u8::from(opts.auto_refine_unique),
+            u8::from(opts.deduplicate),
+            u8::from(opts.diverse_moves_only),
+            u8::from(opts.randomized),
+            opts.seed,
+        ));
+    }
+
+    if let Some(st) = &puzzle.generator_stats {
+        out.push_str(&format!(
+            "GENSTATS checked={},pruned={},valid_connected={},valid_disassemblable={},unique_disassemblable={},duplicates_skipped={},uniqueness_checked={},uniqueness_rejected={},unique_verified={},uniqueness_refined={},best_level={},best_split_pieces={},best_moves={},progress={},elapsed_ms={},is_sampled={},is_hill_climb={}\r\n",
+            st.checked,
+            st.pruned,
+            st.valid_connected,
+            st.valid_disassemblable,
+            st.unique_disassemblable,
+            st.duplicates_skipped,
+            st.uniqueness_checked,
+            st.uniqueness_rejected,
+            st.unique_verified,
+            st.uniqueness_refined,
+            st.best_level,
+            st.best_split_pieces,
+            st.best_moves,
+            st.progress,
+            st.elapsed_ms,
+            u8::from(st.is_sampled),
+            u8::from(st.is_hill_climb),
+        ));
+        if st.level_counts.iter().any(|&c| c != 0) {
+            out.push_str("GENLEVELS ");
+            for (i, c) in st.level_counts.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&c.to_string());
+            }
+            out.push_str("\r\n");
+        }
+        if st.hole_counts.iter().any(|&c| c != 0) {
+            out.push_str("GENHOLES ");
+            for (i, c) in st.hole_counts.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&c.to_string());
+            }
+            out.push_str("\r\n");
+        }
+    }
+
+    for sol in &puzzle.generated_solutions {
+        write_solution_directive(&mut out, "GENERATED", sol, puzzle.pieces.len());
     }
 
     out
@@ -729,4 +1001,130 @@ pub fn write_puz_file(
         fs::rename(path, backup)?;
     }
     fs::write(path, serialize_puz_bytes(puzzle))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_solutions_roundtrip_without_solve_analyzed() {
+        let mut puz = Puzzle::new();
+        puz.pieces.push(VoxelGrid::new(Int3D::new(2, 1, 1)));
+        puz.pieces[0].set(0, 0, 0, 1);
+        puz.pieces[0].set(1, 0, 0, 1);
+        puz.result = VoxelGrid::new(Int3D::new(2, 1, 1));
+        puz.result.set(0, 0, 0, 1);
+        puz.result.set(1, 0, 0, 1);
+
+        let mut grid = VoxelGrid::new(Int3D::new(2, 1, 1));
+        grid.set(0, 0, 0, 1);
+        grid.set(1, 0, 0, 1);
+        let placements = vec![PiecePlacement {
+            offset: 0,
+            rotation: 0,
+        }];
+        let shifts = vec![
+            ShiftEntry {
+                delta: Int3D::ZERO,
+                pieces: Vec::new(),
+                camera: None,
+            },
+            ShiftEntry {
+                delta: Int3D::new(1, 0, 0),
+                pieces: vec![1],
+                camera: Some(SavedCameraPose::from_f32(1.0, 0.5, 10.0, [0.0, 0.0, 0.0])),
+            },
+        ];
+        let mut gen_sol = PuzzleSolution::new(grid, placements, shifts);
+        gen_sol.uniqueness = Some(UniquenessReport {
+            target_level: 3,
+            disassemblable_count: 1,
+            easier_count: 0,
+            min_level: Some(3),
+            exhaustive: true,
+            is_unique_assembly: true,
+            has_no_easier_solution: true,
+        });
+        puz.generated_solutions.push(gen_sol);
+
+        assert!(!puz.solve_analyzed);
+        let text = serialize_puz(&puz);
+        assert!(text.contains("GENERATED 2,1,1,2,0,0"));
+        assert!(text.contains("UNIQUENESS 3,1,0,3,1,1,1"));
+
+        let parsed = parse_puz_bytes(&encode_cp1252(&text)).expect("reparse failed");
+        assert!(!parsed.solve_analyzed);
+        assert!(parsed.solutions.is_empty());
+        assert_eq!(parsed.generated_solutions.len(), 1);
+        let got = &parsed.generated_solutions[0];
+        assert_eq!(got.grid, puz.generated_solutions[0].grid);
+        assert_eq!(got.placements, puz.generated_solutions[0].placements);
+        assert_eq!(got.shifts, puz.generated_solutions[0].shifts);
+        assert_eq!(got.positions, puz.generated_solutions[0].positions);
+        assert_eq!(got.uniqueness, puz.generated_solutions[0].uniqueness);
+    }
+
+    #[test]
+    fn generator_options_and_stats_roundtrip() {
+        let mut puz = Puzzle::new();
+        puz.pieces.push(VoxelGrid::new(Int3D::new(1, 1, 1)));
+        puz.result = VoxelGrid::new(Int3D::new(1, 1, 1));
+
+        let opts = GeneratorOptions {
+            search_mode: puzzlesolver_core::GeneratorSearchMode::HillClimb,
+            outer_limits: false,
+            require_connected: false,
+            disassemble_only: true,
+            notchable_only: false,
+            max_notchable_combinations: 42,
+            max_non_notchable_voxels: 18,
+            allow_empty: true,
+            max_empty_voxels: 5,
+            min_piece_voxels: 7,
+            min_move_level: 3,
+            max_saved: 250,
+            max_sample_attempts: 99_999,
+            verify_unique: true,
+            verify_unique_min_level: 6,
+            reject_easier_solutions: false,
+            auto_refine_unique: true,
+            deduplicate: false,
+            diverse_moves_only: true,
+            randomized: true,
+            seed: 0xdead_beef_cafe_babe,
+        };
+        let mut stats = GeneratorStats {
+            checked: 12345,
+            pruned: 6789,
+            valid_connected: 400,
+            valid_disassemblable: 55,
+            unique_disassemblable: 30,
+            duplicates_skipped: 25,
+            uniqueness_checked: 10,
+            uniqueness_rejected: 4,
+            unique_verified: 6,
+            uniqueness_refined: 2,
+            best_level: 11,
+            best_split_pieces: 3,
+            best_moves: 19,
+            level_counts: [0; 16],
+            hole_counts: [0; 33],
+            progress: 75_432,
+            elapsed_ms: 88_123,
+            is_sampled: true,
+            is_hill_climb: true,
+        };
+        stats.level_counts[11] = 3;
+        stats.level_counts[5] = 12;
+        stats.hole_counts[2] = 7;
+
+        puz.generator_options = Some(opts.clone());
+        puz.generator_stats = Some(stats.clone());
+
+        let text = serialize_puz(&puz);
+        let parsed = parse_puz_bytes(&encode_cp1252(&text)).expect("reparse failed");
+        assert_eq!(parsed.generator_options, Some(opts));
+        assert_eq!(parsed.generator_stats, Some(stats));
+    }
 }

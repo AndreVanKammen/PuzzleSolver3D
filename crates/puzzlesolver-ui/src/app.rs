@@ -1,8 +1,10 @@
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use puzzlesolver_core::{
-    extract_pieces_from_solution, first_piece_shift_level, generate_placements_from_pieces,
-    solution_difficulty_key, GeneratorOptions, GeneratorStats, Int3D, Puzzle, PuzzleSolution,
-    RefineOptions, SavedCameraPose, VoxelGrid, MAX_PIECES, OUT_OF_PUZ_POS,
+    canonical_move_signature, check_generator_workload, disassembly_level,
+    disassembly_stage_levels, extract_pieces_from_solution, generate_placements_from_pieces,
+    solution_difficulty_key, DisassemblyLevel, GeneratorOptions, GeneratorSearchMode,
+    GeneratorStats, GeneratorWorkloadWarning, Int3D, Puzzle, PuzzleSolution, RefineOptions,
+    SavedCameraPose, VoxelGrid, MAX_PIECES, OUT_OF_PUZ_POS,
 };
 use puzzlesolver_io::{parse_puz_bytes, serialize_puz_bytes};
 use three_d::{vec3, InnerSpace};
@@ -19,8 +21,9 @@ use crate::icons::{
 use crate::palette::{contrast_text, piece_color};
 use crate::preferences::{
     AppPreferences, GeneratingPreferences, SolvingPreferences, ViewPreferences,
-    MAX_EMPTY_VOXELS_LIMIT, MAX_GEN_SAVED_LIMIT, MAX_NON_NOTCHABLE_VOXELS_LIMIT,
-    MAX_NOTCHABLE_LIMIT, MAX_SAMPLE_ATTEMPTS_LIMIT, MAX_SOLUTION_LIMIT, MAX_THREADS_LIMIT,
+    MAX_EMPTY_VOXELS_LIMIT, MAX_EXPLODED_LIMIT, MAX_GEN_SAVED_LIMIT,
+    MAX_NON_NOTCHABLE_VOXELS_LIMIT, MAX_NOTCHABLE_LIMIT, MAX_SAMPLE_ATTEMPTS_LIMIT,
+    MAX_SOLUTION_LIMIT, MAX_THREADS_LIMIT,
 };
 use crate::renderer_3d::{
     quat_from_yaw_pitch, show_3d_viewport, MaterialMode, OrbitCamera, RenderSceneData,
@@ -47,28 +50,28 @@ const INFO_SOLVE_OUTER_LIMITS: &str =
 const INFO_SOLVE_ALLOW_DOUBLES: &str =
     "Include rotated or symmetric equivalent assemblies instead of filtering out duplicates.";
 
+const INFO_GEN_SEARCH_MODE: &str =
+    "Auto chooses Exhaustive when slots fit in RAM or Sampled on huge overlaps. Exhaustive checks every valid combination for exact counts. Sampled runs uniform random sampling. Hill-climb mutates high-level discoveries by 1–2 pieces/voxels to climb rapidly toward L10–L15+ puzzles (such as Love's Dozen) in seconds.";
+const INFO_GEN_SEED: &str =
+    "Deterministic random seed ('lucky number') used by Random search order, Sampled, and Hill-climb modes. Re-running with the same seed and settings reproduces the same search; click New for a fresh seed.";
 const INFO_GEN_OUTER_LIMITS: &str =
     "Require all outer-surface voxels of the placement union to be filled (only interior overlap voxels may be left empty).";
-const INFO_GEN_CONNECTED: &str =
-    "Require every generated piece to be a single 6-connected solid component (no floating disconnected voxels).";
 const INFO_GEN_DISASSEMBLE: &str =
     "Only accept assemblies that can be fully disassembled by sliding pieces apart (filters out permanently locked puzzles).";
 const INFO_GEN_NOTCHABLE: &str =
     "Restrict generated pieces to saw-cuttable (notchable) shapes with straight transverse cuts along each slot's longest axis. Turn off to allow arbitrary non-notchable shapes (may switch to Sampled mode on large overlaps).";
 const INFO_GEN_MAX_NOTCHABLE: &str =
     "Upper limit on candidate notchable shapes per placement slot. Slots above 65,536 combinations automatically switch from Exhaustive search to Sampled mode.";
-const INFO_GEN_MAX_NON_NOTCHABLE: &str =
-    "Maximum removable overlap voxels per slot when 'Notchable only' is off. Slots up to 16 voxels are searched exhaustively; larger slots up to this limit automatically run in low-RAM Sampled mode.";
 const INFO_GEN_ALLOW_EMPTY: &str =
     "Allow empty internal voids (holes) inside the assembled puzzle. Enables higher-level burrs (e.g. L4–L10 on a 6-piece burr), at the cost of a much larger search space.";
 const INFO_GEN_MAX_EMPTY: &str =
     "Maximum total empty overlap voxels (holes) allowed across the assembled puzzle.";
-const INFO_GEN_DEDUPLICATE: &str =
-    "Avoid counting or saving rotationally equivalent generated assemblies as duplicates.";
+const INFO_GEN_DIVERSE_MOVES: &str =
+    "Keep at most one puzzle per canonical disassembly move sequence (invariant under 3D rotations/reflections and piece renumbering). Filters out near-identical 1-voxel cousins that share the exact same disassembly moves, both during generation and in the displayed list.";
 const INFO_GEN_RANDOMIZED: &str =
     "Traverse the search space in randomized order instead of lexicographic order, helping discover diverse puzzles earlier when stopping early.";
 const INFO_GEN_MIN_LEVEL: &str =
-    "Minimum first-piece removal level (number of moves before the first piece exits) required for a generated puzzle to be saved.";
+    "Minimum official first-separation level (moves until the puzzle first comes apart — either 1 piece or a multi-piece split like L8.3) required for a generated puzzle to be saved.";
 const INFO_GEN_MAX_SAVED: &str =
     "Maximum number of highest-level generated puzzles to keep in the results list.";
 const INFO_GEN_MAX_SAMPLE_ATTEMPTS: &str =
@@ -88,7 +91,7 @@ const INFO_GEN_MAKE_UNIQUE_BTN: &str =
 const INFO_GEN_MAX_THREADS: &str =
     "Maximum worker threads used for native parallel generation (clamped to available CPU cores; 1 = single-threaded).";
 const INFO_GEN_MODE: &str =
-    "Exhaustive checks every valid combination for exact counts. Sampled runs random constructive attempts when a slot's overlap exceeds exhaustive precomputation limits.";
+    "Exhaustive checks every valid combination for exact counts. Sampled runs random constructive attempts. Hill-climb evolves high-level discoveries via 1–2 piece/voxel mutations to reach hard puzzles quickly.";
 
 const INFO_VIEW_MATERIAL: &str =
     "Surface shading mode for pieces: flat solid colors, distinct wood grain per piece, or a single uniform wood species.";
@@ -181,10 +184,10 @@ pub struct PuzzleSolverApp {
     // Burr generator state
     gen_options: GeneratorOptions,
     gen_stats: GeneratorStats,
-    gen_solutions: Vec<PuzzleSolution>,
     selected_generated: usize,
     gen_runner: Option<GeneratorRunner>,
     gen_error: Option<String>,
+    pending_gen_warning: Option<GeneratorWorkloadWarning>,
     gen_finished_empty: bool,
     refine_runner: Option<RefineRunner>,
     refine_status: Option<(String, bool)>,
@@ -262,10 +265,10 @@ impl PuzzleSolverApp {
             status_message: "Ready".to_string(),
             gen_options,
             gen_stats: GeneratorStats::default(),
-            gen_solutions: Vec::new(),
             selected_generated: 0,
             gen_runner: None,
             gen_error: None,
+            pending_gen_warning: None,
             gen_finished_empty: false,
             refine_runner: None,
             refine_status: None,
@@ -300,18 +303,47 @@ impl PuzzleSolverApp {
         app
     }
 
+    fn serialize_current_puzzle_bytes(&mut self) -> Vec<u8> {
+        self.puzzle.generator_options = Some(self.gen_options.clone());
+        let has_gen_activity = !self.puzzle.generated_solutions.is_empty()
+            || self.gen_stats.checked > 0
+            || self.gen_stats.progress > 0
+            || self.puzzle.generator_stats.is_some();
+        self.puzzle.generator_stats = has_gen_activity.then(|| self.gen_stats.clone());
+        serialize_puz_bytes(&self.puzzle)
+    }
+
     fn load_puz_bytes(&mut self, name: String, bytes: &[u8]) {
         if let Some(mut runner) = self.solver_runner.take() {
+            runner.stop();
+        }
+        if let Some(mut runner) = self.gen_runner.take() {
+            runner.stop();
+        }
+        if let Some(mut runner) = self.refine_runner.take() {
             runner.stop();
         }
         match parse_puz_bytes(bytes) {
             Ok(puz) => {
                 let has_solutions = !puz.solutions.is_empty();
+                let has_generated = !puz.generated_solutions.is_empty();
                 self.puzzle = puz;
                 self.puzzle_name = name.clone();
                 self.selected_piece = 0;
                 self.selected_placement = 0;
                 self.selected_solution = 0;
+                self.selected_generated = 0;
+                if let Some(opts) = &self.puzzle.generator_options {
+                    self.gen_options = opts.clone();
+                    self.gen_options.require_connected = true;
+                    self.gen_options.deduplicate = true;
+                    self.gen_options.max_non_notchable_voxels = MAX_NON_NOTCHABLE_VOXELS_LIMIT;
+                }
+                self.gen_stats = self.puzzle.generator_stats.clone().unwrap_or_default();
+                self.gen_error = None;
+                self.pending_gen_warning = None;
+                self.gen_finished_empty = false;
+                self.refine_status = None;
                 self.play_progress = 0.0;
                 self.is_playing = false;
                 self.play_pause_timer = 0.0;
@@ -324,6 +356,8 @@ impl PuzzleSolverApp {
                     AppMode::Play
                 } else if self.puzzle.solve_analyzed {
                     AppMode::Solve
+                } else if has_generated {
+                    AppMode::Generate
                 } else {
                     AppMode::Pieces
                 };
@@ -335,6 +369,8 @@ impl PuzzleSolverApp {
                 }
                 if let Some(sol) = self.puzzle.solutions.first() {
                     self.camera.reset_for_grid(&sol.grid);
+                } else if let Some(sol) = self.puzzle.generated_solutions.first() {
+                    self.camera.reset_for_grid(&sol.grid);
                 } else if self.puzzle.result.max.x > 0 {
                     self.camera.reset_for_grid(&self.puzzle.result);
                 }
@@ -342,11 +378,20 @@ impl PuzzleSolverApp {
                 for sol in &mut self.puzzle.solutions {
                     populate_default_cameras(sol, default_dist);
                 }
-                self.status_message = format!(
-                    "Loaded {name} ({} pieces, {} solutions)",
-                    self.puzzle.pieces.len(),
-                    self.puzzle.solutions.len()
-                );
+                self.status_message = if has_generated {
+                    format!(
+                        "Loaded {name} ({} pieces, {} solutions, {} generated)",
+                        self.puzzle.pieces.len(),
+                        self.puzzle.solutions.len(),
+                        self.puzzle.generated_solutions.len()
+                    )
+                } else {
+                    format!(
+                        "Loaded {name} ({} pieces, {} solutions)",
+                        self.puzzle.pieces.len(),
+                        self.puzzle.solutions.len()
+                    )
+                };
             }
             Err(err) => {
                 self.status_message = format!("Error loading {name}: {err}");
@@ -358,6 +403,12 @@ impl PuzzleSolverApp {
         if let Some(mut runner) = self.solver_runner.take() {
             runner.stop();
         }
+        if let Some(mut runner) = self.gen_runner.take() {
+            runner.stop();
+        }
+        if let Some(mut runner) = self.refine_runner.take() {
+            runner.stop();
+        }
         let mut p = Puzzle::new();
         p.options = self.prefs.solving.default_options;
         p.pieces.push(VoxelGrid::new(Int3D::new(6, 6, 6)));
@@ -367,6 +418,12 @@ impl PuzzleSolverApp {
         self.selected_piece = 0;
         self.selected_placement = 0;
         self.selected_solution = 0;
+        self.selected_generated = 0;
+        self.gen_stats = GeneratorStats::default();
+        self.gen_error = None;
+        self.pending_gen_warning = None;
+        self.gen_finished_empty = false;
+        self.refine_status = None;
         self.play_progress = 0.0;
         self.is_playing = false;
         self.info_draft.clear();
@@ -530,11 +587,11 @@ impl PuzzleSolverApp {
             for upd in runner.poll() {
                 self.gen_stats = upd.stats;
                 if let Some(sols) = upd.replace_solutions {
-                    self.gen_solutions = sols;
-                    if !self.gen_solutions.is_empty()
-                        && self.selected_generated >= self.gen_solutions.len()
+                    self.puzzle.generated_solutions = sols;
+                    if !self.puzzle.generated_solutions.is_empty()
+                        && self.selected_generated >= self.puzzle.generated_solutions.len()
                     {
-                        self.selected_generated = self.gen_solutions.len() - 1;
+                        self.selected_generated = self.puzzle.generated_solutions.len() - 1;
                     }
                 }
                 if let Some(err) = upd.error {
@@ -543,11 +600,12 @@ impl PuzzleSolverApp {
                     self.status_message = format!("Generator error: {err}");
                     gen_done = true;
                 } else if upd.finished {
-                    self.gen_finished_empty = !upd.cancelled && self.gen_solutions.is_empty();
+                    self.gen_finished_empty =
+                        !upd.cancelled && self.puzzle.generated_solutions.is_empty();
                     if upd.cancelled {
                         self.status_message = format!(
                             "Generator stopped ({} saved, best level {})",
-                            self.gen_solutions.len(),
+                            self.puzzle.generated_solutions.len(),
                             self.gen_stats.best_level
                         );
                     } else {
@@ -555,7 +613,7 @@ impl PuzzleSolverApp {
                             "Generator finished in {} ms: {} disassemblable, {} saved (best level {})",
                             self.gen_stats.elapsed_ms,
                             self.gen_stats.valid_disassemblable,
-                            self.gen_solutions.len(),
+                            self.puzzle.generated_solutions.len(),
                             self.gen_stats.best_level
                         );
                     }
@@ -581,13 +639,13 @@ impl PuzzleSolverApp {
                 self.refine_status = Some((upd.message.clone(), good));
                 self.status_message = upd.message;
                 if let Some(rep) = upd.report {
-                    if let Some(sol) = self.gen_solutions.get_mut(upd.target_index) {
+                    if let Some(sol) = self.puzzle.generated_solutions.get_mut(upd.target_index) {
                         sol.uniqueness = Some(rep);
                     }
                 }
                 if let Some(refined) = upd.refined_solution {
-                    let insert_pos = upd.target_index.min(self.gen_solutions.len());
-                    self.gen_solutions.insert(insert_pos, refined);
+                    let insert_pos = upd.target_index.min(self.puzzle.generated_solutions.len());
+                    self.puzzle.generated_solutions.insert(insert_pos, refined);
                     self.selected_generated = insert_pos;
                 }
                 if upd.finished {
@@ -814,9 +872,8 @@ impl PuzzleSolverApp {
                     .unwrap_or_else(|| VoxelGrid::new(res_max))
             }
             AppMode::Generate => {
-                if let Some(sol) = self.gen_solutions.get(self.selected_generated) {
+                if let Some(sol) = self.puzzle.generated_solutions.get(self.selected_generated) {
                     opts.piece_visible = [true; MAX_PIECES];
-                    opts.exploded = 0.0;
                     opts.show_result_overlay = false;
                     sol.grid.clone()
                 } else {
@@ -1147,7 +1204,7 @@ impl PuzzleSolverApp {
                         ui.close();
                     }
                     if ui.button("Save .puz…").clicked() {
-                        let bytes = serialize_puz_bytes(&self.puzzle);
+                        let bytes = self.serialize_current_puzzle_bytes();
                         self.files
                             .save_puz(&ctx, self.puzzle_name.clone(), bytes);
                         ui.close();
@@ -1227,7 +1284,7 @@ impl PuzzleSolverApp {
                     self.files.open_puz(&ctx);
                 }
                 if toolbar_button(ui, self.icons.tb_save.as_ref(), "Save", false, true).clicked() {
-                    let bytes = serialize_puz_bytes(&self.puzzle);
+                    let bytes = self.serialize_current_puzzle_bytes();
                     self.files
                         .save_puz(&ctx, self.puzzle_name.clone(), bytes);
                 }
@@ -2135,38 +2192,28 @@ impl PuzzleSolverApp {
             )
             .clicked()
             {
-                self.gen_stats = GeneratorStats::default();
-                self.gen_solutions.clear();
-                self.selected_generated = 0;
-                self.gen_error = None;
-                self.gen_finished_empty = false;
-                if let Some(ref mut rr) = self.refine_runner {
-                    rr.stop();
+                self.gen_options.require_connected = true;
+                self.gen_options.deduplicate = true;
+                self.gen_options.max_non_notchable_voxels = MAX_NON_NOTCHABLE_VOXELS_LIMIT;
+                if let Some(warn) = check_generator_workload(&self.puzzle, &self.gen_options) {
+                    self.gen_error = None;
+                    self.pending_gen_warning = Some(warn);
+                } else {
+                    self.start_generation();
                 }
-                self.refine_runner = None;
-                self.refine_status = None;
-                // Advance seed slightly each run so repeated random runs explore fresh burrs.
-                if self.gen_options.randomized {
-                    self.gen_options.seed = self.gen_options.seed.wrapping_add(1);
-                }
-                self.gen_runner = Some(GeneratorRunner::start(
-                    self.puzzle.clone(),
-                    self.gen_options.clone(),
-                    self.prefs.generating.max_threads,
-                ));
-                self.status_message = "Generating burrs…".to_string();
             }
             if ui
                 .add_enabled(
-                    !running && !self.gen_solutions.is_empty(),
+                    !running && !self.puzzle.generated_solutions.is_empty(),
                     egui::Button::new("Clear").min_size(Vec2::new(bw, bh)),
                 )
                 .clicked()
             {
-                self.gen_solutions.clear();
+                self.puzzle.generated_solutions.clear();
                 self.gen_stats = GeneratorStats::default();
                 self.selected_generated = 0;
                 self.gen_error = None;
+                self.pending_gen_warning = None;
                 self.gen_finished_empty = false;
                 if let Some(ref mut rr) = self.refine_runner {
                     rr.stop();
@@ -2175,6 +2222,73 @@ impl PuzzleSolverApp {
                 self.refine_status = None;
             }
         });
+
+        if let Some(warn) = self.pending_gen_warning.clone() {
+            if !running {
+                ui.add_space(4.0);
+                let mut action_continue = false;
+                let mut action_hill_climb = false;
+                let mut action_cancel = false;
+                egui::Frame::NONE
+                    .fill(Color32::from_rgb(64, 50, 22))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(206, 158, 58)))
+                    .corner_radius(4.0)
+                    .inner_margin(egui::Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!("Warning: {}", warn.title))
+                                .strong()
+                                .color(Color32::from_rgb(255, 228, 160)),
+                        );
+                        ui.add_space(3.0);
+                        ui.colored_label(
+                            Color32::from_rgb(245, 226, 182),
+                            &warn.explanation,
+                        );
+                        ui.add_space(6.0);
+                        let wb_h = if is_mobile { 34.0 } else { 24.0 };
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+                            if ui
+                                .add(
+                                    egui::Button::new("Continue anyway")
+                                        .min_size(Vec2::new(112.0, wb_h)),
+                                )
+                                .clicked()
+                            {
+                                action_continue = true;
+                            }
+                            if warn.suggest_hill_climb
+                                && ui
+                                    .add(
+                                        egui::Button::new("Use Hill-climb")
+                                            .min_size(Vec2::new(104.0, wb_h)),
+                                    )
+                                    .clicked()
+                            {
+                                action_hill_climb = true;
+                            }
+                            if ui
+                                .add(egui::Button::new("Cancel").min_size(Vec2::new(64.0, wb_h)))
+                                .clicked()
+                            {
+                                action_cancel = true;
+                            }
+                        });
+                    });
+                if action_continue {
+                    if warn.force_sampled_if_exhaustive {
+                        self.gen_options.search_mode = GeneratorSearchMode::Sampled;
+                    }
+                    self.start_generation();
+                } else if action_hill_climb {
+                    self.gen_options.search_mode = GeneratorSearchMode::HillClimb;
+                    self.start_generation();
+                } else if action_cancel {
+                    self.pending_gen_warning = None;
+                }
+            }
+        }
 
         if let Some(ref err) = self.gen_error {
             ui.add_space(4.0);
@@ -2221,19 +2335,21 @@ impl PuzzleSolverApp {
         ui.separator();
         ui.label(RichText::new("Generator options").strong());
         ui.add_enabled_ui(!running, |ui| {
+            let prev_mode = self.gen_options.search_mode;
+            let prev_notchable = self.gen_options.notchable_only;
+            let prev_allow_empty = self.gen_options.allow_empty;
             ui.spacing_mut().item_spacing.y = 4.0;
+            Self::show_search_mode_combo(
+                ui,
+                "gen_search_mode_combo",
+                &mut self.gen_options.search_mode,
+                is_mobile,
+            );
             checkbox_row_info(
                 ui,
                 &mut self.gen_options.outer_limits,
                 "Outer limits must be filled",
                 INFO_GEN_OUTER_LIMITS,
-                compact,
-            );
-            checkbox_row_info(
-                ui,
-                &mut self.gen_options.require_connected,
-                "Require connected pieces",
-                INFO_GEN_CONNECTED,
                 compact,
             );
             checkbox_row_info(
@@ -2260,16 +2376,6 @@ impl PuzzleSolverApp {
                     1_000_000,
                     compact,
                 );
-            } else {
-                Self::show_pref_limit_control(
-                    ui,
-                    "Max non-notchable voxels",
-                    Some(INFO_GEN_MAX_NON_NOTCHABLE),
-                    &mut self.gen_options.max_non_notchable_voxels,
-                    1..=MAX_NON_NOTCHABLE_VOXELS_LIMIT,
-                    64,
-                    compact,
-                );
             }
             checkbox_row_info(
                 ui,
@@ -2291,9 +2397,9 @@ impl PuzzleSolverApp {
             }
             checkbox_row_info(
                 ui,
-                &mut self.gen_options.deduplicate,
-                "Deduplicate piece sets",
-                INFO_GEN_DEDUPLICATE,
+                &mut self.gen_options.diverse_moves_only,
+                "Diverse moves only (unique move seq)",
+                INFO_GEN_DIVERSE_MOVES,
                 compact,
             );
             checkbox_row_info(
@@ -2303,11 +2409,22 @@ impl PuzzleSolverApp {
                 INFO_GEN_RANDOMIZED,
                 compact,
             );
+            if self.gen_options.search_mode != prev_mode
+                || self.gen_options.notchable_only != prev_notchable
+                || self.gen_options.allow_empty != prev_allow_empty
+            {
+                self.pending_gen_warning = None;
+            }
+            if self.gen_options.randomized
+                || self.gen_options.search_mode != GeneratorSearchMode::Exhaustive
+            {
+                Self::show_seed_control(ui, &mut self.gen_options.seed, compact);
+            }
             ui.add_space(2.0);
             let lvl_txt = format!("≥ {}", self.gen_options.min_move_level);
             full_slider_info(
                 ui,
-                "Min first-piece level",
+                "Min separation level",
                 Some(&lvl_txt),
                 INFO_GEN_MIN_LEVEL,
                 &mut self.gen_options.min_move_level,
@@ -2379,62 +2496,98 @@ impl PuzzleSolverApp {
                 .animate(running),
         );
         ui.add_space(4.0);
-        let mode_str = if self.gen_stats.is_sampled {
+        let mode_str = if self.gen_stats.is_hill_climb {
+            format!("Hill-climb ({} max)", self.gen_options.max_sample_attempts)
+        } else if self.gen_stats.is_sampled {
             format!("Sampled ({} max)", self.gen_options.max_sample_attempts)
         } else if running || self.gen_stats.checked > 0 || self.gen_stats.pruned > 0 {
             "Exhaustive".to_string()
         } else {
             "—".to_string()
         };
-        let mut rows: Vec<(&str, String, bool, Option<&str>)> = vec![
-            ("Mode:", mode_str, self.gen_stats.is_sampled, Some(INFO_GEN_MODE)),
-            ("Checked:", self.gen_stats.checked.to_string(), false, None),
-            ("Connected:", self.gen_stats.valid_connected.to_string(), false, None),
+        let best_dl = DisassemblyLevel {
+            first_separation: self.gen_stats.best_level,
+            first_split_pieces: self.gen_stats.best_split_pieces,
+            total_moves: self.gen_stats.best_moves,
+        };
+        // (label, value, bold, is_sub_row, tooltip)
+        let mut rows: Vec<(&str, String, bool, bool, Option<&str>)> = vec![
+            (
+                "Mode:",
+                mode_str,
+                self.gen_stats.is_sampled || self.gen_stats.is_hill_climb,
+                false,
+                Some(INFO_GEN_MODE),
+            ),
+            ("Checked:", self.gen_stats.checked.to_string(), false, false, None),
+            ("Connected:", self.gen_stats.valid_connected.to_string(), false, false, None),
             (
                 "Disassemblable:",
                 self.gen_stats.valid_disassemblable.to_string(),
                 true,
+                false,
                 None,
             ),
             (
                 "Best level / moves:",
-                format!("L{} ({}m)", self.gen_stats.best_level, self.gen_stats.best_moves),
+                format!("{} ({}m)", best_dl.format_label(), self.gen_stats.best_moves),
                 true,
+                false,
                 None,
             ),
             (
                 "Saved:",
-                format!("{} / {}", self.gen_solutions.len(), self.gen_options.max_saved),
+                format!(
+                    "{} / {}",
+                    self.puzzle.generated_solutions.len(),
+                    self.gen_options.max_saved
+                ),
+                false,
                 false,
                 None,
             ),
         ];
         if self.gen_options.verify_unique || self.gen_stats.uniqueness_checked > 0 {
-            let v_str = if self.gen_stats.uniqueness_refined > 0 {
-                format!(
-                    "{} ok ({} refined) / {} checked",
-                    self.gen_stats.unique_verified,
-                    self.gen_stats.uniqueness_refined,
-                    self.gen_stats.uniqueness_checked
-                )
-            } else {
-                format!(
-                    "{} ok / {} checked",
-                    self.gen_stats.unique_verified, self.gen_stats.uniqueness_checked
-                )
-            };
             rows.push((
                 "Verified unique:",
-                v_str,
+                self.gen_stats.unique_verified.to_string(),
                 self.gen_stats.unique_verified > 0,
+                false,
                 Some(INFO_GEN_VERIFY_UNIQUE),
             ));
+            rows.push((
+                "Checked:",
+                self.gen_stats.uniqueness_checked.to_string(),
+                false,
+                true,
+                Some("High-level candidates verified with the full assembly solver."),
+            ));
+            if self.gen_options.auto_refine_unique || self.gen_stats.uniqueness_refined > 0 {
+                rows.push((
+                    "Refined:",
+                    self.gen_stats.uniqueness_refined.to_string(),
+                    self.gen_stats.uniqueness_refined > 0,
+                    true,
+                    Some("Candidates with easier assemblies automatically refined to unique via small non-critical voxel edits."),
+                ));
+            }
+            if self.gen_options.reject_easier_solutions || self.gen_stats.uniqueness_rejected > 0 {
+                rows.push((
+                    "Rejected (easier):",
+                    self.gen_stats.uniqueness_rejected.to_string(),
+                    false,
+                    true,
+                    Some("Candidates skipped because an easier alternative assembly existed."),
+                ));
+            }
         }
-        rows.push(("Elapsed:", format!("{} ms", self.gen_stats.elapsed_ms), false, None));
+        rows.push(("Elapsed:", format!("{} ms", self.gen_stats.elapsed_ms), false, false, None));
         let row_h = if is_mobile { 28.0 } else { 24.0 };
-        for (idx, (label, val, bold, tip)) in rows.iter().enumerate() {
+        let sub_row_h = if is_mobile { 24.0 } else { 20.0 };
+        for (idx, (label, val, bold, is_sub, tip)) in rows.iter().enumerate() {
             let w = ui.available_width().max(120.0);
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::hover());
+            let h = if *is_sub { sub_row_h } else { row_h };
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
             if let Some(t) = tip {
                 resp.on_hover_text(*t);
             }
@@ -2443,13 +2596,23 @@ impl PuzzleSolverApp {
                     .rect_filled(rect, 3.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10));
             }
             let p = ui.painter();
-            let font = egui::TextStyle::Body.resolve(ui.style());
+            let font = if *is_sub {
+                egui::TextStyle::Small.resolve(ui.style())
+            } else {
+                egui::TextStyle::Body.resolve(ui.style())
+            };
+            let left_pad = if *is_sub { 20.0 } else { 8.0 };
+            let label_col = if *is_sub {
+                Color32::from_rgb(164, 172, 186)
+            } else {
+                Color32::from_rgb(198, 204, 216)
+            };
             p.text(
-                egui::Pos2::new(rect.left() + 8.0, rect.center().y),
+                egui::Pos2::new(rect.left() + left_pad, rect.center().y),
                 egui::Align2::LEFT_CENTER,
                 *label,
                 font.clone(),
-                Color32::from_rgb(198, 204, 216),
+                label_col,
             );
             p.text(
                 egui::Pos2::new(rect.right() - 8.0, rect.center().y),
@@ -2458,6 +2621,8 @@ impl PuzzleSolverApp {
                 font,
                 if *bold {
                     Color32::WHITE
+                } else if *is_sub {
+                    Color32::from_rgb(198, 204, 216)
                 } else {
                     Color32::from_rgb(228, 232, 240)
                 },
@@ -2467,9 +2632,38 @@ impl PuzzleSolverApp {
         ui.add_space(4.0);
         ui.weak("Bill Cutler 6-piece burr benchmarks: notchable solid -> 314 (max L2); general solid -> 119,979 (max L3); holey notchable -> 13.7M (max L10).");
 
-        if !self.gen_solutions.is_empty() {
+        if !self.puzzle.generated_solutions.is_empty() {
             ui.separator();
-            ui.label(RichText::new("Generated puzzles (highest first)").strong());
+            let visible_indices: Vec<usize> = if self.gen_options.diverse_moves_only {
+                let mut seen_moves: std::collections::HashSet<Vec<u8>> =
+                    std::collections::HashSet::new();
+                self.puzzle
+                    .generated_solutions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, sol)| {
+                        sol.shifts.is_empty()
+                            || seen_moves.insert(canonical_move_signature(&sol.shifts))
+                    })
+                    .map(|(i, _)| i)
+                    .collect()
+            } else {
+                (0..self.puzzle.generated_solutions.len()).collect()
+            };
+            if !visible_indices.is_empty() && !visible_indices.contains(&self.selected_generated) {
+                self.selected_generated = visible_indices[0];
+            }
+            let total_gen = self.puzzle.generated_solutions.len();
+            let list_heading = if visible_indices.len() < total_gen {
+                format!(
+                    "Generated puzzles ({} diverse of {})",
+                    visible_indices.len(),
+                    total_gen
+                )
+            } else {
+                "Generated puzzles (highest first)".to_string()
+            };
+            ui.label(RichText::new(list_heading).strong());
 
             let refine_running = self.refine_runner.as_ref().is_some_and(|r| r.is_running());
             let act_gap = 6.0;
@@ -2493,7 +2687,12 @@ impl PuzzleSolverApp {
                         }
                     }
                 } else {
-                    let can_act = !running && self.gen_solutions.get(self.selected_generated).is_some();
+                    let can_act = !running
+                        && self
+                            .puzzle
+                            .generated_solutions
+                            .get(self.selected_generated)
+                            .is_some();
                     if ui
                         .add_enabled(
                             can_act,
@@ -2503,7 +2702,12 @@ impl PuzzleSolverApp {
                         .on_disabled_hover_text(INFO_GEN_CHECK_UNIQUE_BTN)
                         .clicked()
                     {
-                        if let Some(sol) = self.gen_solutions.get(self.selected_generated).cloned() {
+                        if let Some(sol) = self
+                            .puzzle
+                            .generated_solutions
+                            .get(self.selected_generated)
+                            .cloned()
+                        {
                             self.refine_status = Some((
                                 format!(
                                     "Checking uniqueness of #{}…",
@@ -2511,12 +2715,14 @@ impl PuzzleSolverApp {
                                 ),
                                 false,
                             ));
+                            let mut refine_puzzle = self.puzzle.clone();
+                            refine_puzzle.generated_solutions.clear();
                             self.refine_runner = Some(RefineRunner::start_check(
-                                self.puzzle.clone(),
+                                refine_puzzle,
                                 sol,
                                 self.selected_generated,
                                 self.gen_options.outer_limits,
-                                self.gen_options.require_connected,
+                                true,
                             ));
                         }
                     }
@@ -2529,10 +2735,15 @@ impl PuzzleSolverApp {
                         .on_disabled_hover_text(INFO_GEN_MAKE_UNIQUE_BTN)
                         .clicked()
                     {
-                        if let Some(sol) = self.gen_solutions.get(self.selected_generated).cloned() {
+                        if let Some(sol) = self
+                            .puzzle
+                            .generated_solutions
+                            .get(self.selected_generated)
+                            .cloned()
+                        {
                             let ropts = RefineOptions {
                                 outer_limits: self.gen_options.outer_limits,
-                                require_connected: self.gen_options.require_connected,
+                                require_connected: true,
                                 notchable_only: self.gen_options.notchable_only,
                                 allow_empty: self.gen_options.allow_empty,
                                 max_empty_voxels: self.gen_options.max_empty_voxels,
@@ -2547,8 +2758,10 @@ impl PuzzleSolverApp {
                                 ),
                                 false,
                             ));
+                            let mut refine_puzzle = self.puzzle.clone();
+                            refine_puzzle.generated_solutions.clear();
                             self.refine_runner = Some(RefineRunner::start_refine(
-                                self.puzzle.clone(),
+                                refine_puzzle,
                                 sol,
                                 self.selected_generated,
                                 ropts,
@@ -2593,9 +2806,11 @@ impl PuzzleSolverApp {
             let gap = 4.0;
             let row_avail = ui.available_width();
 
-            for (i, sol) in self.gen_solutions.iter().enumerate() {
-                let lvl = first_piece_shift_level(sol);
-                let moves = sol.shifts.len().saturating_sub(1);
+            for (disp_pos, &i) in visible_indices.iter().enumerate() {
+                let sol = &self.puzzle.generated_solutions[i];
+                let dl = disassembly_level(sol);
+                let lvl_label = dl.format_label();
+                let moves = dl.total_moves;
                 let badge: Option<(String, Color32)> = match sol.uniqueness {
                     Some(u) if u.is_unique_assembly => {
                         Some(("Unique".to_string(), Color32::from_rgb(112, 232, 162)))
@@ -2609,7 +2824,7 @@ impl PuzzleSolverApp {
                     )),
                     None => None,
                 };
-                let txt = format!("#{}: L{}  •  {}m", i + 1, lvl, moves);
+                let txt = format!("#{}: {}  •  {}m", disp_pos + 1, lvl_label, moves);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     let label_w = (row_avail - btn_w * 2.0 - gap * 2.0 - 8.0).max(60.0);
@@ -2642,6 +2857,23 @@ impl PuzzleSolverApp {
                             if selected { Color32::WHITE } else { bcol },
                         );
                     }
+                    if rresp.hovered() {
+                        let stages = disassembly_stage_levels(&sol.shifts, sol.grid.max);
+                        let stage_str: String = stages
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(".");
+                        let split_note = if dl.first_split_pieces > 1 {
+                            format!("{}-piece split", dl.first_split_pieces)
+                        } else {
+                            "single piece exit".to_string()
+                        };
+                        rresp.clone().on_hover_text(format!(
+                            "Level {} ({split_note}; stage moves: {stage_str}; {moves} total moves)",
+                            dl.first_separation
+                        ));
+                    }
                     if rresp.clicked() {
                         select_idx = Some(i);
                     }
@@ -2670,9 +2902,12 @@ impl PuzzleSolverApp {
 
             if let Some(i) = select_idx {
                 self.selected_generated = i;
+                if self.render_options.exploded < 0.01 {
+                    self.render_options.exploded = 4.0;
+                }
             }
             if let Some(i) = play_idx {
-                if let Some(mut sol) = self.gen_solutions.get(i).cloned() {
+                if let Some(mut sol) = self.puzzle.generated_solutions.get(i).cloned() {
                     let pieces = extract_pieces_from_solution(&sol);
                     self.push_snapshot(self.capture_snapshot());
                     self.puzzle.pieces = pieces;
@@ -2689,7 +2924,7 @@ impl PuzzleSolverApp {
                 }
             }
             if let Some(i) = load_idx {
-                if let Some(mut sol) = self.gen_solutions.get(i).cloned() {
+                if let Some(mut sol) = self.puzzle.generated_solutions.get(i).cloned() {
                     let pieces = extract_pieces_from_solution(&sol);
                     let count = pieces.len();
                     self.push_snapshot(self.capture_snapshot());
@@ -2709,6 +2944,29 @@ impl PuzzleSolverApp {
                 }
             }
         }
+    }
+
+    fn start_generation(&mut self) {
+        self.gen_options.require_connected = true;
+        self.gen_options.deduplicate = true;
+        self.gen_options.max_non_notchable_voxels = MAX_NON_NOTCHABLE_VOXELS_LIMIT;
+        self.pending_gen_warning = None;
+        self.gen_stats = GeneratorStats::default();
+        self.puzzle.generated_solutions.clear();
+        self.selected_generated = 0;
+        self.gen_error = None;
+        self.gen_finished_empty = false;
+        if let Some(ref mut rr) = self.refine_runner {
+            rr.stop();
+        }
+        self.refine_runner = None;
+        self.refine_status = None;
+        self.gen_runner = Some(GeneratorRunner::start(
+            self.puzzle.clone(),
+            self.gen_options.clone(),
+            self.prefs.generating.max_threads,
+        ));
+        self.status_message = "Generating burrs…".to_string();
     }
 
     fn show_play_panel(&mut self, ui: &mut egui::Ui) {
@@ -3086,7 +3344,20 @@ impl PuzzleSolverApp {
 
             ui.separator();
             ui.label("Explode:");
-            ui.add(egui::Slider::new(&mut self.render_options.exploded, 0.0..=3.0).show_value(true));
+            let exp_hi = 6.0_f32
+                .max(self.render_options.exploded)
+                .min(MAX_EXPLODED_LIMIT);
+            ui.add(
+                egui::Slider::new(&mut self.render_options.exploded, 0.0..=exp_hi)
+                    .show_value(false),
+            );
+            ui.add(
+                egui::DragValue::new(&mut self.render_options.exploded)
+                    .range(0.0..=MAX_EXPLODED_LIMIT)
+                    .speed(0.05)
+                    .max_decimals(2),
+            )
+            .on_hover_text("Explode offset (slider up to 6; click to type higher values up to 20)");
 
             if ui.button("Reset View").clicked() {
                 self.camera.reset_for_grid(grid);
@@ -3161,13 +3432,11 @@ impl PuzzleSolverApp {
                 false,
             );
         }
-        let exp_txt = format!("{:.2}", self.render_options.exploded);
-        full_slider(
+        Self::show_explode_control(
             ui,
             "Explode view",
-            Some(&exp_txt),
+            None,
             &mut self.render_options.exploded,
-            0.0..=3.0,
             false,
         );
         let open_txt = format!(
@@ -3240,7 +3509,7 @@ impl PuzzleSolverApp {
                                     ui.close();
                                 }
                                 if ui.button("Save .puz…").clicked() {
-                                    let bytes = serialize_puz_bytes(&self.puzzle);
+                                    let bytes = self.serialize_current_puzzle_bytes();
                                     self.files
                                         .save_puz(ctx, self.puzzle_name.clone(), bytes);
                                     ui.close();
@@ -3519,6 +3788,68 @@ impl PuzzleSolverApp {
         });
     }
 
+    fn show_search_mode_combo(
+        ui: &mut egui::Ui,
+        id_salt: &str,
+        mode: &mut GeneratorSearchMode,
+        is_mobile: bool,
+    ) {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.horizontal(|ui| {
+                ui.label("Search mode")
+                    .on_hover_text(INFO_GEN_SEARCH_MODE)
+                    .on_disabled_hover_text(INFO_GEN_SEARCH_MODE);
+                info_icon(ui, INFO_GEN_SEARCH_MODE);
+            });
+            ui.scope(|ui| {
+                if is_mobile {
+                    ui.spacing_mut().interact_size.y = 36.0;
+                    ui.spacing_mut().button_padding = Vec2::new(10.0, 6.0);
+                }
+                egui::ComboBox::from_id_salt(id_salt)
+                    .width(ui.available_width())
+                    .selected_text(mode.display_name())
+                    .show_ui(ui, |ui| {
+                        for m in [
+                            GeneratorSearchMode::Auto,
+                            GeneratorSearchMode::Exhaustive,
+                            GeneratorSearchMode::Sampled,
+                            GeneratorSearchMode::HillClimb,
+                        ] {
+                            ui.selectable_value(mode, m, m.display_name());
+                        }
+                    });
+            });
+        });
+    }
+
+    fn show_seed_control(ui: &mut egui::Ui, seed: &mut u64, compact: bool) {
+        ui.horizontal(|ui| {
+            ui.label("Random seed")
+                .on_hover_text(INFO_GEN_SEED)
+                .on_disabled_hover_text(INFO_GEN_SEED);
+            info_icon(ui, INFO_GEN_SEED);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let bh = if compact { 20.0 } else { 30.0 };
+                if ui
+                    .add(egui::Button::new("New").min_size(Vec2::new(40.0, bh)))
+                    .on_hover_text("Pick a new random seed")
+                    .clicked()
+                {
+                    let t_bits = ui.input(|i| i.time.to_bits());
+                    let mut x = (*seed ^ t_bits ^ 0x9e37_79b9_7f4a_7c15).wrapping_add(1);
+                    x ^= x >> 12;
+                    x ^= x << 25;
+                    x ^= x >> 27;
+                    *seed = x.wrapping_mul(0x2545_f491_4f6c_dd1d) % 1_000_000_000;
+                }
+                ui.add(egui::DragValue::new(seed).range(0..=u64::MAX).speed(1.0))
+                    .on_hover_text("Type your lucky seed number for reproducible random runs");
+            });
+        });
+    }
+
     fn show_pref_limit_control<Num: egui::emath::Numeric + Ord + Copy>(
         ui: &mut egui::Ui,
         label: &str,
@@ -3562,6 +3893,42 @@ impl PuzzleSolverApp {
                 ui.spacing_mut().slider_rail_height = if compact { 7.0 } else { 10.0 };
                 let slider_hi = slider_default_max.max(*value).min(max_val);
                 ui.add(egui::Slider::new(value, min_val..=slider_hi).show_value(false));
+            });
+        });
+    }
+
+    fn show_explode_control(
+        ui: &mut egui::Ui,
+        label: &str,
+        info: Option<&str>,
+        value: &mut f32,
+        compact: bool,
+    ) {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.horizontal(|ui| {
+                let lbl = ui.label(label);
+                if let Some(tip) = info {
+                    lbl.on_hover_text(tip).on_disabled_hover_text(tip);
+                    info_icon(ui, tip);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add(
+                        egui::DragValue::new(value)
+                            .range(0.0..=MAX_EXPLODED_LIMIT)
+                            .speed(0.05)
+                            .max_decimals(2),
+                    )
+                    .on_hover_text("Click to type a higher value (up to 20), or drag to adjust");
+                });
+            });
+            ui.scope(|ui| {
+                let w = ui.available_width().max(80.0);
+                ui.spacing_mut().slider_width = w;
+                ui.spacing_mut().interact_size.y = if compact { 22.0 } else { 32.0 };
+                ui.spacing_mut().slider_rail_height = if compact { 7.0 } else { 10.0 };
+                let slider_hi = 6.0_f32.max(*value).min(MAX_EXPLODED_LIMIT);
+                ui.add(egui::Slider::new(value, 0.0..=slider_hi).show_value(false));
             });
         });
     }
@@ -3715,6 +4082,15 @@ impl PuzzleSolverApp {
                     });
                 }
                 ui.add_space(6.0);
+                Self::show_search_mode_combo(
+                    ui,
+                    "prefs_gen_search_mode_combo",
+                    &mut self.prefs_draft.generating.search_mode,
+                    is_mobile,
+                );
+                ui.add_space(4.0);
+                Self::show_seed_control(ui, &mut self.prefs_draft.generating.seed, compact);
+                ui.add_space(4.0);
 
                 Self::show_pref_limit_control(
                     ui,
@@ -3791,20 +4167,10 @@ impl PuzzleSolverApp {
                     compact,
                 );
                 ui.add_space(4.0);
-                Self::show_pref_limit_control(
-                    ui,
-                    "Max non-notchable voxels",
-                    Some(INFO_GEN_MAX_NON_NOTCHABLE),
-                    &mut self.prefs_draft.generating.max_non_notchable_voxels,
-                    1..=MAX_NON_NOTCHABLE_VOXELS_LIMIT,
-                    64,
-                    compact,
-                );
-                ui.add_space(4.0);
                 let lvl_txt = format!("≥ {}", self.prefs_draft.generating.min_move_level);
                 full_slider_info(
                     ui,
-                    "Min first-piece level",
+                    "Min separation level",
                     Some(&lvl_txt),
                     INFO_GEN_MIN_LEVEL,
                     &mut self.prefs_draft.generating.min_move_level,
@@ -3819,13 +4185,6 @@ impl PuzzleSolverApp {
                     &mut self.prefs_draft.generating.outer_limits,
                     "Outer limits must be filled",
                     INFO_GEN_OUTER_LIMITS,
-                    compact,
-                );
-                checkbox_row_info(
-                    ui,
-                    &mut self.prefs_draft.generating.require_connected,
-                    "Require connected pieces",
-                    INFO_GEN_CONNECTED,
                     compact,
                 );
                 checkbox_row_info(
@@ -3862,9 +4221,9 @@ impl PuzzleSolverApp {
                 }
                 checkbox_row_info(
                     ui,
-                    &mut self.prefs_draft.generating.deduplicate,
-                    "Deduplicate piece sets",
-                    INFO_GEN_DEDUPLICATE,
+                    &mut self.prefs_draft.generating.diverse_moves_only,
+                    "Diverse moves only (unique move seq)",
+                    INFO_GEN_DIVERSE_MOVES,
                     compact,
                 );
                 checkbox_row_info(
@@ -3984,14 +4343,11 @@ impl PuzzleSolverApp {
                         compact,
                     );
                 }
-                let exp_txt = format!("{:.2}", self.prefs_draft.view.exploded);
-                full_slider_info(
+                Self::show_explode_control(
                     ui,
                     "Explode view",
-                    Some(&exp_txt),
-                    INFO_VIEW_EXPLODE,
+                    Some(INFO_VIEW_EXPLODE),
                     &mut self.prefs_draft.view.exploded,
-                    0.0..=3.0,
                     compact,
                 );
                 let open_txt = format!(

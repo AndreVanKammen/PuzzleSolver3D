@@ -565,6 +565,95 @@ pub struct ShiftEntry {
     pub camera: Option<SavedCameraPose>,
 }
 
+/// Official disassembly level summary for a `PuzzleSolution`.
+///
+/// The primary level is the number of moves until the puzzle FIRST separates into two parts
+/// (whether a single piece exits OR a multi-piece sub-assembly splits off).
+/// When `first_split_pieces > 1`, `format_label()` formats `L<level>.<pieces>` (e.g. `L8.3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct DisassemblyLevel {
+    /// Moves until the puzzle first comes apart (official burr level).
+    pub first_separation: usize,
+    /// Number of pieces separating together on that first separation move (`1` = single piece).
+    pub first_split_pieces: usize,
+    /// Total number of moves in the disassembly sequence (`shifts.len().saturating_sub(1)`).
+    pub total_moves: usize,
+}
+
+impl DisassemblyLevel {
+    /// Format as `L8` when a single piece exits first, or `L8.3` when 3 pieces split off first.
+    pub fn format_label(self) -> String {
+        if self.first_split_pieces > 1 {
+            format!("L{}.{}", self.first_separation, self.first_split_pieces)
+        } else {
+            format!("L{}", self.first_separation)
+        }
+    }
+}
+
+/// Returns `true` if `sh` is a separation/exit move (either a single piece exiting to
+/// `±OUT_OF_PUZ_POS` or a multi-piece sub-assembly splitting away by `>= 2 * axis_dim`).
+#[inline]
+pub fn is_separation_shift(sh: &ShiftEntry, grid_max: Int3D) -> bool {
+    let d = sh.delta;
+    if sh.pieces.len() == 1 {
+        d.x.abs() >= 20 || d.y.abs() >= 20 || d.z.abs() >= 20
+    } else if sh.pieces.len() > 1 {
+        let tx = grid_max.x.max(2) * 2;
+        let ty = grid_max.y.max(2) * 2;
+        let tz = grid_max.z.max(2) * 2;
+        (d.x != 0 && d.x.abs() >= tx)
+            || (d.y != 0 && d.y.abs() >= ty)
+            || (d.z != 0 && d.z.abs() >= tz)
+    } else {
+        false
+    }
+}
+
+/// Compute the official `DisassemblyLevel` from a solution's shift list and grid dimensions.
+pub fn disassembly_level_of_shifts(shifts: &[ShiftEntry], grid_max: Int3D) -> DisassemblyLevel {
+    let total_moves = shifts.len().saturating_sub(1);
+    let mut step = 0usize;
+    for sh in shifts.iter().skip(1) {
+        step += 1;
+        if is_separation_shift(sh, grid_max) {
+            return DisassemblyLevel {
+                first_separation: step,
+                first_split_pieces: sh.pieces.len(),
+                total_moves,
+            };
+        }
+    }
+    DisassemblyLevel {
+        first_separation: step,
+        first_split_pieces: usize::from(step > 0),
+        total_moves,
+    }
+}
+
+/// Compute the official `DisassemblyLevel` of a `PuzzleSolution`.
+#[inline]
+pub fn disassembly_level(sol: &PuzzleSolution) -> DisassemblyLevel {
+    disassembly_level_of_shifts(&sol.shifts, sol.grid.max)
+}
+
+/// Compute per-stage move counts (BurrTools style, e.g. `[8, 3, 1, 1, 1]`) for tooltips/inspection.
+pub fn disassembly_stage_levels(shifts: &[ShiftEntry], grid_max: Int3D) -> Vec<usize> {
+    let mut stages = Vec::new();
+    let mut cur = 0usize;
+    for sh in shifts.iter().skip(1) {
+        cur += 1;
+        if is_separation_shift(sh, grid_max) {
+            stages.push(cur);
+            cur = 0;
+        }
+    }
+    if cur > 0 {
+        stages.push(cur);
+    }
+    stages
+}
+
 /// Summary of full-solver uniqueness verification for a generated or refined assembly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UniquenessReport {
@@ -593,7 +682,7 @@ pub struct PuzzleSolution {
     pub shifts: Vec<ShiftEntry>,
     /// Cumulative piece positions derived from `shifts` (`positions[step][piece_idx]`).
     pub positions: Vec<[Int3D; MAX_PIECES]>,
-    /// Optional in-memory uniqueness verification summary (not serialized to `.puz`).
+    /// Optional uniqueness verification summary (serialized to `.puz` via `UNIQUENESS`).
     pub uniqueness: Option<UniquenessReport>,
 }
 
@@ -780,6 +869,12 @@ pub struct Puzzle {
     pub solve_finished: bool,
     pub stats: PuzzleStats,
     pub solutions: Vec<PuzzleSolution>,
+    /// Generated candidate assemblies produced by the burr generator (saved to `.puz` as `GENERATED`).
+    pub generated_solutions: Vec<PuzzleSolution>,
+    /// Optional generator options saved to `.puz` as `GENOPTIONS`.
+    pub generator_options: Option<crate::generator::GeneratorOptions>,
+    /// Optional generator progress and discovery statistics saved to `.puz` as `GENSTATS`.
+    pub generator_stats: Option<crate::generator::GeneratorStats>,
     pub info: Vec<String>,
     pub solve_log: Vec<String>,
 }
@@ -806,6 +901,9 @@ impl Puzzle {
             solve_finished: false,
             stats: PuzzleStats::default(),
             solutions: Vec::new(),
+            generated_solutions: Vec::new(),
+            generator_options: None,
+            generator_stats: None,
             info: Vec::new(),
             solve_log: Vec::new(),
         }
@@ -985,5 +1083,55 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn official_disassembly_level_formats_single_and_multi_piece_splits() {
+        let max = Int3D::new(6, 6, 6);
+        let slide = |p: u8| ShiftEntry {
+            delta: Int3D::new(1, 0, 0),
+            pieces: vec![p],
+            camera: None,
+        };
+        // 3 pieces split off together on move 8 (delta = -12 = -2*6), then single piece exits on move 11.
+        let mut shifts = vec![ShiftEntry::default()];
+        for _ in 0..7 {
+            shifts.push(slide(1));
+        }
+        shifts.push(ShiftEntry {
+            delta: Int3D::new(0, 0, -12),
+            pieces: vec![2, 3, 5],
+            camera: None,
+        });
+        shifts.push(slide(2));
+        shifts.push(slide(3));
+        shifts.push(ShiftEntry {
+            delta: Int3D::new(OUT_OF_PUZ_POS, 0, 0),
+            pieces: vec![2],
+            camera: None,
+        });
+        let dl = disassembly_level_of_shifts(&shifts, max);
+        assert_eq!(dl.first_separation, 8);
+        assert_eq!(dl.first_split_pieces, 3);
+        assert_eq!(dl.total_moves, 11);
+        assert_eq!(dl.format_label(), "L8.3");
+        assert_eq!(disassembly_stage_levels(&shifts, max), vec![8, 3]);
+
+        // Single-piece exit on move 4 -> L4 (no dot suffix).
+        let single_shifts = vec![
+            ShiftEntry::default(),
+            slide(1),
+            slide(2),
+            slide(1),
+            ShiftEntry {
+                delta: Int3D::new(0, -OUT_OF_PUZ_POS, 0),
+                pieces: vec![1],
+                camera: None,
+            },
+        ];
+        let dl_single = disassembly_level_of_shifts(&single_shifts, max);
+        assert_eq!(dl_single.first_separation, 4);
+        assert_eq!(dl_single.first_split_pieces, 1);
+        assert_eq!(dl_single.format_label(), "L4");
     }
 }

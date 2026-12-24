@@ -744,3 +744,94 @@ fn planar_crossing_placements_report_conflict_and_dd_generate_produces_puzzles()
     );
     assert!(first_piece_shift_level(&gen_notchable.solutions[0]) >= 1);
 }
+
+#[test]
+fn burr_l12_1_and_2_solve_at_level_10_with_collision_free_simultaneous_moves() {
+    use puzzlesolver_core::{disassembly_level, disassembly_stage_levels, Int3D};
+    use std::collections::HashSet;
+
+    fn verify_collision_free_trajectory(
+        sol: &puzzlesolver_core::PuzzleSolution,
+        piece_count: usize,
+    ) {
+        // Extract initial piece voxels from sol.grid.
+        let mut piece_voxels: Vec<Vec<Int3D>> = vec![Vec::new(); piece_count];
+        for z in 0..sol.grid.max.z {
+            for y in 0..sol.grid.max.y {
+                for x in 0..sol.grid.max.x {
+                    let v = sol.grid.get(x, y, z);
+                    if v >= 1 && (v as usize) <= piece_count {
+                        piece_voxels[(v - 1) as usize].push(Int3D::new(x, y, z));
+                    }
+                }
+            }
+        }
+        let mut pos = vec![Int3D::ZERO; piece_count];
+        let mut removed = vec![false; piece_count];
+        for (step_idx, sh) in sol.shifts.iter().enumerate().skip(1) {
+            let steps = sh.delta.x.abs().max(sh.delta.y.abs()).max(sh.delta.z.abs());
+            assert!(steps > 0, "step {step_idx} has zero delta");
+            let unit = Int3D::new(
+                sh.delta.x.signum(),
+                sh.delta.y.signum(),
+                sh.delta.z.signum(),
+            );
+            // Only axis-aligned single-axis moves are legal.
+            assert_eq!(
+                (unit.x != 0) as u8 + (unit.y != 0) as u8 + (unit.z != 0) as u8,
+                1,
+                "step {step_idx} is not axis-aligned: {:?}",
+                sh.delta
+            );
+            for sub in 1..=steps {
+                for &p1 in &sh.pieces {
+                    pos[(p1 - 1) as usize] = pos[(p1 - 1) as usize].add(unit);
+                }
+                let mut occupied: HashSet<(i16, i16, i16)> = HashSet::new();
+                for (pi, voxels) in piece_voxels.iter().enumerate() {
+                    if removed[pi] {
+                        continue;
+                    }
+                    let o = pos[pi];
+                    for &v in voxels {
+                        let p = (v.x + o.x, v.y + o.y, v.z + o.z);
+                        assert!(
+                            occupied.insert(p),
+                            "voxel collision at step {step_idx} sub-step {sub} at {:?} (piece {})",
+                            p,
+                            pi + 1
+                        );
+                    }
+                }
+            }
+            if sh.pieces.len() == 1
+                && puzzlesolver_core::is_separation_shift(sh, sol.grid.max)
+            {
+                removed[(sh.pieces[0] - 1) as usize] = true;
+            }
+        }
+    }
+
+    for name in ["burr_L12_1.puz", "burr_L12_2.puz"] {
+        let puzzle = parse_puz_file(test_data_path(name)).expect(name);
+        let report = solve_puzzle(&puzzle).expect("solve");
+        assert_eq!(report.solutions.len(), 1, "{name}: expected 1 unique solution");
+        let sol = &report.solutions[0];
+        let dl = disassembly_level(sol);
+        let stages = disassembly_stage_levels(&sol.shifts, sol.grid.max);
+        eprintln!(
+            "{name}: {} (total {}m, stages {:?})",
+            dl.format_label(),
+            dl.total_moves,
+            stages
+        );
+        assert_eq!(
+            dl.first_separation, 10,
+            "{name}: expected BurrTools Level 10, got {}",
+            dl.format_label()
+        );
+        assert_eq!(dl.first_split_pieces, 1);
+        assert_eq!(dl.total_moves, 15);
+        verify_collision_free_trajectory(sol, puzzle.pieces.len());
+    }
+}

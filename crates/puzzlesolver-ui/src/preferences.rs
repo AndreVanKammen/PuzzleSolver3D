@@ -12,6 +12,7 @@ pub const MAX_SAMPLE_ATTEMPTS_LIMIT: u64 = 10_000_000_000;
 pub const MAX_EMPTY_VOXELS_LIMIT: usize = 10_000;
 pub const MAX_NOTCHABLE_LIMIT: usize = 10_000_000;
 pub const MAX_NON_NOTCHABLE_VOXELS_LIMIT: usize = 256;
+pub const MAX_VERIFY_MIN_LEVEL_LIMIT: usize = 500;
 pub const MAX_EXPLODED_LIMIT: f32 = 20.0;
 pub const DEFAULT_MAX_THREADS: usize = 32;
 pub const MAX_THREADS_LIMIT: usize = 256;
@@ -44,6 +45,7 @@ impl SolvingPreferences {
 #[derive(Debug, Clone, PartialEq)]
 pub struct GeneratingPreferences {
     pub search_mode: GeneratorSearchMode,
+    pub start_from_solution: bool,
     pub outer_limits: bool,
     pub disassemble_only: bool,
     pub notchable_only: bool,
@@ -73,6 +75,7 @@ impl GeneratingPreferences {
     pub fn from_options(opts: &GeneratorOptions) -> Self {
         Self {
             search_mode: opts.search_mode,
+            start_from_solution: opts.start_from_solution,
             outer_limits: opts.outer_limits,
             disassemble_only: opts.disassemble_only,
             notchable_only: opts.notchable_only,
@@ -95,6 +98,7 @@ impl GeneratingPreferences {
 
     pub fn apply_to(&self, opts: &mut GeneratorOptions) {
         opts.search_mode = self.search_mode;
+        opts.start_from_solution = self.start_from_solution;
         opts.outer_limits = self.outer_limits;
         opts.require_connected = true;
         opts.disassemble_only = self.disassemble_only;
@@ -111,7 +115,9 @@ impl GeneratingPreferences {
             .max_sample_attempts
             .clamp(100, MAX_SAMPLE_ATTEMPTS_LIMIT);
         opts.verify_unique = self.verify_unique;
-        opts.verify_unique_min_level = self.verify_unique_min_level.clamp(1, 20);
+        opts.verify_unique_min_level = self
+            .verify_unique_min_level
+            .clamp(1, MAX_VERIFY_MIN_LEVEL_LIMIT);
         opts.reject_easier_solutions = self.reject_easier_solutions;
         opts.auto_refine_unique = self.auto_refine_unique;
         opts.deduplicate = true;
@@ -198,8 +204,10 @@ impl AppPreferences {
             .generating
             .max_sample_attempts
             .clamp(100, MAX_SAMPLE_ATTEMPTS_LIMIT);
-        self.generating.verify_unique_min_level =
-            self.generating.verify_unique_min_level.clamp(1, 20);
+        self.generating.verify_unique_min_level = self
+            .generating
+            .verify_unique_min_level
+            .clamp(1, MAX_VERIFY_MIN_LEVEL_LIMIT);
         self.generating.max_threads = self.generating.max_threads.clamp(1, MAX_THREADS_LIMIT);
 
         if let MaterialMode::Wood(idx) = self.view.material {
@@ -248,6 +256,10 @@ impl AppPreferences {
         out.push_str(&format!(
             "search_mode = {}\n",
             self.generating.search_mode.as_str()
+        ));
+        out.push_str(&format!(
+            "start_from_solution = {}\n",
+            self.generating.start_from_solution
         ));
         out.push_str(&format!(
             "outer_limits = {}\n",
@@ -391,6 +403,11 @@ impl AppPreferences {
                     "search_mode" => {
                         if let Some(m) = GeneratorSearchMode::from_str_lossy(val) {
                             prefs.generating.search_mode = m;
+                        }
+                    }
+                    "start_from_solution" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.generating.start_from_solution = b;
                         }
                     }
                     "outer_limits" => {
@@ -762,7 +779,7 @@ mod tests {
             max_empty_voxels = 99999
             max_saved = 0
             max_sample_attempts = 10
-            verify_unique_min_level = 99
+            verify_unique_min_level = 999
             max_threads = 9999
             [view]
             material = wood:UnknownWood
@@ -782,7 +799,10 @@ mod tests {
         assert_eq!(prefs.generating.max_empty_voxels, MAX_EMPTY_VOXELS_LIMIT);
         assert_eq!(prefs.generating.max_saved, 1);
         assert_eq!(prefs.generating.max_sample_attempts, 100);
-        assert_eq!(prefs.generating.verify_unique_min_level, 20);
+        assert_eq!(
+            prefs.generating.verify_unique_min_level,
+            MAX_VERIFY_MIN_LEVEL_LIMIT
+        );
         assert_eq!(prefs.generating.max_threads, MAX_THREADS_LIMIT);
         assert_eq!(
             GeneratingPreferences::default().max_sample_attempts,

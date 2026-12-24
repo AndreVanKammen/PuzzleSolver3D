@@ -25,8 +25,17 @@ const BASE_COLORS_BGR: [u32; 20] = [
     0xFFFFFF, // 19
 ];
 
+/// Reserved palette ID for rendering immovable cage voxels in the 2D editor and UI chips.
+pub const CAGE_COLOR_ID: u8 = 250;
+
+/// Steel-slate color used for immovable cage voxels in 2D/3D views.
+pub const CAGE_COLOR: Color32 = Color32::from_rgb(108, 120, 138);
+
 /// Return the RGB color for piece/color index `idx` (0..=255), matching `AKColors.ColorTable`.
 pub fn piece_color(idx: u8) -> Color32 {
+    if idx == CAGE_COLOR_ID {
+        return CAGE_COLOR;
+    }
     let bgr = if (idx as usize) < BASE_COLORS_BGR.len() {
         BASE_COLORS_BGR[idx as usize]
     } else {

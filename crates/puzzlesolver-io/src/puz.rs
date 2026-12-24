@@ -522,6 +522,20 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
                 puzzle.edge = read_grid(&lines, &mut cursor, dims, 2)?;
                 puzzle.edge_edited = true;
             }
+            "CAGE" => {
+                if tokens.len() < 4 {
+                    return Err(ParseError::InvalidSyntax {
+                        line: line_no,
+                        message: "CAGE requires 3 dimensions".to_string(),
+                    });
+                }
+                let dims = Int3D::new(
+                    parse_i16(line_no, tokens[1])?,
+                    parse_i16(line_no, tokens[2])?,
+                    parse_i16(line_no, tokens[3])?,
+                );
+                puzzle.cage = read_grid(&lines, &mut cursor, dims, 1)?;
+            }
             "PLACEMENT" => {
                 if tokens.len() < 4 {
                     return Err(ParseError::InvalidSyntax {
@@ -598,6 +612,9 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
                                 {
                                     opts.search_mode = m;
                                 }
+                            }
+                            "start_from_solution" => {
+                                opts.start_from_solution = parse_u8(line_no, v)? != 0
                             }
                             _ => {}
                         }
@@ -999,6 +1016,10 @@ pub fn serialize_puz(puzzle: &Puzzle) -> String {
         write_grid(&mut out, "EDGE", &puzzle.edge, 2, "");
     }
 
+    if puzzle.has_cage() {
+        write_grid(&mut out, "CAGE", &puzzle.cage, 1, "");
+    }
+
     for (idx, pv) in puzzle.placement_volumes.iter().enumerate() {
         write_grid(&mut out, "PLACEMENT", pv, (idx + 1) as u8, "");
     }
@@ -1073,8 +1094,9 @@ pub fn serialize_puz(puzzle: &Puzzle) -> String {
 
     if let Some(opts) = &puzzle.generator_options {
         out.push_str(&format!(
-            "GENOPTIONS search_mode={},outer_limits={},require_connected={},disassemble_only={},notchable_only={},max_notchable_combinations={},max_non_notchable_voxels={},allow_empty={},max_empty_voxels={},min_piece_voxels={},min_move_level={},max_saved={},max_sample_attempts={},verify_unique={},verify_unique_min_level={},reject_easier_solutions={},auto_refine_unique={},deduplicate={},diverse_moves_only={},randomized={},seed={}\r\n",
+            "GENOPTIONS search_mode={},start_from_solution={},outer_limits={},require_connected={},disassemble_only={},notchable_only={},max_notchable_combinations={},max_non_notchable_voxels={},allow_empty={},max_empty_voxels={},min_piece_voxels={},min_move_level={},max_saved={},max_sample_attempts={},verify_unique={},verify_unique_min_level={},reject_easier_solutions={},auto_refine_unique={},deduplicate={},diverse_moves_only={},randomized={},seed={}\r\n",
             opts.search_mode.as_str(),
+            u8::from(opts.start_from_solution),
             u8::from(opts.outer_limits),
             u8::from(opts.require_connected),
             u8::from(opts.disassemble_only),
@@ -1309,6 +1331,7 @@ mod tests {
 
         let opts = GeneratorOptions {
             search_mode: puzzlesolver_core::GeneratorSearchMode::HillClimb,
+            start_from_solution: true,
             outer_limits: false,
             require_connected: false,
             disassemble_only: true,
@@ -1431,5 +1454,28 @@ mod tests {
             let reparsed = parse_puz_bytes(&bytes).expect("reparse GENSTATE");
             assert_eq!(reparsed.generator_state, Some(cp));
         }
+    }
+
+    #[test]
+    fn cage_directive_roundtrip_and_omission_when_empty() {
+        let mut p = Puzzle::new();
+        p.result = VoxelGrid::new(Int3D::new(3, 3, 2));
+        p.result.set(1, 1, 0, 1);
+        let text_no_cage = serialize_puz(&p);
+        assert!(
+            !text_no_cage.contains("CAGE "),
+            "empty cage must not emit a CAGE directive"
+        );
+
+        let mut cage = VoxelGrid::new(Int3D::new(3, 3, 2));
+        cage.set(0, 0, 0, 1);
+        cage.set(2, 2, 1, 1);
+        p.cage = cage.clone();
+
+        let text = serialize_puz(&p);
+        assert!(text.contains("CAGE 3,3,2"));
+        let reparsed = parse_puz_bytes(text.as_bytes()).expect("reparse CAGE");
+        assert!(reparsed.has_cage());
+        assert_eq!(reparsed.cage, cage);
     }
 }

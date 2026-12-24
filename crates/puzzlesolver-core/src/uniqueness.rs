@@ -94,6 +94,17 @@ pub struct RefineResult {
 /// union of `puzzle.placement_volumes` or the solid footprint of `solution.grid`.
 pub fn effective_result_grid(puzzle: &Puzzle, solution: &PuzzleSolution) -> VoxelGrid {
     let max = solution.grid.max;
+    let cage = puzzle.aligned_cage(max);
+    let strip_cage = |mut g: VoxelGrid| {
+        if let Some(ref cg) = cage {
+            for (dst, &c) in g.data.iter_mut().zip(cg.data.iter()) {
+                if c != 0 {
+                    *dst = 0;
+                }
+            }
+        }
+        g
+    };
     if puzzle.result.max == max && puzzle.result.count_nonzero() > 0 {
         let covers = solution
             .grid
@@ -102,7 +113,7 @@ pub fn effective_result_grid(puzzle: &Puzzle, solution: &PuzzleSolution) -> Voxe
             .zip(puzzle.result.data.iter())
             .all(|(&s, &r)| s == 0 || r != 0);
         if covers {
-            return puzzle.result.clone();
+            return strip_cage(puzzle.result.clone());
         }
     }
 
@@ -124,7 +135,7 @@ pub fn effective_result_grid(puzzle: &Puzzle, solution: &PuzzleSolution) -> Voxe
                 *dst = 1;
             }
         }
-        return union;
+        return strip_cage(union);
     }
 
     for (dst, &src) in union.data.iter_mut().zip(solution.grid.data.iter()) {
@@ -132,19 +143,27 @@ pub fn effective_result_grid(puzzle: &Puzzle, solution: &PuzzleSolution) -> Voxe
             *dst = 1;
         }
     }
-    union
+    strip_cage(union)
 }
 
 /// Build the outer-limits `edge` grid matching `result_shape`.
 pub fn effective_edge_grid(puzzle: &Puzzle, result_shape: &VoxelGrid) -> VoxelGrid {
-    if puzzle.edge_edited
+    let mut edge = if puzzle.edge_edited
         && puzzle.edge.max == result_shape.max
         && puzzle.edge.count_nonzero() > 0
     {
         puzzle.edge.clone()
     } else {
         result_shape.default_edge_grid(true)
+    };
+    if let Some(cg) = puzzle.aligned_cage(result_shape.max) {
+        for (dst, &c) in edge.data.iter_mut().zip(cg.data.iter()) {
+            if c != 0 {
+                *dst = 0;
+            }
+        }
     }
+    edge
 }
 
 /// Run the unrestricted `IncrementalSolver` on the pieces extracted from `solution` to check
@@ -156,11 +175,48 @@ pub fn verify_solution_uniqueness(
     solution: &PuzzleSolution,
     result_shape: &VoxelGrid,
     edge_shape: Option<&VoxelGrid>,
+    cage_shape: Option<&VoxelGrid>,
     outer_limits: bool,
     stop_after_easier: bool,
     max_solver_steps: usize,
 ) -> UniquenessReport {
+    verify_solution_uniqueness_cancellable(
+        solution,
+        result_shape,
+        edge_shape,
+        cage_shape,
+        outer_limits,
+        stop_after_easier,
+        max_solver_steps,
+        None,
+    )
+}
+
+/// Cancellable variant of `verify_solution_uniqueness` that checks `cancel` during analysis,
+/// assembly steps, and BFS disassembly so Stop responds immediately even on large caged puzzles.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_solution_uniqueness_cancellable(
+    solution: &PuzzleSolution,
+    result_shape: &VoxelGrid,
+    edge_shape: Option<&VoxelGrid>,
+    cage_shape: Option<&VoxelGrid>,
+    outer_limits: bool,
+    stop_after_easier: bool,
+    max_solver_steps: usize,
+    cancel: Option<&AtomicBool>,
+) -> UniquenessReport {
     let target_level = first_piece_shift_level(solution);
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return UniquenessReport {
+            target_level,
+            disassemblable_count: 0,
+            easier_count: 0,
+            min_level: None,
+            exhaustive: false,
+            is_unique_assembly: false,
+            has_no_easier_solution: false,
+        };
+    }
     let pieces = extract_pieces_from_solution(solution);
     if pieces.is_empty() {
         return UniquenessReport {
@@ -184,6 +240,9 @@ pub fn verify_solution_uniqueness(
         tmp.edge = result_shape.default_edge_grid(true);
         tmp.edge_edited = false;
     }
+    if let Some(cage) = cage_shape {
+        tmp.cage = cage.clone();
+    }
     tmp.options = SolveOptions {
         save_solutions: true,
         disassemble: true,
@@ -192,26 +251,30 @@ pub fn verify_solution_uniqueness(
         scan_for_placement: false,
     };
 
-    let Ok(mut solver) = IncrementalSolver::new(&tmp)
+    let Ok(mut solver) = IncrementalSolver::new_with_cancel(&tmp, cancel)
         .map(|s| s.with_solution_limits(Some(SolutionLimits::new(64, 0))))
     else {
+        let was_cancelled = cancel.is_some_and(|c| c.load(Ordering::Relaxed));
         return UniquenessReport {
             target_level,
             disassemblable_count: 0,
             easier_count: 0,
             min_level: None,
-            exhaustive: true,
+            exhaustive: !was_cancelled,
             is_unique_assembly: false,
             has_no_easier_solution: false,
         };
     };
 
-    let budget = max_solver_steps.max(2_048);
+    let budget = max_solver_steps.max(256);
     let mut done_steps = 0usize;
     let mut exhaustive = false;
     while done_steps < budget {
-        let chunk = (budget - done_steps).min(2_048);
-        let status = solver.step_budget(chunk);
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            break;
+        }
+        let chunk = (budget - done_steps).min(256);
+        let status = solver.step_budget_cancellable(chunk, cancel);
         done_steps += chunk;
 
         if stop_after_easier
@@ -257,6 +320,8 @@ fn disassemble_assembled_grid(
     disasm: &mut Disassembler,
     grid: &VoxelGrid,
     piece_count: usize,
+    cage_ro: Option<&RotationOffsets>,
+    cancel: Option<&AtomicBool>,
 ) -> Option<Vec<ShiftEntry>> {
     let max = grid.max;
     let mut pieces_grids: Vec<VoxelGrid> = (0..piece_count).map(|_| VoxelGrid::new(max)).collect();
@@ -293,12 +358,13 @@ fn disassemble_assembled_grid(
         sorted_indices: (0..piece_count).collect(),
         result_offsets: Vec::new(),
         edge_offsets: Vec::new(),
+        cage_ro: cage_ro.cloned(),
         result_symmetry: [false; 24],
         result_max: max,
         empty_room: 0,
     };
     let mut dummy_stats = PuzzleStats::default();
-    disasm.disassemble(&analysis, &placements, piece_count, &mut dummy_stats)
+    disasm.disassemble_cancellable(&analysis, &placements, piece_count, &mut dummy_stats, cancel)
 }
 
 /// Count 6-connected components for voxels with color `piece_val` inside `grid`.
@@ -456,7 +522,27 @@ pub fn analyze_critical_path(
     solution: &PuzzleSolution,
     result_shape: &VoxelGrid,
     placement_volumes: &[VoxelGrid],
+    cage_shape: Option<&VoxelGrid>,
     require_connected: bool,
+) -> CriticalPathAnalysis {
+    analyze_critical_path_cancellable(
+        solution,
+        result_shape,
+        placement_volumes,
+        cage_shape,
+        require_connected,
+        None,
+    )
+}
+
+/// Cancellable variant of `analyze_critical_path`.
+pub fn analyze_critical_path_cancellable(
+    solution: &PuzzleSolution,
+    result_shape: &VoxelGrid,
+    placement_volumes: &[VoxelGrid],
+    cage_shape: Option<&VoxelGrid>,
+    require_connected: bool,
+    cancel: Option<&AtomicBool>,
 ) -> CriticalPathAnalysis {
     let max = solution.grid.max;
     let total_voxels = solution.grid.data.len();
@@ -469,10 +555,21 @@ pub fn analyze_critical_path(
         .unwrap_or(0) as usize;
     let target_level = first_piece_shift_level(solution);
 
+    let active_cage = cage_shape.filter(|cg| cg.max == max && cg.count_nonzero() > 0);
+    let cage_ro = active_cage.map(|cg| RotationOffsets::new(cg, max, 0, 0));
+    let mut cage_coords: Vec<Int3D> = Vec::new();
+    if let Some(cg) = active_cage {
+        for (idx, &v) in cg.data.iter().enumerate() {
+            if v != 0 {
+                cage_coords.push(xyz_from_offset(max, idx));
+            }
+        }
+    }
+
     let has_valid_placements = placement_volumes.len() == piece_count
         && placement_volumes.iter().all(|pv| pv.max == max);
 
-    // Allowed voxels per piece (its placement volume if defined, else `result_shape`).
+    // Allowed voxels per piece (its placement volume if defined, else `result_shape`), minus cage.
     let mut allowed: Vec<Vec<bool>> = vec![vec![false; total_voxels]; piece_count];
     for p in 0..piece_count {
         let src = if has_valid_placements {
@@ -482,7 +579,8 @@ pub fn analyze_critical_path(
         };
         if src.max == max {
             for i in 0..total_voxels {
-                allowed[p][i] = src.data[i] != 0;
+                let blocked_by_cage = active_cage.is_some_and(|cg| cg.data[i] != 0);
+                allowed[p][i] = src.data[i] != 0 && !blocked_by_cage;
             }
         }
     }
@@ -545,6 +643,20 @@ pub fn analyze_critical_path(
                 if exited[p] {
                     continue;
                 }
+                if moving[p] && !cage_coords.is_empty() {
+                    // Candidate voxel `v` on piece `p` collides with stationary cage voxel `u` iff:
+                    //   v + step_pos[p] == u  =>  v == u - step_pos[p]
+                    let sp = step_pos[p];
+                    for &u in &cage_coords {
+                        let vx = u.x - sp.x;
+                        let vy = u.y - sp.y;
+                        let vz = u.z - sp.z;
+                        if vx >= 0 && vy >= 0 && vz >= 0 && vx < max.x && vy < max.y && vz < max.z {
+                            let vidx = offset_for_max(max, Int3D::new(vx, vy, vz));
+                            safe_add[p][vidx] = false;
+                        }
+                    }
+                }
                 for q in 0..piece_count {
                     if q == p || exited[q] || (!moving[p] && !moving[q]) {
                         continue;
@@ -592,6 +704,9 @@ pub fn analyze_critical_path(
     let mut disasm = Disassembler::new();
 
     for idx in 0..total_voxels {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            break;
+        }
         let owner = solution.grid.data[idx];
         if owner == 0 || (owner as usize) > piece_count {
             continue;
@@ -610,7 +725,13 @@ pub fn analyze_critical_path(
         {
             true
         } else {
-            match disassemble_assembled_grid(&mut disasm, &test_grid, piece_count) {
+            match disassemble_assembled_grid(
+                &mut disasm,
+                &test_grid,
+                piece_count,
+                cage_ro.as_ref(),
+                cancel,
+            ) {
                 Some(sh) => {
                     let tmp_sol = PuzzleSolution::new(test_grid.clone(), Vec::new(), sh);
                     first_piece_shift_level(&tmp_sol) < target_level
@@ -664,6 +785,7 @@ pub fn refine_to_unique(
     solution: &PuzzleSolution,
     result_shape: &VoxelGrid,
     edge_shape: Option<&VoxelGrid>,
+    cage_shape: Option<&VoxelGrid>,
     placement_volumes: &[VoxelGrid],
     options: &RefineOptions,
     cancel: &AtomicBool,
@@ -678,6 +800,8 @@ pub fn refine_to_unique(
         .copied()
         .max()
         .unwrap_or(0) as usize;
+    let active_cage = cage_shape.filter(|cg| cg.max == max && cg.count_nonzero() > 0);
+    let cage_ro = active_cage.map(|cg| RotationOffsets::new(cg, max, 0, 0));
     let has_valid_placements = placement_volumes.len() == piece_count
         && placement_volumes.iter().all(|pv| pv.max == max);
 
@@ -691,20 +815,37 @@ pub fn refine_to_unique(
         message: "Running full solver & critical-path analysis…".to_string(),
     });
 
-    let original_report = verify_solution_uniqueness(
+    let original_report = verify_solution_uniqueness_cancellable(
         solution,
         result_shape,
         edge_shape,
+        active_cage,
         options.outer_limits,
         false,
         options.max_solver_steps,
+        Some(cancel),
     );
-    let initial_cp = analyze_critical_path(
+    let initial_cp = analyze_critical_path_cancellable(
         solution,
         result_shape,
         placement_volumes,
+        active_cage,
         options.require_connected,
+        Some(cancel),
     );
+    if cancel.load(Ordering::Relaxed) {
+        return RefineResult {
+            original_report,
+            final_report: original_report,
+            critical_path: initial_cp,
+            refined_solution: None,
+            edits_applied: 0,
+            candidates_tested: 0,
+            improved: false,
+            cancelled: true,
+            summary: "Stopped.".to_string(),
+        };
+    }
 
     if satisfies_goal(&original_report, options.require_strictly_unique) {
         let summary = if original_report.is_unique_assembly {
@@ -861,10 +1002,18 @@ pub fn refine_to_unique(
                 }
 
                 // Fast disassembly check: must preserve high-level disassembly (>= target_level).
-                let Some(cand_shifts) = disassemble_assembled_grid(&mut disasm, &cand_grid, piece_count)
-                else {
+                let Some(cand_shifts) = disassemble_assembled_grid(
+                    &mut disasm,
+                    &cand_grid,
+                    piece_count,
+                    cage_ro.as_ref(),
+                    Some(cancel),
+                ) else {
                     continue;
                 };
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
                 let mut cand_sol = PuzzleSolution::new(cand_grid, Vec::new(), cand_shifts);
                 let cand_level = first_piece_shift_level(&cand_sol);
                 if cand_level < target_level {
@@ -874,23 +1023,30 @@ pub fn refine_to_unique(
                 depth_tested += 1;
                 candidates_tested += 1;
 
-                let cand_report = verify_solution_uniqueness(
+                let cand_report = verify_solution_uniqueness_cancellable(
                     &cand_sol,
                     result_shape,
                     edge_shape,
+                    active_cage,
                     options.outer_limits,
                     false,
                     options.max_solver_steps,
+                    Some(cancel),
                 );
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
                 cand_sol.uniqueness = Some(cand_report);
 
                 if report_rank_key(&cand_report) < report_rank_key(&best_node.report) {
                     let cand_cp = if depth < max_depth {
-                        analyze_critical_path(
+                        analyze_critical_path_cancellable(
                             &cand_sol,
                             result_shape,
                             placement_volumes,
+                            active_cage,
                             options.require_connected,
+                            Some(cancel),
                         )
                     } else {
                         parent.cp.clone()
@@ -968,11 +1124,13 @@ pub fn refine_to_unique(
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                node.cp = analyze_critical_path(
+                node.cp = analyze_critical_path_cancellable(
                     &node.sol,
                     result_shape,
                     placement_volumes,
+                    active_cage,
                     options.require_connected,
+                    Some(cancel),
                 );
             }
             beam = next_beam_pool;

@@ -233,6 +233,23 @@ impl EditorState {
         allow_resize: bool,
         mask: Option<&VoxelGrid>,
     ) -> bool {
+        self.show_with_hint(ui, icons, grid, draw_color, editable, allow_resize, mask, None)
+    }
+
+    /// Render the interactive 2D Z-layer voxel editor with an optional background reference grid
+    /// (for example showing Cage voxels while editing Can Contain, or vice versa).
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_with_hint(
+        &mut self,
+        ui: &mut egui::Ui,
+        icons: &AppIcons,
+        grid: &mut VoxelGrid,
+        draw_color: u8,
+        editable: bool,
+        allow_resize: bool,
+        mask: Option<&VoxelGrid>,
+        hint_overlay: Option<(&VoxelGrid, Color32)>,
+    ) -> bool {
         let mut modified = false;
         self.hovered_cells.clear();
         self.hovered_layer = None;
@@ -416,6 +433,10 @@ impl EditorState {
                 );
                 let masked_out = Self::is_masked_out(mask, x, y, self.z_layer);
                 let v = grid.get(x, y, self.z_layer);
+                let hint_col = hint_overlay.and_then(|(hg, col)| {
+                    (hg.in_bounds(x, y, self.z_layer) && hg.get(x, y, self.z_layer) != 0)
+                        .then_some(col)
+                });
                 let fill = if masked_out {
                     Color32::BLACK
                 } else if v != 0 {
@@ -425,6 +446,12 @@ impl EditorState {
                     } else {
                         base
                     }
+                } else if let Some(hc) = hint_col {
+                    Color32::from_rgb(
+                        ((28u16 + hc.r() as u16) / 2) as u8,
+                        ((30u16 + hc.g() as u16) / 2) as u8,
+                        ((38u16 + hc.b() as u16) / 2) as u8,
+                    )
                 } else if self.show_ghost {
                     let v1 = grid.get(x, y, self.z_layer + 1);
                     let v2 = grid.get(x, y, self.z_layer + 2);
@@ -440,6 +467,15 @@ impl EditorState {
                 };
 
                 painter.rect_filled(rect, 0.0, fill);
+                if let Some(hc) = hint_col {
+                    // Subtle diagonal cross-hatch marker so overlapping or nearby hint voxels
+                    // (e.g. Cage vs Can Contain) are immediately recognizable on the slice.
+                    let line_col = Color32::from_rgba_unmultiplied(hc.r(), hc.g(), hc.b(), 150);
+                    painter.line_segment(
+                        [rect.left_bottom(), rect.right_top()],
+                        Stroke::new(1.0, line_col),
+                    );
+                }
                 let border = if masked_out {
                     Color32::from_rgb(24, 24, 28)
                 } else if v != 0 {

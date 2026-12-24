@@ -53,22 +53,36 @@ impl SolverRunner {
                 let options = puzzle.options;
                 let use_pool = options.disassemble;
 
-                let mut solver = match IncrementalSolver::new(&puzzle) {
-                    Ok(s) => s
-                        .with_solution_limits(Some(limits))
-                        .with_defer_disassembly(use_pool),
-                    Err(err) => {
-                        let _ = tx.send(SolverUpdate {
-                            analysis: None,
-                            stats: PuzzleStats::default(),
-                            replace_solutions: None,
-                            finished: true,
-                            cancelled: false,
-                            error: Some(err.to_string()),
-                        });
-                        return;
-                    }
-                };
+                let mut solver =
+                    match IncrementalSolver::new_with_cancel(&puzzle, Some(cancel_bg.as_ref())) {
+                        Ok(s) => s
+                            .with_solution_limits(Some(limits))
+                            .with_defer_disassembly(use_pool),
+                        Err(puzzlesolver_core::AnalysisError::Cancelled) => {
+                            let mut stats = PuzzleStats::default();
+                            stats.msecs_elapsed = start.elapsed().as_millis() as u64;
+                            let _ = tx.send(SolverUpdate {
+                                analysis: None,
+                                stats,
+                                replace_solutions: None,
+                                finished: true,
+                                cancelled: true,
+                                error: None,
+                            });
+                            return;
+                        }
+                        Err(err) => {
+                            let _ = tx.send(SolverUpdate {
+                                analysis: None,
+                                stats: PuzzleStats::default(),
+                                replace_solutions: None,
+                                finished: true,
+                                cancelled: false,
+                                error: Some(err.to_string()),
+                            });
+                            return;
+                        }
+                    };
 
                 let _ = tx.send(SolverUpdate {
                     analysis: Some(solver.analysis.clone()),
@@ -96,7 +110,7 @@ impl SolverRunner {
                             });
                             return;
                         }
-                        let status = solver.step_budget(2048);
+                        let status = solver.step_budget_cancellable(2048, Some(cancel_bg.as_ref()));
                         let mut stats = solver.stats.clone();
                         stats.msecs_elapsed = start.elapsed().as_millis() as u64;
                         if status == StepStatus::Finished {
@@ -166,11 +180,12 @@ impl SolverRunner {
                             };
 
                             let mut local_stats = PuzzleStats::default();
-                            let shifts = worker.disassemble(
+                            let shifts = worker.disassemble_cancellable(
                                 &analysis_w,
                                 &job.placements,
                                 piece_count,
                                 &mut local_stats,
+                                Some(cancel_w.as_ref()),
                             );
                             if res_tx_w
                                 .send(DisasmDone {
@@ -193,7 +208,8 @@ impl SolverRunner {
                     options,
                     piece_count,
                     Some(limits),
-                );
+                )
+                .with_cage(analysis_shared.cage_ro.as_ref().map(|ro| &ro.rot_grid));
                 let mut agg_move_check: u64 = 0;
                 let mut agg_moved: u64 = 0;
                 let mut in_flight: usize = 0;
@@ -267,7 +283,8 @@ impl SolverRunner {
                     if !assembly_done {
                         let q_len = queue_pair.0.lock().unwrap().jobs.len();
                         if q_len < queue_cap {
-                            let status = solver.step_budget(2048);
+                            let status =
+                                solver.step_budget_cancellable(2048, Some(cancel_bg.as_ref()));
                             let pending = solver.drain_pending_assemblies();
                             if !pending.is_empty() {
                                 let count = pending.len();
@@ -396,6 +413,10 @@ impl SolverRunner {
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
+    pub fn is_stopping(&self) -> bool {
+        self.running && self.cancel.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn is_running(&self) -> bool {
         self.running
     }
@@ -463,6 +484,10 @@ impl SolverRunner {
 
     pub fn stop(&mut self) {
         self.cancelled = true;
+    }
+
+    pub fn is_stopping(&self) -> bool {
+        self.running && self.cancelled
     }
 
     pub fn is_running(&self) -> bool {

@@ -858,6 +858,9 @@ pub struct Puzzle {
     pub result: VoxelGrid,
     pub edge: VoxelGrid,
     pub edge_edited: bool,
+    /// Optional immovable cage occupying fixed voxels in the `result.max` frame.
+    /// Movable pieces cannot occupy or pass through cage voxels during assembly or disassembly.
+    pub cage: VoxelGrid,
     pub options: SolveOptions,
     pub piece_placements: [Option<Vec<PiecePlacement>>; MAX_PIECES],
     /// Optional fixed-dimension (`result.max`) placement envelopes restricting where pieces may be
@@ -894,6 +897,7 @@ impl Puzzle {
             result: VoxelGrid::default(),
             edge: VoxelGrid::default(),
             edge_edited: false,
+            cage: VoxelGrid::default(),
             options: SolveOptions::default(),
             piece_placements: std::array::from_fn(|_| None),
             placement_volumes: Vec::new(),
@@ -914,15 +918,59 @@ impl Puzzle {
 
     pub fn ensure_edge_grid(&mut self) {
         if !self.edge_edited {
-            self.edge = self.result.default_edge_grid(false);
+            self.edge = self.effective_result_without_cage().default_edge_grid(false);
         }
     }
 
-    /// Keep all placement volume grids aligned with `self.result.max`.
+    /// Returns `true` when this puzzle defines at least one immovable cage voxel.
+    pub fn has_cage(&self) -> bool {
+        self.cage.max.x > 0
+            && self.cage.max.y > 0
+            && self.cage.max.z > 0
+            && self.cage.count_nonzero() > 0
+    }
+
+    /// Returns `self.cage` aligned to `target_max`, or `None` if no cage voxels lie inside it.
+    pub fn aligned_cage(&self, target_max: Int3D) -> Option<VoxelGrid> {
+        if !self.has_cage() || target_max.x <= 0 || target_max.y <= 0 || target_max.z <= 0 {
+            return None;
+        }
+        let g = if self.cage.max == target_max {
+            self.cage.clone()
+        } else {
+            self.cage.resized(target_max)
+        };
+        if g.count_nonzero() > 0 {
+            Some(g)
+        } else {
+            None
+        }
+    }
+
+    /// Returns `self.result` with any overlapping `self.cage` voxels cleared.
+    pub fn effective_result_without_cage(&self) -> VoxelGrid {
+        let mut res = self.result.clone();
+        if let Some(cage) = self.aligned_cage(res.max) {
+            for (r, &c) in res.data.iter_mut().zip(cage.data.iter()) {
+                if c != 0 {
+                    *r = 0;
+                }
+            }
+        }
+        res
+    }
+
+    /// Keep `edge`, `cage`, and all placement volume grids aligned with `self.result.max`.
     pub fn sync_placement_dims(&mut self) {
         let target = self.result.max;
         if target.x <= 0 || target.y <= 0 || target.z <= 0 {
             return;
+        }
+        if self.edge.max != target && (self.edge_edited || self.edge.max.x > 0) {
+            self.edge = self.edge.resized(target);
+        }
+        if self.cage.max != target && self.cage.max.x > 0 {
+            self.cage = self.cage.resized(target);
         }
         for pv in &mut self.placement_volumes {
             if pv.max != target {
@@ -992,10 +1040,15 @@ impl Puzzle {
             }
             if fill_bounds {
                 let slot_color = (out.len() + 1) as u8;
+                let cage = self.aligned_cage(target);
                 for z in min_p.z..=max_p.z {
                     for y in min_p.y..=max_p.y {
                         for x in min_p.x..=max_p.x {
-                            if !clip_to_result || self.result.get(x, y, z) != 0 {
+                            let blocked_by_cage = cage
+                                .as_ref()
+                                .is_some_and(|cg| cg.get(x, y, z) != 0);
+                            if !blocked_by_cage && (!clip_to_result || self.result.get(x, y, z) != 0)
+                            {
                                 g.set(x, y, z, slot_color);
                             }
                         }

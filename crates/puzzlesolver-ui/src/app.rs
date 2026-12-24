@@ -1,10 +1,10 @@
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use puzzlesolver_core::{
-    canonical_move_signature, check_generator_workload, disassembly_level,
+    canonical_move_signature, check_generator_workload, checkpoint_fingerprint, disassembly_level,
     disassembly_stage_levels, extract_pieces_from_solution, generate_placements_from_pieces,
-    solution_difficulty_key, DisassemblyLevel, GeneratorOptions, GeneratorSearchMode,
-    GeneratorStats, GeneratorWorkloadWarning, Int3D, Puzzle, PuzzleSolution, RefineOptions,
-    SavedCameraPose, VoxelGrid, MAX_PIECES, OUT_OF_PUZ_POS,
+    solution_difficulty_key, solution_piece_faces, DisassemblyLevel, GeneratorCheckpointKind,
+    GeneratorOptions, GeneratorSearchMode, GeneratorStats, GeneratorWorkloadWarning, Int3D, Puzzle,
+    PuzzleSolution, RefineOptions, SavedCameraPose, VoxelGrid, MAX_PIECES, OUT_OF_PUZ_POS,
 };
 use puzzlesolver_io::{parse_puz_bytes, serialize_puz_bytes};
 use three_d::{vec3, InnerSpace};
@@ -184,6 +184,7 @@ pub struct PuzzleSolverApp {
     // Burr generator state
     gen_options: GeneratorOptions,
     gen_stats: GeneratorStats,
+    gen_active_threads: usize,
     selected_generated: usize,
     gen_runner: Option<GeneratorRunner>,
     gen_error: Option<String>,
@@ -265,6 +266,7 @@ impl PuzzleSolverApp {
             status_message: "Ready".to_string(),
             gen_options,
             gen_stats: GeneratorStats::default(),
+            gen_active_threads: 0,
             selected_generated: 0,
             gen_runner: None,
             gen_error: None,
@@ -308,7 +310,8 @@ impl PuzzleSolverApp {
         let has_gen_activity = !self.puzzle.generated_solutions.is_empty()
             || self.gen_stats.checked > 0
             || self.gen_stats.progress > 0
-            || self.puzzle.generator_stats.is_some();
+            || self.puzzle.generator_stats.is_some()
+            || self.puzzle.generator_state.is_some();
         self.puzzle.generator_stats = has_gen_activity.then(|| self.gen_stats.clone());
         serialize_puz_bytes(&self.puzzle)
     }
@@ -327,6 +330,7 @@ impl PuzzleSolverApp {
             Ok(puz) => {
                 let has_solutions = !puz.solutions.is_empty();
                 let has_generated = !puz.generated_solutions.is_empty();
+                let has_gen_state = puz.generator_state.is_some();
                 self.puzzle = puz;
                 self.puzzle_name = name.clone();
                 self.selected_piece = 0;
@@ -340,6 +344,7 @@ impl PuzzleSolverApp {
                     self.gen_options.max_non_notchable_voxels = MAX_NON_NOTCHABLE_VOXELS_LIMIT;
                 }
                 self.gen_stats = self.puzzle.generator_stats.clone().unwrap_or_default();
+                self.gen_active_threads = 0;
                 self.gen_error = None;
                 self.pending_gen_warning = None;
                 self.gen_finished_empty = false;
@@ -356,7 +361,7 @@ impl PuzzleSolverApp {
                     AppMode::Play
                 } else if self.puzzle.solve_analyzed {
                     AppMode::Solve
-                } else if has_generated {
+                } else if has_generated || has_gen_state {
                     AppMode::Generate
                 } else {
                     AppMode::Pieces
@@ -378,7 +383,13 @@ impl PuzzleSolverApp {
                 for sol in &mut self.puzzle.solutions {
                     populate_default_cameras(sol, default_dist);
                 }
-                self.status_message = if has_generated {
+                self.status_message = if has_gen_state {
+                    format!(
+                        "Loaded {name} ({} generated, paused at {:.1}% — ready to Continue)",
+                        self.puzzle.generated_solutions.len(),
+                        self.gen_stats.progress as f32 / 1000.0,
+                    )
+                } else if has_generated {
                     format!(
                         "Loaded {name} ({} pieces, {} solutions, {} generated)",
                         self.puzzle.pieces.len(),
@@ -586,6 +597,7 @@ impl PuzzleSolverApp {
         if let Some(ref mut runner) = self.gen_runner {
             for upd in runner.poll() {
                 self.gen_stats = upd.stats;
+                self.gen_active_threads = upd.active_threads;
                 if let Some(sols) = upd.replace_solutions {
                     self.puzzle.generated_solutions = sols;
                     if !self.puzzle.generated_solutions.is_empty()
@@ -597,17 +609,31 @@ impl PuzzleSolverApp {
                 if let Some(err) = upd.error {
                     self.gen_error = Some(err.clone());
                     self.gen_finished_empty = false;
+                    self.gen_active_threads = 0;
                     self.status_message = format!("Generator error: {err}");
                     gen_done = true;
                 } else if upd.finished {
+                    self.gen_active_threads = 0;
+                    self.puzzle.generator_state = upd.checkpoint;
+                    self.puzzle.generator_options = Some(self.gen_options.clone());
+                    self.puzzle.generator_stats = Some(self.gen_stats.clone());
                     self.gen_finished_empty =
                         !upd.cancelled && self.puzzle.generated_solutions.is_empty();
                     if upd.cancelled {
-                        self.status_message = format!(
-                            "Generator stopped ({} saved, best level {})",
-                            self.puzzle.generated_solutions.len(),
-                            self.gen_stats.best_level
-                        );
+                        if self.puzzle.generator_state.is_some() {
+                            self.status_message = format!(
+                                "Generator paused at {:.1}% ({} saved, best level {}) — click Continue or save .puz to resume later",
+                                self.gen_stats.progress as f32 / 1000.0,
+                                self.puzzle.generated_solutions.len(),
+                                self.gen_stats.best_level
+                            );
+                        } else {
+                            self.status_message = format!(
+                                "Generator stopped ({} saved, best level {})",
+                                self.puzzle.generated_solutions.len(),
+                                self.gen_stats.best_level
+                            );
+                        }
                     } else {
                         self.status_message = format!(
                             "Generator finished in {} ms: {} disassemblable, {} saved (best level {})",
@@ -2171,57 +2197,117 @@ impl PuzzleSolverApp {
             ui.separator();
         }
 
-        let gap = 6.0;
-        let bw = ((ui.available_width() - gap) / 2.0).floor().max(100.0);
-        let bh = if is_mobile { 40.0 } else { 30.0 };
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            if running {
-                if media_button(ui, MediaIcon::Stop, Some("Stop"), bw, bh, true).clicked() {
-                    if let Some(ref mut r) = self.gen_runner {
-                        r.stop();
+        let has_valid_checkpoint = !running
+            && has_placements
+            && self.puzzle.generator_state.as_ref().is_some_and(|cp| {
+                if cp.fingerprint != checkpoint_fingerprint(&self.puzzle, &self.gen_options) {
+                    return false;
+                }
+                match &cp.kind {
+                    GeneratorCheckpointKind::ExactCover { items } => !items.is_empty(),
+                    GeneratorCheckpointKind::FirstMove { items } => !items.is_empty(),
+                    GeneratorCheckpointKind::Sampled { attempts_done, .. } => {
+                        *attempts_done < self.gen_options.max_sample_attempts
                     }
                 }
-            } else if media_button(
-                ui,
-                MediaIcon::Play,
-                Some("Generate"),
-                bw,
-                bh,
-                has_placements,
-            )
-            .clicked()
-            {
-                self.gen_options.require_connected = true;
-                self.gen_options.deduplicate = true;
-                self.gen_options.max_non_notchable_voxels = MAX_NON_NOTCHABLE_VOXELS_LIMIT;
-                if let Some(warn) = check_generator_workload(&self.puzzle, &self.gen_options) {
-                    self.gen_error = None;
-                    self.pending_gen_warning = Some(warn);
-                } else {
-                    self.start_generation();
+            });
+        let has_clearable = !self.puzzle.generated_solutions.is_empty()
+            || self.puzzle.generator_state.is_some()
+            || self.gen_stats.checked > 0;
+
+        let gap = 6.0;
+        let bh = if is_mobile { 40.0 } else { 30.0 };
+        if has_valid_checkpoint {
+            let bw3 = ((ui.available_width() - gap * 2.0) / 3.0).floor().max(72.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                if media_button(ui, MediaIcon::Play, Some("Continue"), bw3, bh, true)
+                    .on_hover_text("Resume generation from the saved checkpoint")
+                    .clicked()
+                {
+                    self.resume_generation();
                 }
-            }
-            if ui
-                .add_enabled(
-                    !running && !self.puzzle.generated_solutions.is_empty(),
-                    egui::Button::new("Clear").min_size(Vec2::new(bw, bh)),
+                if ui
+                    .add(egui::Button::new("Restart").min_size(Vec2::new(bw3, bh)))
+                    .on_hover_text("Discard paused state and start generation from the beginning")
+                    .clicked()
+                {
+                    self.gen_options.require_connected = true;
+                    self.gen_options.deduplicate = true;
+                    self.gen_options.max_non_notchable_voxels = MAX_NON_NOTCHABLE_VOXELS_LIMIT;
+                    if let Some(warn) = check_generator_workload(&self.puzzle, &self.gen_options) {
+                        self.gen_error = None;
+                        self.pending_gen_warning = Some(warn);
+                    } else {
+                        self.start_generation();
+                    }
+                }
+                if ui
+                    .add(egui::Button::new("Clear").min_size(Vec2::new(bw3, bh)))
+                    .clicked()
+                {
+                    self.clear_generation_state();
+                }
+            });
+            ui.add_space(4.0);
+            egui::Frame::NONE
+                .fill(Color32::from_rgb(24, 52, 68))
+                .stroke(Stroke::new(1.0, Color32::from_rgb(66, 146, 186)))
+                .corner_radius(4.0)
+                .inner_margin(egui::Margin::same(6))
+                .show(ui, |ui| {
+                    ui.colored_label(
+                        Color32::from_rgb(198, 232, 248),
+                        format!(
+                            "Paused at {:.1}% — click Continue to resume, or File → Save to keep progress in the .puz file.",
+                            self.gen_stats.progress as f32 / 1000.0
+                        ),
+                    );
+                });
+        } else {
+            let bw = ((ui.available_width() - gap) / 2.0).floor().max(100.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                if running {
+                    if media_button(ui, MediaIcon::Stop, Some("Stop"), bw, bh, true)
+                        .on_hover_text("Pause generation and keep state so you can Continue or Save")
+                        .clicked()
+                    {
+                        if let Some(ref mut r) = self.gen_runner {
+                            r.stop();
+                        }
+                    }
+                } else if media_button(
+                    ui,
+                    MediaIcon::Play,
+                    Some("Generate"),
+                    bw,
+                    bh,
+                    has_placements,
                 )
                 .clicked()
-            {
-                self.puzzle.generated_solutions.clear();
-                self.gen_stats = GeneratorStats::default();
-                self.selected_generated = 0;
-                self.gen_error = None;
-                self.pending_gen_warning = None;
-                self.gen_finished_empty = false;
-                if let Some(ref mut rr) = self.refine_runner {
-                    rr.stop();
+                {
+                    self.gen_options.require_connected = true;
+                    self.gen_options.deduplicate = true;
+                    self.gen_options.max_non_notchable_voxels = MAX_NON_NOTCHABLE_VOXELS_LIMIT;
+                    if let Some(warn) = check_generator_workload(&self.puzzle, &self.gen_options) {
+                        self.gen_error = None;
+                        self.pending_gen_warning = Some(warn);
+                    } else {
+                        self.start_generation();
+                    }
                 }
-                self.refine_runner = None;
-                self.refine_status = None;
-            }
-        });
+                if ui
+                    .add_enabled(
+                        !running && has_clearable,
+                        egui::Button::new("Clear").min_size(Vec2::new(bw, bh)),
+                    )
+                    .clicked()
+                {
+                    self.clear_generation_state();
+                }
+            });
+        }
 
         if let Some(warn) = self.pending_gen_warning.clone() {
             if !running {
@@ -2497,12 +2583,23 @@ impl PuzzleSolverApp {
                 .animate(running),
         );
         ui.add_space(4.0);
+        let thread_suffix = if running && self.gen_active_threads > 0 {
+            format!(" • {}t", self.gen_active_threads)
+        } else {
+            String::new()
+        };
         let mode_str = if self.gen_stats.is_hill_climb {
-            format!("Hill-climb ({} max)", self.gen_options.max_sample_attempts)
+            format!(
+                "Hill-climb ({} max){thread_suffix}",
+                self.gen_options.max_sample_attempts
+            )
         } else if self.gen_stats.is_sampled {
-            format!("Sampled ({} max)", self.gen_options.max_sample_attempts)
+            format!(
+                "Sampled ({} max){thread_suffix}",
+                self.gen_options.max_sample_attempts
+            )
         } else if running || self.gen_stats.checked > 0 || self.gen_stats.pruned > 0 {
-            "Exhaustive".to_string()
+            format!("Exhaustive{thread_suffix}")
         } else {
             "—".to_string()
         };
@@ -2870,8 +2967,9 @@ impl PuzzleSolverApp {
                         } else {
                             "single piece exit".to_string()
                         };
+                        let faces = solution_piece_faces(&sol.grid);
                         rresp.clone().on_hover_text(format!(
-                            "Level {} ({split_note}; stage moves: {stage_str}; {moves} total moves)",
+                            "Level {} ({split_note}; stage moves: {stage_str}; {moves} total moves; {faces} piece faces)",
                             dl.first_separation
                         ));
                     }
@@ -2944,13 +3042,32 @@ impl PuzzleSolverApp {
         }
     }
 
+    fn clear_generation_state(&mut self) {
+        self.puzzle.generated_solutions.clear();
+        self.puzzle.generator_state = None;
+        self.puzzle.generator_stats = None;
+        self.gen_stats = GeneratorStats::default();
+        self.gen_active_threads = 0;
+        self.selected_generated = 0;
+        self.gen_error = None;
+        self.pending_gen_warning = None;
+        self.gen_finished_empty = false;
+        if let Some(ref mut rr) = self.refine_runner {
+            rr.stop();
+        }
+        self.refine_runner = None;
+        self.refine_status = None;
+    }
+
     fn start_generation(&mut self) {
         self.gen_options.require_connected = true;
         self.gen_options.deduplicate = true;
         self.gen_options.max_non_notchable_voxels = MAX_NON_NOTCHABLE_VOXELS_LIMIT;
         self.pending_gen_warning = None;
         self.gen_stats = GeneratorStats::default();
+        self.gen_active_threads = 0;
         self.puzzle.generated_solutions.clear();
+        self.puzzle.generator_state = None;
         self.selected_generated = 0;
         self.gen_error = None;
         self.gen_finished_empty = false;
@@ -2965,6 +3082,36 @@ impl PuzzleSolverApp {
             self.prefs.generating.max_threads,
         ));
         self.status_message = "Generating burrs…".to_string();
+    }
+
+    fn resume_generation(&mut self) {
+        let Some(cp) = self.puzzle.generator_state.clone() else {
+            self.start_generation();
+            return;
+        };
+        self.gen_options.require_connected = true;
+        self.gen_options.deduplicate = true;
+        self.gen_options.max_non_notchable_voxels = MAX_NON_NOTCHABLE_VOXELS_LIMIT;
+        self.pending_gen_warning = None;
+        self.gen_error = None;
+        self.gen_finished_empty = false;
+        if let Some(ref mut rr) = self.refine_runner {
+            rr.stop();
+        }
+        self.refine_runner = None;
+        self.refine_status = None;
+        self.gen_runner = Some(GeneratorRunner::resume(
+            self.puzzle.clone(),
+            self.gen_options.clone(),
+            self.prefs.generating.max_threads,
+            self.gen_stats.clone(),
+            self.puzzle.generated_solutions.clone(),
+            cp,
+        ));
+        self.status_message = format!(
+            "Resuming generation from {:.1}%…",
+            self.gen_stats.progress as f32 / 1000.0
+        );
     }
 
     fn show_play_panel(&mut self, ui: &mut egui::Ui) {

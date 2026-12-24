@@ -378,7 +378,65 @@ pub fn check_generator_workload(
     None
 }
 
-/// Extract trimmed individual piece grids (`1..=max_pid`) from any solved/generated `PuzzleSolution`.
+/// Orient a trimmed piece canonically using a proper 3D rotation (`rot ∈ 0..24`, never mirrored):
+/// 1. Largest dimension along `X`, second largest along `Y`, shortest along `Z` (`mx >= my >= mz`).
+/// 2. Most empty voxels on the front face (`z = 0`, facing the 3D camera and Layer Z = 0 in the 2D editor),
+///    breaking ties by depth-weighted front emptiness, then top face (`y = 0`) emptiness, then grid bytes.
+pub fn orient_piece_canonical(piece: &VoxelGrid) -> VoxelGrid {
+    let mut trimmed = piece.clone();
+    if !trimmed.trim() {
+        return trimmed;
+    }
+
+    let mut best_grid: Option<VoxelGrid> = None;
+    let mut best_score: (usize, usize, usize, usize) = (0, 0, 0, 0);
+
+    for rot in 0..24u8 {
+        let cand = trimmed.rotated(rot);
+        let mx = cand.max.x;
+        let my = cand.max.y;
+        let mz = cand.max.z;
+        if mx < my || my < mz {
+            continue;
+        }
+        let mut front_empty = 0usize;
+        let mut weighted_front = 0usize;
+        let mut top_empty = 0usize;
+        let mut weighted_top = 0usize;
+        for z in 0..mz {
+            let wz = (mz - 1 - z) as usize;
+            for y in 0..my {
+                let wy = (my - 1 - y) as usize;
+                for x in 0..mx {
+                    if cand.get(x, y, z) == 0 {
+                        if z == 0 {
+                            front_empty += 1;
+                        }
+                        weighted_front += wz;
+                        if y == 0 {
+                            top_empty += 1;
+                        }
+                        weighted_top += wy;
+                    }
+                }
+            }
+        }
+        let score = (front_empty, weighted_front, top_empty, weighted_top);
+        let better = match &best_grid {
+            None => true,
+            Some(bg) => score > best_score || (score == best_score && cand.data < bg.data),
+        };
+        if better {
+            best_score = score;
+            best_grid = Some(cand);
+        }
+    }
+
+    best_grid.unwrap_or(trimmed)
+}
+
+/// Extract trimmed individual piece grids (`1..=max_pid`) from any solved/generated `PuzzleSolution`,
+/// oriented canonically (`max.x >= max.y >= max.z` with the most empty voxels facing front `z = 0`).
 pub fn extract_pieces_from_solution(sol: &PuzzleSolution) -> Vec<VoxelGrid> {
     let max = sol.grid.max;
     let mut max_pid = 0u8;
@@ -399,11 +457,82 @@ pub fn extract_pieces_from_solution(sol: &PuzzleSolution) -> Vec<VoxelGrid> {
             }
         }
         if any {
-            g.trim();
-            pieces.push(g);
+            pieces.push(orient_piece_canonical(&g));
         }
     }
     pieces
+}
+
+/// Total exposed voxel surface face count across all pieces in a solved grid.
+/// Lower face counts indicate cleaner piece geometry with fewer jagged steps and unwanted holes.
+pub fn solution_piece_faces(grid: &VoxelGrid) -> usize {
+    let mx = grid.max.x as usize;
+    let my = grid.max.y as usize;
+    let mz = grid.max.z as usize;
+    if mx == 0 || my == 0 || mz == 0 {
+        return 0;
+    }
+    let sy = mx;
+    let sz = mx * my;
+    let data = &grid.data;
+    let mut faces = 0usize;
+    for z in 0..mz {
+        let z_off = z * sz;
+        for y in 0..my {
+            let yz_off = z_off + y * sy;
+            for x in 0..mx {
+                let off = yz_off + x;
+                let pid = data[off];
+                if pid == 0 {
+                    continue;
+                }
+                if x == 0 || data[off - 1] != pid {
+                    faces += 1;
+                }
+                if x + 1 >= mx || data[off + 1] != pid {
+                    faces += 1;
+                }
+                if y == 0 || data[off - sy] != pid {
+                    faces += 1;
+                }
+                if y + 1 >= my || data[off + sy] != pid {
+                    faces += 1;
+                }
+                if z == 0 || data[off - sz] != pid {
+                    faces += 1;
+                }
+                if z + 1 >= mz || data[off + sz] != pid {
+                    faces += 1;
+                }
+            }
+        }
+    }
+    faces
+}
+
+/// Compact 64-bit total-order rank for generated puzzles (higher is better):
+/// 1. Higher official separation `level` (16 bits)
+/// 2. Higher `shift_len` / total moves (16 bits)
+/// 3. Fewer total exposed piece `faces` (18 bits, inverted — cleanest geometry first)
+/// 4. More `filled` voxels / fewer empty holes (14 bits)
+#[inline]
+pub fn pack_solution_rank(level: usize, shift_len: usize, faces: usize, filled: usize) -> u64 {
+    let l = level.min(0xFFFF) as u64;
+    let m = shift_len.min(0xFFFF) as u64;
+    let inv_f = 0x3_FFFFu64.saturating_sub((faces as u64).min(0x3_FFFF));
+    let fill = filled.min(0x3FFF) as u64;
+    (l << 48) | (m << 32) | (inv_f << 14) | fill
+}
+
+/// Compute the compact 64-bit rank for a retained `PuzzleSolution`.
+#[inline]
+pub fn solution_rank_u64(sol: &PuzzleSolution) -> u64 {
+    pack_solution_rank(
+        first_piece_shift_level(sol),
+        sol.shifts.len(),
+        solution_piece_faces(&sol.grid),
+        sol.grid.count_nonzero(),
+    )
 }
 
 /// Return the official first-separation level (number of moves until the puzzle first comes apart)
@@ -420,14 +549,206 @@ struct SlotPattern {
     bit0: u64,
     /// Precomputed popcount of `bits`.
     bit_count: usize,
+    /// Precomputed exposed voxel face count for this piece shape (O(1) cleanliness ranking).
+    face_count: u32,
     /// Precomputed `RotationOffsets` for zero-allocation disassembly checks (swapped in/out).
     ro: Option<RotationOffsets>,
+}
+
+/// Total progress weight scale for exhaustive work-stealing & checkpointing (`1_000_000_000` = 100%).
+pub const CHECKPOINT_TOTAL_WEIGHT: u64 = 1_000_000_000;
+
+/// Self-contained exact-cover subtree work unit used for dynamic work-stealing and lossless
+/// pause/resume checkpointing in `.puz` files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExactCoverWorkItem {
+    /// Already-placed `(slot_idx, pat_idx)` pairs from `depth 0..prefix.len()`.
+    pub prefix: Vec<(u8, usize)>,
+    /// Target slot chosen at `depth == prefix.len()`.
+    pub slot_idx: u8,
+    /// Inclusive start index within `slot_idx`'s forward-checked candidate list.
+    pub start_idx: usize,
+    /// Exclusive end index within `slot_idx`'s forward-checked candidate list.
+    pub end_idx: usize,
+    /// Progress weight out of `CHECKPOINT_TOTAL_WEIGHT`.
+    pub weight: u64,
+}
+
+/// Self-contained solid first-move closure slice used for dynamic work-stealing and lossless
+/// pause/resume checkpointing in `.puz` files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstMoveWorkItem {
+    pub task_idx: usize,
+    pub s_start: usize,
+    pub s_end: usize,
+    pub n_start: usize,
+    /// Exclusive end index in `ns_combos`, or `0` meaning full `ns_combos.len()`.
+    pub n_end: usize,
+    pub weight: u64,
+}
+
+/// Mode-specific resumable generator state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GeneratorCheckpointKind {
+    ExactCover {
+        items: Vec<ExactCoverWorkItem>,
+    },
+    FirstMove {
+        items: Vec<FirstMoveWorkItem>,
+    },
+    Sampled {
+        attempts_done: u64,
+        max_attempts: u64,
+        next_seed: u64,
+        /// Saved pattern-index elites `(level, moves, faces, chosen)` for Hill-climb resume.
+        elites: Vec<(usize, usize, usize, Vec<usize>)>,
+    },
+}
+
+/// Persistent checkpoint allowing a paused/stopped generator run to continue later
+/// (both in-memory and after saving/reloading the `.puz` file).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneratorCheckpoint {
+    /// Deterministic hash of placements + structural generator options verifying compatibility.
+    pub fingerprint: u64,
+    pub total_weight: u64,
+    pub completed_weight: u64,
+    pub kind: GeneratorCheckpointKind,
+}
+
+/// Compute a deterministic 64-bit FNV-1a fingerprint of the placement volumes, target edge grid,
+/// and structural generator options that define the search tree and pattern ordering.
+pub fn checkpoint_fingerprint(puzzle: &Puzzle, options: &GeneratorOptions) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |bytes: &[u8]| {
+        for &b in bytes {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    let max = if puzzle.result.max.x > 0 && puzzle.result.max.y > 0 && puzzle.result.max.z > 0 {
+        puzzle.result.max
+    } else {
+        puzzle
+            .placement_volumes
+            .iter()
+            .find(|pv| pv.count_nonzero() > 0)
+            .map_or(Int3D::ZERO, |pv| pv.max)
+    };
+    mix(&max.x.to_le_bytes());
+    mix(&max.y.to_le_bytes());
+    mix(&max.z.to_le_bytes());
+    let active: Vec<&VoxelGrid> = puzzle
+        .placement_volumes
+        .iter()
+        .filter(|pv| pv.count_nonzero() > 0)
+        .collect();
+    mix(&(active.len() as u64).to_le_bytes());
+    for pv in &active {
+        mix(&pv.max.x.to_le_bytes());
+        mix(&pv.max.y.to_le_bytes());
+        mix(&pv.max.z.to_le_bytes());
+        for &v in &pv.data {
+            mix(&[u8::from(v != 0)]);
+        }
+    }
+    if options.outer_limits {
+        let res_shape = if puzzle.result.max == max && puzzle.result.count_nonzero() > 0 {
+            puzzle.result.clone()
+        } else {
+            let mut u = VoxelGrid::new(max);
+            for pv in &active {
+                for (i, &v) in pv.data.iter().enumerate() {
+                    if v != 0 {
+                        u.data[i] = 1;
+                    }
+                }
+            }
+            u
+        };
+        let edge = effective_edge_grid(puzzle, &res_shape);
+        for &v in &edge.data {
+            mix(&[u8::from(v != 0)]);
+        }
+    }
+    mix(&[match options.search_mode {
+        GeneratorSearchMode::Auto => 0,
+        GeneratorSearchMode::Exhaustive => 1,
+        GeneratorSearchMode::Sampled => 2,
+        GeneratorSearchMode::HillClimb => 3,
+    }]);
+    mix(&[
+        u8::from(options.outer_limits),
+        u8::from(options.require_connected),
+        u8::from(options.disassemble_only),
+        u8::from(options.notchable_only),
+        u8::from(options.allow_empty),
+        u8::from(options.deduplicate),
+        u8::from(options.randomized),
+    ]);
+    mix(&(options.max_notchable_combinations as u64).to_le_bytes());
+    mix(&(options.max_non_notchable_voxels as u64).to_le_bytes());
+    mix(&(options.max_empty_voxels as u64).to_le_bytes());
+    mix(&(options.min_piece_voxels as u64).to_le_bytes());
+    mix(&options.seed.to_le_bytes());
+    h
+}
+
+/// Merge adjacent exact-cover work items with identical `(prefix, slot_idx)` to keep saved
+/// `.puz` checkpoints compact.
+pub fn coalesce_exact_cover_items(mut items: Vec<ExactCoverWorkItem>) -> Vec<ExactCoverWorkItem> {
+    items.retain(|it| it.start_idx < it.end_idx);
+    items.sort_by(|a, b| {
+        a.prefix
+            .cmp(&b.prefix)
+            .then_with(|| a.slot_idx.cmp(&b.slot_idx))
+            .then_with(|| a.start_idx.cmp(&b.start_idx))
+    });
+    let mut out: Vec<ExactCoverWorkItem> = Vec::with_capacity(items.len());
+    for it in items {
+        if let Some(last) = out.last_mut() {
+            if last.prefix == it.prefix
+                && last.slot_idx == it.slot_idx
+                && last.end_idx == it.start_idx
+            {
+                last.end_idx = it.end_idx;
+                last.weight = last.weight.saturating_add(it.weight);
+                continue;
+            }
+        }
+        out.push(it);
+    }
+    out
+}
+
+/// Merge adjacent first-move work items when possible to keep saved `.puz` checkpoints compact.
+pub fn coalesce_first_move_items(mut items: Vec<FirstMoveWorkItem>) -> Vec<FirstMoveWorkItem> {
+    items.retain(|it| it.s_start < it.s_end);
+    items.sort_by_key(|it| (it.task_idx, it.s_start, it.n_start));
+    let mut out: Vec<FirstMoveWorkItem> = Vec::with_capacity(items.len());
+    for it in items {
+        if let Some(last) = out.last_mut() {
+            if last.task_idx == it.task_idx
+                && last.n_end == 0
+                && it.n_start == 0
+                && it.n_end == 0
+                && last.s_end == it.s_start
+            {
+                last.s_end = it.s_end;
+                last.weight = last.weight.saturating_add(it.weight);
+                continue;
+            }
+        }
+        out.push(it);
+    }
+    out
 }
 
 struct ExactCoverFrame {
     depth: usize,
     slot_idx: usize,
     next_idx: usize,
+    end_idx: usize,
     /// Filtered compatible pattern indices per slot (indexed by `slot_idx`).
     slot_cands: Vec<Vec<usize>>,
     /// Bitmask of slots already assigned before this frame (plus `slot_idx`).
@@ -500,6 +821,7 @@ struct ConstructiveElite {
     occ: Vec<u8>,
     level: usize,
     moves: usize,
+    faces: usize,
 }
 
 struct PatternElite {
@@ -508,6 +830,7 @@ struct PatternElite {
     used_ov_count: usize,
     level: usize,
     moves: usize,
+    faces: usize,
 }
 
 /// Guided evolutionary / hill-climbing state operating directly over precomputed `slot_patterns`
@@ -544,6 +867,10 @@ struct ConstructiveState {
     hill_climb: bool,
     elite: Vec<ConstructiveElite>,
     stagnation: u32,
+    /// Counts consecutive locked evaluations in constructive mode; once >= 32, restarts switch to
+    /// disassembly-preserving greedy hole-filling so tight hole budgets (e.g. 2x4x8 burrs with
+    /// 90+ overlap voxels and max_empty <= 32) find valid disassemblable seeds in milliseconds.
+    consecutive_locked: u32,
     // Reusable scratch buffers
     occ: Vec<u8>,
     parent: Vec<u32>,
@@ -592,6 +919,9 @@ pub struct IncrementalGenerator {
     /// Fixed root slot (first slot chosen; used to partition fallback work across threads).
     root_slot: usize,
     root_range: (usize, usize),
+    /// Already-placed ancestor prefix `(slot_idx, pat_idx)` when this worker was seeded from a
+    /// stolen/checkpointed `ExactCoverWorkItem` at `depth > 0`.
+    base_prefix: Vec<(u8, usize)>,
     /// Optional first-move closure task list (shared read-only across parallel workers once initialized).
     first_move_tasks: Option<std::sync::Arc<Vec<FirstMoveTask>>>,
     fm_task_idx: usize,
@@ -599,6 +929,7 @@ pub struct IncrementalGenerator {
     fm_s_idx: usize,
     fm_s_end: Option<usize>,
     fm_n_idx: usize,
+    fm_n_end: Option<usize>,
     used: Vec<u64>,
     used0: u64,
     chosen: Vec<usize>,
@@ -615,10 +946,10 @@ pub struct IncrementalGenerator {
     canonical_tree_pruning: bool,
     /// Rotations `r` in `fast_rot` paired with the source slot `si` that maps to `root_slot`.
     rot_to_root: Vec<Vec<usize>>,
-    /// Cached `(level, shifts.len())` cutoff: once retained solutions reach `max_saved` (or a
-    /// coordinator supplies a global cutoff), candidates with `rank <= min_retain_rank` are
-    /// fast-rejected before allocating a `VoxelGrid` or computing fallback dedup keys.
-    min_retain_rank: (usize, usize),
+    /// Cached packed `u64` rank cutoff (`pack_solution_rank`): once retained solutions reach
+    /// `max_saved` (or a coordinator supplies a global cutoff), candidates with `rank <= min_retain_rank`
+    /// are fast-rejected before allocating a `VoxelGrid` or computing fallback dedup keys.
+    min_retain_rank: u64,
     /// Reusable `AnalysisResult` shell for zero-allocation disassembly checks.
     direct_analysis: AnalysisResult,
     direct_placements: Vec<PiecePlacement>,
@@ -927,6 +1258,7 @@ impl IncrementalGenerator {
                 hill_climb: want_hill_climb,
                 elite: Vec::new(),
                 stagnation: 0,
+                consecutive_locked: 0,
                 occ: vec![0u8; total],
                 parent: vec![u32::MAX; total],
                 bfs_queue: Vec::with_capacity(total.min(256)),
@@ -954,12 +1286,14 @@ impl IncrementalGenerator {
                 slot_ov_mask0,
                 root_slot: 0,
                 root_range: (0, 0),
+                base_prefix: Vec::new(),
                 first_move_tasks: None,
                 fm_task_idx: 0,
                 fm_task_end: 0,
                 fm_s_idx: 0,
                 fm_s_end: None,
                 fm_n_idx: 0,
+                fm_n_end: None,
                 used: vec![0u64; ov_words.max(1)],
                 used0: 0,
                 chosen: vec![0usize; slot_count],
@@ -973,7 +1307,7 @@ impl IncrementalGenerator {
                 use_fast_dedup: false,
                 canonical_tree_pruning: false,
                 rot_to_root: Vec::new(),
-                min_retain_rank: (0, 0),
+                min_retain_rank: 0,
                 direct_analysis,
                 direct_placements,
                 verify_result_grid,
@@ -1175,12 +1509,14 @@ impl IncrementalGenerator {
             slot_ov_mask0,
             root_slot,
             root_range: (0, root_len),
+            base_prefix: Vec::new(),
             first_move_tasks: first_move_tasks.map(std::sync::Arc::new),
             fm_task_idx: 0,
             fm_task_end: fm_len,
             fm_s_idx: 0,
             fm_s_end: None,
             fm_n_idx: 0,
+            fm_n_end: None,
             used: vec![0u64; ov_words.max(1)],
             used0: 0,
             chosen: vec![0usize; slot_count],
@@ -1194,7 +1530,7 @@ impl IncrementalGenerator {
             use_fast_dedup,
             canonical_tree_pruning,
             rot_to_root,
-            min_retain_rank: (0, 0),
+            min_retain_rank: 0,
             direct_analysis,
             direct_placements,
             verify_result_grid,
@@ -1229,6 +1565,7 @@ impl IncrementalGenerator {
                 depth: 0,
                 slot_idx: root_slot,
                 next_idx: 0,
+                end_idx: root_len,
                 slot_cands: all_cands,
                 assigned_slots_mask: 1u64 << root_slot,
                 placed: None,
@@ -1258,6 +1595,7 @@ impl IncrementalGenerator {
             self.fm_s_idx = 0;
             self.fm_s_end = None;
             self.fm_n_idx = 0;
+            self.fm_n_end = None;
             if s >= e {
                 self.stats.progress = 100_000;
                 self.finished = true;
@@ -1269,6 +1607,7 @@ impl IncrementalGenerator {
             self.root_range = (s, e);
             if let Some(root_frame) = self.stack.first_mut() {
                 root_frame.next_idx = s;
+                root_frame.end_idx = e;
             }
         }
         self
@@ -1293,12 +1632,14 @@ impl IncrementalGenerator {
             slot_ov_mask0: self.slot_ov_mask0.clone(),
             root_slot: self.root_slot,
             root_range: (root_idx, root_idx + 1),
+            base_prefix: Vec::new(),
             first_move_tasks: None,
             fm_task_idx: 0,
             fm_task_end: 0,
             fm_s_idx: 0,
             fm_s_end: None,
             fm_n_idx: 0,
+            fm_n_end: None,
             used: vec![0u64; self.ov_words],
             used0: 0,
             chosen: vec![0usize; self.slot_count],
@@ -1312,7 +1653,7 @@ impl IncrementalGenerator {
             use_fast_dedup: self.use_fast_dedup,
             canonical_tree_pruning: self.canonical_tree_pruning,
             rot_to_root: self.rot_to_root.clone(),
-            min_retain_rank: (0, 0),
+            min_retain_rank: 0,
             direct_analysis: self.direct_analysis.clone(),
             direct_placements: self.direct_placements.clone(),
             verify_result_grid: self.verify_result_grid.clone(),
@@ -1334,6 +1675,7 @@ impl IncrementalGenerator {
             depth: 0,
             slot_idx: self.root_slot,
             next_idx: root_idx,
+            end_idx: root_idx + 1,
             slot_cands: all_cands,
             assigned_slots_mask: 1u64 << self.root_slot,
             placed: None,
@@ -1354,6 +1696,7 @@ impl IncrementalGenerator {
         self.root_range = (root_idx, root_idx + 1);
         if let Some(root_frame) = self.stack.first_mut() {
             root_frame.next_idx = root_idx;
+            root_frame.end_idx = root_idx + 1;
         } else {
             return false;
         }
@@ -1362,11 +1705,11 @@ impl IncrementalGenerator {
             return false;
         };
         let s1 = f1.slot_idx;
-        let Some(&pat1) = f1.slot_cands[s1].get(child_idx) else {
+        if child_idx >= f1.slot_cands[s1].len() {
             return false;
-        };
-        f1.slot_cands[s1] = vec![pat1];
-        f1.next_idx = 0;
+        }
+        f1.next_idx = child_idx;
+        f1.end_idx = child_idx + 1;
         true
     }
 
@@ -1450,10 +1793,503 @@ impl IncrementalGenerator {
         self.fm_s_idx = s_start;
         self.fm_s_end = Some(s_end);
         self.fm_n_idx = 0;
+        self.fm_n_end = None;
         self.stats = GeneratorStats::default();
         self.solutions.clear();
         self.retained_keys.clear();
         self.finished = s_start >= s_end;
+    }
+
+    /// Build weighted initial `FirstMoveWorkItem`s summing to `CHECKPOINT_TOTAL_WEIGHT`.
+    pub fn initial_first_move_work_items(&mut self) -> (Vec<FirstMoveWorkItem>, u64) {
+        let (slices, total_leaves) = self.prepare_first_move_slices();
+        let Some(ref tasks) = self.first_move_tasks else {
+            return (Vec::new(), 0);
+        };
+        let mut items = Vec::with_capacity(slices.len());
+        let mut assigned_w = 0u64;
+        for (idx, &(ti, s0, s1)) in slices.iter().enumerate() {
+            let n_len = tasks[ti].ns_combos.len() as u64;
+            let leaves = ((s1 - s0) as u64).saturating_mul(n_len);
+            let w = if idx + 1 == slices.len() {
+                CHECKPOINT_TOTAL_WEIGHT.saturating_sub(assigned_w)
+            } else if total_leaves > 0 {
+                ((leaves as u128 * CHECKPOINT_TOTAL_WEIGHT as u128) / total_leaves as u128) as u64
+            } else {
+                0
+            };
+            assigned_w = assigned_w.saturating_add(w);
+            items.push(FirstMoveWorkItem {
+                task_idx: ti,
+                s_start: s0,
+                s_end: s1,
+                n_start: 0,
+                n_end: 0,
+                weight: w,
+            });
+        }
+        (items, total_leaves)
+    }
+
+    /// Reset this worker to execute a single `FirstMoveWorkItem`.
+    pub fn reset_to_first_move_item(&mut self, item: &FirstMoveWorkItem) -> bool {
+        let Some(ref tasks) = self.first_move_tasks else {
+            self.finished = true;
+            return false;
+        };
+        if item.task_idx >= tasks.len() || item.s_start >= item.s_end {
+            self.finished = true;
+            return false;
+        }
+        self.fm_task_idx = item.task_idx;
+        self.fm_task_end = item.task_idx + 1;
+        self.fm_s_idx = item.s_start;
+        self.fm_s_end = Some(item.s_end);
+        self.fm_n_idx = item.n_start;
+        self.fm_n_end = (item.n_end > 0).then_some(item.n_end);
+        self.stats = GeneratorStats::default();
+        self.solutions.clear();
+        self.retained_keys.clear();
+        self.finished = false;
+        true
+    }
+
+    /// Dynamically split remaining work from an active `first_move_tasks` slice when sibling
+    /// threads go idle near the end of a run.
+    pub fn try_split_first_move_work(
+        &mut self,
+        cur_weight: u64,
+    ) -> Option<(FirstMoveWorkItem, u64)> {
+        if self.finished || self.fm_task_idx >= self.fm_task_end {
+            return None;
+        }
+        let tasks = self.first_move_tasks.as_ref()?;
+        let t = tasks.get(self.fm_task_idx)?;
+        if !t.initialized || t.s_combos.is_empty() || t.ns_combos.is_empty() {
+            return None;
+        }
+        let s_limit = self.fm_s_end.map_or(t.s_combos.len(), |e| e.min(t.s_combos.len()));
+        if self.fm_s_idx >= s_limit {
+            return None;
+        }
+        let s_rem = s_limit - self.fm_s_idx;
+        if s_rem >= 2 {
+            let mid = self.fm_s_idx + s_rem / 2;
+            let stolen_w = if cur_weight > 1 {
+                (cur_weight / 2).clamp(1, cur_weight - 1)
+            } else {
+                0
+            };
+            self.fm_s_end = Some(mid);
+            return Some((
+                FirstMoveWorkItem {
+                    task_idx: self.fm_task_idx,
+                    s_start: mid,
+                    s_end: s_limit,
+                    n_start: 0,
+                    n_end: 0,
+                    weight: stolen_w,
+                },
+                cur_weight - stolen_w,
+            ));
+        }
+        // Single `s_idx` left: split its `ns_combos` range if large enough.
+        let n_limit = self.fm_n_end.map_or(t.ns_combos.len(), |e| e.min(t.ns_combos.len()));
+        if n_limit.saturating_sub(self.fm_n_idx) >= 256 {
+            let n_mid = self.fm_n_idx + (n_limit - self.fm_n_idx) / 2;
+            let stolen_w = if cur_weight > 1 {
+                (cur_weight / 2).clamp(1, cur_weight - 1)
+            } else {
+                0
+            };
+            self.fm_n_end = Some(n_mid);
+            return Some((
+                FirstMoveWorkItem {
+                    task_idx: self.fm_task_idx,
+                    s_start: self.fm_s_idx,
+                    s_end: s_limit,
+                    n_start: n_mid,
+                    n_end: n_limit,
+                    weight: stolen_w,
+                },
+                cur_weight - stolen_w,
+            ));
+        }
+        None
+    }
+
+    /// Export all unvisited work remaining in this `first_move_tasks` worker for pause/save.
+    pub fn export_remaining_first_move_work(&self, cur_weight: u64) -> Vec<FirstMoveWorkItem> {
+        if self.finished || self.fm_task_idx >= self.fm_task_end {
+            return Vec::new();
+        }
+        let Some(ref tasks) = self.first_move_tasks else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for ti in self.fm_task_idx..self.fm_task_end.min(tasks.len()) {
+            let t = &tasks[ti];
+            let s_total = if t.initialized { t.s_combos.len() } else { 0 };
+            if ti == self.fm_task_idx {
+                let s_end = self.fm_s_end.unwrap_or(s_total);
+                if self.fm_s_idx < s_end {
+                    out.push(FirstMoveWorkItem {
+                        task_idx: ti,
+                        s_start: self.fm_s_idx,
+                        s_end,
+                        n_start: self.fm_n_idx,
+                        n_end: self.fm_n_end.unwrap_or(0),
+                        weight: 0,
+                    });
+                }
+            } else if s_total > 0 {
+                out.push(FirstMoveWorkItem {
+                    task_idx: ti,
+                    s_start: 0,
+                    s_end: s_total,
+                    n_start: 0,
+                    n_end: 0,
+                    weight: 0,
+                });
+            }
+        }
+        if !out.is_empty() {
+            let n = out.len() as u64;
+            let base = cur_weight / n;
+            let rem = cur_weight % n;
+            for (i, it) in out.iter_mut().enumerate() {
+                it.weight = base + u64::from((i as u64) < rem);
+            }
+        }
+        out
+    }
+
+    /// Build weighted initial `ExactCoverWorkItem`s summing to `CHECKPOINT_TOTAL_WEIGHT`.
+    pub fn initial_exact_cover_work_items(&self) -> Vec<ExactCoverWorkItem> {
+        if self.slot_patterns.is_empty() || self.first_move_tasks.is_some() {
+            return Vec::new();
+        }
+        let root_count = self.root_pattern_count();
+        if root_count == 0 {
+            return Vec::new();
+        }
+        let mut items = Vec::new();
+        if self.supports_depth1_sharding() && root_count <= 256 {
+            let mut probe = self.clone_fresh_worker();
+            for r in 0..root_count {
+                probe.reset_to_root_range(r, r + 1);
+                let _ = probe.step_budget_u64(1);
+                if let Some(f1) = probe.stack.get(1) {
+                    let s1 = f1.slot_idx as u8;
+                    let cc = f1.slot_cands[f1.slot_idx].len();
+                    for c in 0..cc {
+                        items.push(ExactCoverWorkItem {
+                            prefix: vec![(self.root_slot as u8, r)],
+                            slot_idx: s1,
+                            start_idx: c,
+                            end_idx: c + 1,
+                            weight: 0,
+                        });
+                    }
+                }
+            }
+        } else {
+            for r in 0..root_count {
+                items.push(ExactCoverWorkItem {
+                    prefix: Vec::new(),
+                    slot_idx: self.root_slot as u8,
+                    start_idx: r,
+                    end_idx: r + 1,
+                    weight: 0,
+                });
+            }
+        }
+        if !items.is_empty() {
+            let n = items.len() as u64;
+            let base = CHECKPOINT_TOTAL_WEIGHT / n;
+            let rem = CHECKPOINT_TOTAL_WEIGHT % n;
+            for (i, it) in items.iter_mut().enumerate() {
+                it.weight = base + u64::from((i as u64) < rem);
+            }
+        }
+        items
+    }
+
+    /// Reset this exact-cover worker (`u64` or `multi`) to execute a single `ExactCoverWorkItem`
+    /// (from initial sharding, dynamic work-stealing, or a resumed `.puz` checkpoint).
+    pub fn reset_to_exact_cover_item(&mut self, item: &ExactCoverWorkItem) -> bool {
+        if self.slot_patterns.is_empty() || self.first_move_tasks.is_some() {
+            self.finished = true;
+            return false;
+        }
+        self.used.fill(0);
+        self.used0 = 0;
+        self.used_ov_count = 0;
+        self.stack.clear();
+        self.base_prefix.clear();
+        self.stats = GeneratorStats::default();
+        self.solutions.clear();
+        self.retained_keys.clear();
+
+        let slot_idx = item.slot_idx as usize;
+        if slot_idx >= self.slot_count || item.start_idx >= item.end_idx {
+            self.finished = true;
+            return false;
+        }
+
+        let mut assigned_mask = 0u64;
+        for &(s_u8, pat_idx) in &item.prefix {
+            let s = s_u8 as usize;
+            if s >= self.slot_count || pat_idx >= self.slot_patterns[s].len() {
+                self.finished = true;
+                return false;
+            }
+            if (assigned_mask & (1u64 << s)) != 0 {
+                self.finished = true;
+                return false;
+            }
+            let pat = &self.slot_patterns[s][pat_idx];
+            if self.single_word {
+                if (pat.bit0 & self.used0) != 0 {
+                    self.finished = true;
+                    return false;
+                }
+                self.used0 |= pat.bit0;
+                self.used[0] = self.used0;
+            } else {
+                for w in 0..self.ov_words {
+                    if (pat.bits[w] & self.used[w]) != 0 {
+                        self.finished = true;
+                        return false;
+                    }
+                }
+                for w in 0..self.ov_words {
+                    self.used[w] |= pat.bits[w];
+                }
+            }
+            self.used_ov_count += pat.bit_count;
+            self.chosen[s] = pat_idx;
+            assigned_mask |= 1u64 << s;
+        }
+        if (assigned_mask & (1u64 << slot_idx)) != 0 {
+            self.finished = true;
+            return false;
+        }
+
+        // Reconstruct exact forward-checked candidate lists for every unassigned slot (always
+        // identical to incremental parent filtering because compatibility is purely `bits & used == 0`).
+        let mut slot_cands: Vec<Vec<usize>> = vec![Vec::new(); self.slot_count];
+        for s2 in 0..self.slot_count {
+            if (assigned_mask & (1u64 << s2)) != 0 {
+                continue;
+            }
+            let pats = &self.slot_patterns[s2];
+            let dst = &mut slot_cands[s2];
+            if self.single_word {
+                let u = self.used0;
+                for (pi, p) in pats.iter().enumerate() {
+                    if (p.bit0 & u) == 0 {
+                        dst.push(pi);
+                    }
+                }
+            } else {
+                for (pi, p) in pats.iter().enumerate() {
+                    let mut clash = false;
+                    for w in 0..self.ov_words {
+                        if (p.bits[w] & self.used[w]) != 0 {
+                            clash = true;
+                            break;
+                        }
+                    }
+                    if !clash {
+                        dst.push(pi);
+                    }
+                }
+            }
+        }
+
+        let cand_len = slot_cands[slot_idx].len();
+        let start = item.start_idx.min(cand_len);
+        let end = item.end_idx.min(cand_len);
+        if start >= end {
+            self.finished = true;
+            return false;
+        }
+
+        self.base_prefix = item.prefix.clone();
+        self.root_range = if item.prefix.is_empty() {
+            (start, end)
+        } else {
+            let r = item.prefix[0].1;
+            (r, r + 1)
+        };
+        self.stack.push(ExactCoverFrame {
+            depth: item.prefix.len(),
+            slot_idx,
+            next_idx: start,
+            end_idx: end,
+            slot_cands,
+            assigned_slots_mask: assigned_mask | (1u64 << slot_idx),
+            placed: None,
+        });
+        self.finished = false;
+        true
+    }
+
+    /// Dynamically split off an unvisited subtree from the shallowest splittable DFS frame when
+    /// sibling threads are idle near the end of an exhaustive run.
+    pub fn try_split_exact_cover_work(
+        &mut self,
+        cur_weight: u64,
+    ) -> Option<(ExactCoverWorkItem, u64)> {
+        if self.finished || self.stack.is_empty() || self.first_move_tasks.is_some() {
+            return None;
+        }
+        for d in 0..self.stack.len() {
+            let (slot_idx, depth, next_idx, end_idx, has_placed) = {
+                let f = &self.stack[d];
+                let lim = f.end_idx.min(f.slot_cands[f.slot_idx].len());
+                (f.slot_idx, f.depth, f.next_idx, lim, f.placed.is_some())
+            };
+            let rem = end_idx.saturating_sub(next_idx);
+            let split_start = if rem >= 2 {
+                next_idx + rem / 2
+            } else if rem == 1 && has_placed && depth + 1 < self.slot_count {
+                // Worker is busy deep inside `placed`; hand off the 1 remaining sibling subtree!
+                next_idx
+            } else {
+                continue;
+            };
+
+            // Verify all frames strictly above `d` have an active `placed` pattern.
+            let mut prefix = Vec::with_capacity(self.base_prefix.len() + d);
+            prefix.extend_from_slice(&self.base_prefix);
+            let mut ok = true;
+            for sf in &self.stack[..d] {
+                if let Some(p) = sf.placed {
+                    prefix.push((sf.slot_idx as u8, p));
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                continue;
+            }
+
+            let stolen_w = if cur_weight > 1 {
+                (cur_weight / 2).clamp(1, cur_weight - 1)
+            } else {
+                0
+            };
+            self.stack[d].end_idx = split_start;
+            return Some((
+                ExactCoverWorkItem {
+                    prefix,
+                    slot_idx: slot_idx as u8,
+                    start_idx: split_start,
+                    end_idx,
+                    weight: stolen_w,
+                },
+                cur_weight - stolen_w,
+            ));
+        }
+        None
+    }
+
+    /// Export all remaining unvisited subtrees on this exact-cover worker's DFS stack for
+    /// lossless pause/save checkpointing.
+    pub fn export_remaining_exact_cover_work(&self, cur_weight: u64) -> Vec<ExactCoverWorkItem> {
+        if self.finished || self.stack.is_empty() || self.first_move_tasks.is_some() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for d in 0..self.stack.len() {
+            let f = &self.stack[d];
+            let lim = f.end_idx.min(f.slot_cands[f.slot_idx].len());
+            if f.next_idx >= lim {
+                continue;
+            }
+            let mut prefix = Vec::with_capacity(self.base_prefix.len() + d);
+            prefix.extend_from_slice(&self.base_prefix);
+            let mut ok = true;
+            for sf in &self.stack[..d] {
+                if let Some(p) = sf.placed {
+                    prefix.push((sf.slot_idx as u8, p));
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                continue;
+            }
+            out.push(ExactCoverWorkItem {
+                prefix,
+                slot_idx: f.slot_idx as u8,
+                start_idx: f.next_idx,
+                end_idx: lim,
+                weight: 0,
+            });
+        }
+        if !out.is_empty() {
+            let n = out.len() as u64;
+            let base = cur_weight / n;
+            let rem = cur_weight % n;
+            for (i, it) in out.iter_mut().enumerate() {
+                it.weight = base + u64::from((i as u64) < rem);
+            }
+        }
+        out
+    }
+
+    /// Seed pattern hill-climb elites when resuming from a saved checkpoint.
+    pub fn seed_hill_climb_elites(&mut self, elites: &[(usize, usize, usize, Vec<usize>)]) {
+        let Some(ref mut hc) = self.hill_climb else {
+            return;
+        };
+        hc.elite.clear();
+        for &(level, moves, faces, ref chosen) in elites {
+            if chosen.len() != self.slot_count {
+                continue;
+            }
+            let mut used0 = 0u64;
+            let mut used_cnt = 0usize;
+            let mut ok = true;
+            for (si, &pi) in chosen.iter().enumerate() {
+                let Some(pat) = self.slot_patterns[si].get(pi) else {
+                    ok = false;
+                    break;
+                };
+                if (pat.bit0 & used0) != 0 {
+                    ok = false;
+                    break;
+                }
+                used0 |= pat.bit0;
+                used_cnt += pat.bit_count;
+            }
+            if ok {
+                hc.elite.push(PatternElite {
+                    chosen: chosen.clone(),
+                    used0,
+                    used_ov_count: used_cnt,
+                    level,
+                    moves,
+                    faces,
+                });
+            }
+        }
+    }
+
+    /// Export pattern hill-climb elites `(level, moves, faces, chosen)` for checkpoint saving.
+    pub fn export_hill_climb_elites(&self) -> Vec<(usize, usize, usize, Vec<usize>)> {
+        let Some(ref hc) = self.hill_climb else {
+            return Vec::new();
+        };
+        hc.elite
+            .iter()
+            .map(|e| (e.level, e.moves, e.faces, e.chosen.clone()))
+            .collect()
     }
 
     pub fn supports_depth1_sharding(&self) -> bool {
@@ -1514,6 +2350,17 @@ impl IncrementalGenerator {
         self
     }
 
+    /// Extend a sampled or hill-climb worker's cumulative attempt budget (for dynamic chunking).
+    pub fn extend_sample_budget(&mut self, new_max_attempts: u64) {
+        if let Some(ref mut hc) = self.hill_climb {
+            hc.max_attempts = new_max_attempts;
+            self.finished = hc.attempts >= hc.max_attempts;
+        } else if let Some(ref mut c) = self.constructive {
+            c.max_attempts = new_max_attempts;
+            self.finished = c.attempts >= c.max_attempts;
+        }
+    }
+
     /// Clone precomputed exhaustive search tables into a fresh worker instance (reuses precomputed
     /// `slot_patterns` and `fast_rot` without re-analyzing the puzzle).
     pub fn clone_fresh_worker(&self) -> Self {
@@ -1535,12 +2382,14 @@ impl IncrementalGenerator {
             slot_ov_mask0: self.slot_ov_mask0.clone(),
             root_slot: self.root_slot,
             root_range: (0, root_len),
+            base_prefix: Vec::new(),
             first_move_tasks: self.first_move_tasks.clone(),
             fm_task_idx: 0,
             fm_task_end: self.first_move_tasks.as_ref().map_or(0, |t| t.len()),
             fm_s_idx: 0,
             fm_s_end: None,
             fm_n_idx: 0,
+            fm_n_end: None,
             used: vec![0u64; self.ov_words],
             used0: 0,
             chosen: vec![0usize; self.slot_count],
@@ -1554,7 +2403,7 @@ impl IncrementalGenerator {
             use_fast_dedup: self.use_fast_dedup,
             canonical_tree_pruning: self.canonical_tree_pruning,
             rot_to_root: self.rot_to_root.clone(),
-            min_retain_rank: (0, 0),
+            min_retain_rank: 0,
             direct_analysis: self.direct_analysis.clone(),
             direct_placements: self.direct_placements.clone(),
             verify_result_grid: self.verify_result_grid.clone(),
@@ -1597,6 +2446,7 @@ impl IncrementalGenerator {
         let s = start.min(len);
         let e = end.min(len).max(s);
         self.root_range = (s, e);
+        self.base_prefix.clear();
         self.used.fill(0);
         self.used0 = 0;
         self.used_ov_count = 0;
@@ -1613,6 +2463,7 @@ impl IncrementalGenerator {
                 depth: 0,
                 slot_idx: self.root_slot,
                 next_idx: s,
+                end_idx: e,
                 slot_cands: all_cands,
                 assigned_slots_mask: 1u64 << self.root_slot,
                 placed: None,
@@ -1652,9 +2503,9 @@ impl IncrementalGenerator {
         tasks
     }
 
-    /// Raise the fast-reject rank cutoff `(level, shifts.len())` from a coordinator's global top-N
-    /// worst solution so parallel workers skip building and sending weaker candidates.
-    pub fn raise_min_retain_rank(&mut self, rank: (usize, usize)) {
+    /// Raise the packed `u64` fast-reject rank cutoff from a coordinator's global top-N worst
+    /// solution so parallel workers skip building and sending weaker/messier candidates.
+    pub fn raise_min_retain_rank(&mut self, rank: u64) {
         if rank > self.min_retain_rank {
             self.min_retain_rank = rank;
         }
@@ -1730,7 +2581,7 @@ impl IncrementalGenerator {
     fn retain_solution(&mut self, sol: PuzzleSolution, cap: usize) {
         let final_dl = disassembly_level(&sol);
         let final_level = final_dl.first_separation;
-        let final_rank = (final_level, sol.shifts.len());
+        let final_rank = solution_rank_u64(&sol);
         if final_level > self.stats.best_level
             || (final_level == self.stats.best_level && final_dl.total_moves > self.stats.best_moves)
         {
@@ -1776,7 +2627,7 @@ impl IncrementalGenerator {
         };
 
         let insert_at = self.solutions.partition_point(|existing| {
-            let erank = (first_piece_shift_level(existing), existing.shifts.len());
+            let erank = solution_rank_u64(existing);
             erank > final_rank || (erank == final_rank && existing.grid.data < sol.grid.data)
         });
         self.solutions.insert(insert_at, sol);
@@ -1787,7 +2638,7 @@ impl IncrementalGenerator {
         }
         if self.solutions.len() >= cap {
             if let Some(last) = self.solutions.last() {
-                self.min_retain_rank = (first_piece_shift_level(last), last.shifts.len());
+                self.min_retain_rank = solution_rank_u64(last);
             }
         }
     }
@@ -1893,9 +2744,17 @@ impl IncrementalGenerator {
                 let mut best_ei = (hc.rng.next_u64() as usize) % elen;
                 for _ in 0..2 {
                     let cand_ei = (hc.rng.next_u64() as usize) % elen;
-                    if (hc.elite[cand_ei].level, hc.elite[cand_ei].moves)
-                        > (hc.elite[best_ei].level, hc.elite[best_ei].moves)
-                    {
+                    let cand_key = (
+                        hc.elite[cand_ei].level,
+                        hc.elite[cand_ei].moves,
+                        std::cmp::Reverse(hc.elite[cand_ei].faces),
+                    );
+                    let best_key = (
+                        hc.elite[best_ei].level,
+                        hc.elite[best_ei].moves,
+                        std::cmp::Reverse(hc.elite[best_ei].faces),
+                    );
+                    if cand_key > best_key {
                         best_ei = cand_ei;
                     }
                 }
@@ -2044,14 +2903,15 @@ impl IncrementalGenerator {
 
             if built {
                 let score = self.evaluate_leaf();
-                if let Some((lvl, moves)) = score {
+                if let Some((lvl, moves, faces)) = score {
+                    let new_key = (lvl, moves, std::cmp::Reverse(faces));
                     let best_before = hc
                         .elite
                         .iter()
-                        .map(|e| (e.level, e.moves))
+                        .map(|e| (e.level, e.moves, std::cmp::Reverse(e.faces)))
                         .max()
-                        .unwrap_or((0, 0));
-                    if (lvl, moves) > best_before {
+                        .unwrap_or((0, 0, std::cmp::Reverse(usize::MAX)));
+                    if new_key > best_before {
                         hc.stagnation = 0;
                     } else {
                         hc.stagnation = hc.stagnation.saturating_add(1);
@@ -2065,6 +2925,7 @@ impl IncrementalGenerator {
                             used_ov_count: self.used_ov_count,
                             level: lvl,
                             moves,
+                            faces,
                         };
                         if hc.elite.len() < ELITE_CAP {
                             hc.elite.push(new_e);
@@ -2072,9 +2933,10 @@ impl IncrementalGenerator {
                             .elite
                             .iter()
                             .enumerate()
-                            .min_by_key(|(_, e)| (e.level, e.moves))
+                            .min_by_key(|(_, e)| (e.level, e.moves, std::cmp::Reverse(e.faces)))
                         {
-                            if (lvl, moves) >= (worst.level, worst.moves) {
+                            let worst_key = (worst.level, worst.moves, std::cmp::Reverse(worst.faces));
+                            if new_key >= worst_key {
                                 hc.elite[wi] = new_e;
                             } else if lvl + 1 >= parent_lvl && hc.rng.next_u64() % 10 == 0 {
                                 // Occasional sideways/mild downhill move to escape local plateaus.
@@ -2105,18 +2967,18 @@ impl IncrementalGenerator {
     fn step_budget_constructive(&mut self, max_steps: usize) -> StepStatus {
         let batch = max_steps.min(64).max(1);
         for _ in 0..batch {
-            let (done, built, parent_lvl) = {
+            let (done, use_guided_fill, built, parent_lvl) = {
                 let state = self.constructive.as_mut().unwrap();
                 if state.attempts >= state.max_attempts {
-                    (true, false, 0)
+                    (true, false, false, 0)
                 } else {
                     state.attempts += 1;
                     let use_mut = state.hill_climb
                         && !state.elite.is_empty()
                         && state.stagnation < 128
                         && state.rng.next_u64() % 10 != 0;
-                    let (ok, plvl) = if use_mut {
-                        try_mutate_constructive(
+                    if use_mut {
+                        let (ok, plvl) = try_mutate_constructive(
                             state,
                             self.max,
                             self.slot_count,
@@ -2124,35 +2986,42 @@ impl IncrementalGenerator {
                             &self.ov_offsets,
                             self.max_empty_ov,
                             &self.options,
-                        )
+                        );
+                        (false, false, ok, plvl)
                     } else {
                         if state.stagnation >= 128 {
                             state.stagnation = 0;
                         }
-                        let ok = if self.options.notchable_only {
-                            try_construct_notchable(
-                                state,
-                                self.max,
-                                self.slot_count,
-                                &self.slot_fixed,
-                                &self.ov_offsets,
-                                self.max_empty_ov,
-                                &self.options,
-                            )
+                        if !self.options.notchable_only
+                            && self.options.disassemble_only
+                            && state.consecutive_locked >= 32
+                        {
+                            (false, true, false, 0)
                         } else {
-                            try_construct_general(
-                                state,
-                                self.max,
-                                self.slot_count,
-                                &self.slot_fixed,
-                                &self.ov_offsets,
-                                self.max_empty_ov,
-                                &self.options,
-                            )
-                        };
-                        (ok, 0)
-                    };
-                    (false, ok, plvl)
+                            let ok = if self.options.notchable_only {
+                                try_construct_notchable(
+                                    state,
+                                    self.max,
+                                    self.slot_count,
+                                    &self.slot_fixed,
+                                    &self.ov_offsets,
+                                    self.max_empty_ov,
+                                    &self.options,
+                                )
+                            } else {
+                                try_construct_general(
+                                    state,
+                                    self.max,
+                                    self.slot_count,
+                                    &self.slot_fixed,
+                                    &self.ov_offsets,
+                                    self.max_empty_ov,
+                                    &self.options,
+                                )
+                            };
+                            (false, false, ok, 0)
+                        }
+                    }
                 }
             };
             if done {
@@ -2160,18 +3029,29 @@ impl IncrementalGenerator {
                 self.finished = true;
                 return StepStatus::Finished;
             }
+            let built = if use_guided_fill {
+                self.try_construct_disassembly_preserving_fill()
+            } else {
+                built
+            };
             if built {
                 let score = self.evaluate_constructed();
                 if let Some(ref mut state) = self.constructive {
+                    if score.is_some() {
+                        state.consecutive_locked = 0;
+                    } else {
+                        state.consecutive_locked = state.consecutive_locked.saturating_add(1);
+                    }
                     if state.hill_climb {
-                        if let Some((lvl, moves)) = score {
+                        if let Some((lvl, moves, faces)) = score {
+                            let new_key = (lvl, moves, std::cmp::Reverse(faces));
                             let best_before = state
                                 .elite
                                 .iter()
-                                .map(|e| (e.level, e.moves))
+                                .map(|e| (e.level, e.moves, std::cmp::Reverse(e.faces)))
                                 .max()
-                                .unwrap_or((0, 0));
-                            if (lvl, moves) > best_before {
+                                .unwrap_or((0, 0, std::cmp::Reverse(usize::MAX)));
+                            if new_key > best_before {
                                 state.stagnation = 0;
                             } else {
                                 state.stagnation = state.stagnation.saturating_add(1);
@@ -2183,6 +3063,7 @@ impl IncrementalGenerator {
                                     occ: state.occ.clone(),
                                     level: lvl,
                                     moves,
+                                    faces,
                                 };
                                 if state.elite.len() < ELITE_CAP {
                                     state.elite.push(new_e);
@@ -2190,9 +3071,16 @@ impl IncrementalGenerator {
                                     .elite
                                     .iter()
                                     .enumerate()
-                                    .min_by_key(|(_, e)| (e.level, e.moves))
+                                    .min_by_key(|(_, e)| {
+                                        (e.level, e.moves, std::cmp::Reverse(e.faces))
+                                    })
                                 {
-                                    if (lvl, moves) >= (worst.level, worst.moves)
+                                    let worst_key = (
+                                        worst.level,
+                                        worst.moves,
+                                        std::cmp::Reverse(worst.faces),
+                                    );
+                                    if new_key >= worst_key
                                         || (lvl + 1 >= parent_lvl
                                             && state.rng.next_u64() % 10 == 0)
                                     {
@@ -2221,7 +3109,117 @@ impl IncrementalGenerator {
         StepStatus::Running
     }
 
-    fn evaluate_constructed(&mut self) -> Option<(usize, usize)> {
+    /// Check whether the currently constructed `state.piece_voxels` can be disassembled.
+    fn is_current_constructed_disassemblable(&mut self) -> bool {
+        let piece_voxels = &self.constructive.as_ref().unwrap().piece_voxels;
+        for si in 0..self.slot_count {
+            let mut g = VoxelGrid::new(self.max);
+            for &off in &piece_voxels[si] {
+                g.data[off] = 1;
+            }
+            let ro = RotationOffsets::new(&g, self.max, 0, 0);
+            self.direct_analysis.pieces[si].block_count = ro.offsets.len();
+            self.direct_analysis.pieces[si].rotations[0] = Some(ro);
+        }
+        let mut dummy_stats = PuzzleStats::default();
+        let ok = self
+            .disasm
+            .disassemble(
+                &self.direct_analysis,
+                &self.direct_placements,
+                self.slot_count,
+                &mut dummy_stats,
+            )
+            .is_some();
+        for si in 0..self.slot_count {
+            self.direct_analysis.pieces[si].rotations[0] = None;
+        }
+        ok
+    }
+
+    /// Adaptive seeder for tight non-notchable constructive puzzles: constructs a thin connected
+    /// skeleton (only spanning trees + required outer voxels), checks that the skeleton can be
+    /// disassembled, and then greedily fills optional overlap voxels down to `max_empty_ov` while
+    /// preserving disassemblability at every step.
+    fn try_construct_disassembly_preserving_fill(&mut self) -> bool {
+        let unassigned = {
+            let state = self.constructive.as_mut().unwrap();
+            let Some(u) = try_construct_general_skeleton(
+                state,
+                self.max,
+                self.slot_count,
+                &self.slot_fixed,
+                &self.ov_offsets,
+                &self.options,
+            ) else {
+                return false;
+            };
+            u
+        };
+        if unassigned.len() <= self.max_empty_ov {
+            return true;
+        }
+        if !self.is_current_constructed_disassemblable() {
+            return false;
+        }
+
+        let mut pool = unassigned;
+        let max_empty = self.max_empty_ov;
+        let mut progress = true;
+        while pool.len() > max_empty && progress {
+            progress = false;
+            {
+                let state = self.constructive.as_mut().unwrap();
+                state.rng.shuffle(&mut pool);
+            }
+            let mut idx = 0usize;
+            while idx < pool.len() && pool.len() > max_empty {
+                let off = pool[idx];
+                let candidates: Vec<usize> = {
+                    let state = self.constructive.as_mut().unwrap();
+                    let mask = state.slot_membership[off];
+                    let mut cands = Vec::new();
+                    for si in 0..self.slot_count {
+                        if (mask & (1u32 << si)) == 0 {
+                            continue;
+                        }
+                        let id = (si + 1) as u8;
+                        if !self.options.require_connected
+                            || has_adjacent_with_owner(self.max, off, &state.occ, id)
+                        {
+                            cands.push(si);
+                        }
+                    }
+                    state.rng.shuffle(&mut cands);
+                    cands
+                };
+                let mut placed = false;
+                for si in candidates {
+                    {
+                        let state = self.constructive.as_mut().unwrap();
+                        state.occ[off] = (si + 1) as u8;
+                        state.piece_voxels[si].push(off);
+                    }
+                    if self.is_current_constructed_disassemblable() {
+                        pool.swap_remove(idx);
+                        placed = true;
+                        progress = true;
+                        break;
+                    } else {
+                        let state = self.constructive.as_mut().unwrap();
+                        state.occ[off] = 0;
+                        state.piece_voxels[si].pop();
+                    }
+                }
+                if !placed {
+                    idx += 1;
+                }
+            }
+        }
+        pool.len() <= max_empty
+    }
+
+    fn evaluate_constructed(&mut self) -> Option<(usize, usize, usize)> {
         self.stats.checked += 1;
         self.stats.valid_connected += 1;
 
@@ -2286,13 +3284,25 @@ impl IncrementalGenerator {
         } else if move_count > self.stats.best_moves {
             self.stats.best_moves = move_count;
         }
+        let occ_faces = {
+            let state = self.constructive.as_ref().unwrap();
+            count_grid_slice_faces(self.max, &state.occ)
+        };
         if self.options.disassemble_only && level < self.options.min_move_level {
-            return Some((level, move_count));
+            return Some((level, move_count, occ_faces));
         }
         let cap = self.options.max_saved.max(1);
-        let rank = (level, shifts.len());
+        let filled: usize = self
+            .constructive
+            .as_ref()
+            .unwrap()
+            .piece_voxels
+            .iter()
+            .map(Vec::len)
+            .sum();
+        let rank = pack_solution_rank(level, shifts.len(), occ_faces, filled);
         if rank <= self.min_retain_rank {
-            return Some((level, move_count));
+            return Some((level, move_count, occ_faces));
         }
 
         let piece_voxels = &self.constructive.as_ref().unwrap().piece_voxels;
@@ -2308,7 +3318,7 @@ impl IncrementalGenerator {
             let key = canonical_piece_set_key(&sol_grid, self.slot_count);
             if !self.seen_keys.insert(key) {
                 self.stats.duplicates_skipped += 1;
-                return Some((level, move_count));
+                return Some((level, move_count, occ_faces));
             }
             if self.seen_keys.len() > cap.saturating_mul(8).max(4_096) {
                 self.seen_keys.clear();
@@ -2323,13 +3333,14 @@ impl IncrementalGenerator {
 
         let mut sol = PuzzleSolution::new(sol_grid, Vec::new(), shifts);
         if !self.maybe_verify_uniqueness(&mut sol, level) {
-            return Some((level, move_count));
+            return Some((level, move_count, occ_faces));
         }
         let final_dl = disassembly_level(&sol);
         let final_level = final_dl.first_separation;
         let final_moves = final_dl.total_moves;
+        let final_faces = solution_piece_faces(&sol.grid);
         self.retain_solution(sol, cap);
-        Some((final_level, final_moves))
+        Some((final_level, final_moves, final_faces))
     }
 
     /// Optional full-solver uniqueness check on top-N high-level candidates.
@@ -2451,20 +3462,29 @@ impl IncrementalGenerator {
                 }
                 self.fm_s_idx = 0;
                 self.fm_n_idx = 0;
+                self.fm_n_end = None;
                 steps += 1;
             }
 
             let next_pair = {
                 let t = &self.first_move_tasks.as_ref().unwrap()[ti];
                 let s_limit = self.fm_s_end.map_or(t.s_combos.len(), |e| e.min(t.s_combos.len()));
-                if t.s_combos.is_empty() || t.ns_combos.is_empty() || self.fm_s_idx >= s_limit {
+                let n_limit = self
+                    .fm_n_end
+                    .map_or(t.ns_combos.len(), |e| e.min(t.ns_combos.len()));
+                if t.s_combos.is_empty()
+                    || t.ns_combos.is_empty()
+                    || self.fm_s_idx >= s_limit
+                    || self.fm_n_idx >= n_limit
+                {
                     None
                 } else {
                     let si = self.fm_s_idx;
                     let ni = self.fm_n_idx;
                     self.fm_n_idx += 1;
-                    if self.fm_n_idx >= t.ns_combos.len() {
+                    if self.fm_n_idx >= n_limit {
                         self.fm_n_idx = 0;
+                        self.fm_n_end = None;
                         self.fm_s_idx += 1;
                     }
                     Some((si, ni))
@@ -2476,6 +3496,7 @@ impl IncrementalGenerator {
                 self.fm_s_idx = 0;
                 self.fm_s_end = None;
                 self.fm_n_idx = 0;
+                self.fm_n_end = None;
                 continue;
             };
 
@@ -2538,11 +3559,7 @@ impl IncrementalGenerator {
                 self.used_ov_count -= pat.bit_count;
             }
 
-            let limit = if depth == 0 {
-                root_end.min(frame.slot_cands[slot_idx].len())
-            } else {
-                frame.slot_cands[slot_idx].len()
-            };
+            let limit = frame.end_idx.min(frame.slot_cands[slot_idx].len());
             if frame.next_idx >= limit {
                 self.stack.pop();
                 continue;
@@ -2657,10 +3674,12 @@ impl IncrementalGenerator {
                     self.used_ov_count + (rem_union & !new_used).count_ones() as usize;
                 let min_empty = ov_count.saturating_sub(max_possible);
                 if req_ok && min_empty <= max_empty {
+                    let child_end = next_cands[best_next_slot].len();
                     self.stack.push(ExactCoverFrame {
                         depth: depth + 1,
                         slot_idx: best_next_slot,
                         next_idx: 0,
+                        end_idx: child_end,
                         slot_cands: next_cands,
                         assigned_slots_mask: assigned_mask | (1u64 << best_next_slot),
                         placed: None,
@@ -2714,11 +3733,7 @@ impl IncrementalGenerator {
                 self.used_ov_count -= pat.bit_count;
             }
 
-            let limit = if depth == 0 {
-                root_end.min(frame.slot_cands[slot_idx].len())
-            } else {
-                frame.slot_cands[slot_idx].len()
-            };
+            let limit = frame.end_idx.min(frame.slot_cands[slot_idx].len());
             if frame.next_idx >= limit {
                 self.stack.pop();
                 continue;
@@ -2809,10 +3824,12 @@ impl IncrementalGenerator {
                         .sum::<usize>();
                 let min_empty = ov_count.saturating_sub(max_possible);
                 if req_ok && min_empty <= max_empty {
+                    let child_end = next_cands[best_next_slot].len();
                     self.stack.push(ExactCoverFrame {
                         depth: depth + 1,
                         slot_idx: best_next_slot,
                         next_idx: 0,
+                        end_idx: child_end,
                         slot_cands: next_cands,
                         assigned_slots_mask: assigned_mask | (1u64 << best_next_slot),
                         placed: None,
@@ -2833,7 +3850,7 @@ impl IncrementalGenerator {
         StepStatus::Running
     }
 
-    fn evaluate_leaf(&mut self) -> Option<(usize, usize)> {
+    fn evaluate_leaf(&mut self) -> Option<(usize, usize, usize)> {
         self.stats.checked += 1;
         self.stats.valid_connected += 1;
 
@@ -2971,12 +3988,19 @@ impl IncrementalGenerator {
         // full `VoxelGrid` or computing fallback dedup keys (keeps memory strictly bounded!).
         let need_fallback_dedup = self.options.deduplicate && !self.use_fast_dedup;
         let cap = self.options.max_saved.max(1);
-        let rank = (level, shifts.len());
-        if self.options.disassemble_only && level < self.options.min_move_level {
-            return Some((level, move_count));
+        let mut total_faces = 0usize;
+        let mut total_filled = 0usize;
+        for si in 0..self.slot_count {
+            let pat = &self.slot_patterns[si][self.chosen[si]];
+            total_faces += pat.face_count as usize;
+            total_filled += self.slot_fixed[si].len() + pat.bit_count;
         }
+        if self.options.disassemble_only && level < self.options.min_move_level {
+            return Some((level, move_count, total_faces));
+        }
+        let rank = pack_solution_rank(level, shifts.len(), total_faces, total_filled);
         if rank <= self.min_retain_rank {
-            return Some((level, move_count));
+            return Some((level, move_count, total_faces));
         }
 
         let mut sol_grid = VoxelGrid::new(self.max);
@@ -2998,7 +4022,7 @@ impl IncrementalGenerator {
             let key = canonical_piece_set_key(&sol_grid, self.slot_count);
             if !self.seen_keys.insert(key) {
                 self.stats.duplicates_skipped += 1;
-                return Some((level, move_count));
+                return Some((level, move_count, total_faces));
             }
             if self.seen_keys.len() > cap.saturating_mul(8).max(4_096) {
                 self.seen_keys.clear();
@@ -3022,13 +4046,14 @@ impl IncrementalGenerator {
             .collect();
         let mut sol = PuzzleSolution::new(sol_grid, placements, shifts);
         if !self.maybe_verify_uniqueness(&mut sol, level) {
-            return Some((level, move_count));
+            return Some((level, move_count, total_faces));
         }
         let final_dl = disassembly_level(&sol);
         let final_level = final_dl.first_separation;
         let final_moves = final_dl.total_moves;
+        let final_faces = solution_piece_faces(&sol.grid);
         self.retain_solution(sol, cap);
-        Some((final_level, final_moves))
+        Some((final_level, final_moves, final_faces))
     }
 }
 
@@ -3583,6 +4608,100 @@ fn build_pattern_ro(
     RotationOffsets::new(&g, max, 0, 0)
 }
 
+fn count_grid_slice_faces(max: Int3D, data: &[u8]) -> usize {
+    let mx = max.x as usize;
+    let my = max.y as usize;
+    let mz = max.z as usize;
+    if mx == 0 || my == 0 || mz == 0 {
+        return 0;
+    }
+    let sy = mx;
+    let sz = mx * my;
+    let mut faces = 0usize;
+    for z in 0..mz {
+        let z_off = z * sz;
+        for y in 0..my {
+            let yz_off = z_off + y * sy;
+            for x in 0..mx {
+                let off = yz_off + x;
+                let pid = data[off];
+                if pid == 0 {
+                    continue;
+                }
+                if x == 0 || data[off - 1] != pid {
+                    faces += 1;
+                }
+                if x + 1 >= mx || data[off + 1] != pid {
+                    faces += 1;
+                }
+                if y == 0 || data[off - sy] != pid {
+                    faces += 1;
+                }
+                if y + 1 >= my || data[off + sy] != pid {
+                    faces += 1;
+                }
+                if z == 0 || data[off - sz] != pid {
+                    faces += 1;
+                }
+                if z + 1 >= mz || data[off + sz] != pid {
+                    faces += 1;
+                }
+            }
+        }
+    }
+    faces
+}
+
+fn count_exposed_faces_stamped(
+    max: Int3D,
+    fixed: &[usize],
+    kept_ov: &[usize],
+    occ: &mut [u32],
+    stamp: &mut u32,
+) -> u32 {
+    *stamp = stamp.wrapping_add(1);
+    if *stamp == 0 {
+        occ.fill(0);
+        *stamp = 1;
+    }
+    let s = *stamp;
+    for &off in fixed {
+        occ[off] = s;
+    }
+    for &off in kept_ov {
+        occ[off] = s;
+    }
+    let sy = max.x as usize;
+    let sz = (max.x as usize) * (max.y as usize);
+    let mx = max.x;
+    let my = max.y;
+    let mz = max.z;
+    let mut faces = 0u32;
+    for &off in fixed.iter().chain(kept_ov.iter()) {
+        let p = xyz_from_offset(max, off);
+        if p.x == 0 || occ[off - 1] != s {
+            faces += 1;
+        }
+        if p.x + 1 >= mx || occ[off + 1] != s {
+            faces += 1;
+        }
+        if p.y == 0 || occ[off - sy] != s {
+            faces += 1;
+        }
+        if p.y + 1 >= my || occ[off + sy] != s {
+            faces += 1;
+        }
+        if p.z == 0 || occ[off - sz] != s {
+            faces += 1;
+        }
+        if p.z + 1 >= mz || occ[off + sz] != s {
+            faces += 1;
+        }
+    }
+    faces
+}
+
+#[allow(clippy::too_many_arguments)]
 fn make_slot_pattern(
     max: Int3D,
     fixed: &[usize],
@@ -3590,6 +4709,8 @@ fn make_slot_pattern(
     ov_index: &[u32],
     words: usize,
     precompute_ro: bool,
+    occ_buf: &mut [u32],
+    stamp: &mut u32,
 ) -> SlotPattern {
     let mut bits = vec![0u64; words];
     for &off in kept_ov {
@@ -3598,6 +4719,7 @@ fn make_slot_pattern(
     }
     let bit0 = bits[0];
     let bit_count = kept_ov.len();
+    let face_count = count_exposed_faces_stamped(max, fixed, kept_ov, occ_buf, stamp);
     let ro = if precompute_ro {
         let mut g = VoxelGrid::new(max);
         for &off in fixed {
@@ -3614,6 +4736,7 @@ fn make_slot_pattern(
         bits,
         bit0,
         bit_count,
+        face_count,
         ro,
     }
 }
@@ -3953,6 +5076,8 @@ fn build_notchable_slot_patterns(
                 ov_index,
                 words,
                 precompute_ro,
+                &mut occ_buf,
+                &mut stamp,
             ));
         }
 
@@ -4014,6 +5139,8 @@ fn build_general_slot_patterns(
             ov_index,
             words,
             precompute_ro,
+            &mut occ_buf,
+            &mut stamp,
         ));
     }
     out
@@ -4071,6 +5198,235 @@ fn has_adjacent_with_owner(max: Int3D, off: usize, occ: &[u8], owner: u8) -> boo
         }
     }
     false
+}
+
+/// Construct a thin connected skeleton covering all fixed voxels and required outer-limit
+/// overlap voxels, returning the remaining optional unassigned overlap voxels without filling them.
+fn try_construct_general_skeleton(
+    state: &mut ConstructiveState,
+    max: Int3D,
+    slot_count: usize,
+    slot_fixed: &[Vec<usize>],
+    ov_offsets: &[usize],
+    options: &GeneratorOptions,
+) -> Option<Vec<usize>> {
+    state.occ.fill(0);
+    for si in 0..slot_count {
+        let id = (si + 1) as u8;
+        state.piece_voxels[si].clear();
+        for &off in &slot_fixed[si] {
+            state.occ[off] = id;
+            state.piece_voxels[si].push(off);
+        }
+    }
+
+    state.rng.shuffle(&mut state.order);
+    let mut dir_order = [0usize, 1, 2, 3, 4, 5];
+
+    for ord_i in 0..slot_count {
+        let si = state.order[ord_i];
+        let id = (si + 1) as u8;
+        let bit = 1u32 << si;
+
+        if options.require_connected {
+            let comps_len = state.fixed_comps[si].len();
+            if comps_len == 0 {
+                let mut chosen = None;
+                let mut seen = 0usize;
+                for &off in &state.slot_voxels[si] {
+                    if state.occ[off] == 0 {
+                        seen += 1;
+                        if (state.rng.next_u64() as usize) % seen == 0 {
+                            chosen = Some(off);
+                        }
+                    }
+                }
+                let seed_off = chosen?;
+                state.occ[seed_off] = id;
+                state.piece_voxels[si].push(seed_off);
+            } else if comps_len > 1 {
+                state.mark_stamp = state.mark_stamp.wrapping_add(1);
+                if state.mark_stamp == 0 {
+                    state.in_cur.fill(0);
+                    state.in_tgt.fill(0);
+                    state.mark_stamp = 1;
+                }
+                let cur_stamp = state.mark_stamp;
+                let mut cur_nodes: Vec<usize> = state.fixed_comps[si][0].clone();
+                for &v in &cur_nodes {
+                    state.in_cur[v] = cur_stamp;
+                }
+
+                for ci in 1..comps_len {
+                    state.mark_stamp = state.mark_stamp.wrapping_add(1);
+                    if state.mark_stamp == 0 {
+                        state.in_cur.fill(0);
+                        state.in_tgt.fill(0);
+                        state.mark_stamp = 1;
+                        for &v in &cur_nodes {
+                            state.in_cur[v] = 1;
+                        }
+                        state.mark_stamp = 2;
+                    }
+                    let tgt_stamp = state.mark_stamp;
+                    for &v in &state.fixed_comps[si][ci] {
+                        state.in_tgt[v] = tgt_stamp;
+                    }
+
+                    state.parent.fill(u32::MAX);
+                    state.bfs_queue.clear();
+                    state.rng.shuffle(&mut cur_nodes);
+                    for &v in &cur_nodes {
+                        state.parent[v] = v as u32;
+                        state.bfs_queue.push(v);
+                    }
+
+                    let mut found: Option<usize> = None;
+                    let mut head = 0usize;
+                    while head < state.bfs_queue.len() && found.is_none() {
+                        let u = state.bfs_queue[head];
+                        head += 1;
+                        let p = xyz_from_offset(max, u);
+                        state.rng.shuffle(&mut dir_order);
+                        for &di in &dir_order {
+                            let (dx, dy, dz) = DIRS_6[di];
+                            let (nx, ny, nz) = (p.x + dx, p.y + dy, p.z + dz);
+                            if nx < 0
+                                || nx >= max.x
+                                || ny < 0
+                                || ny >= max.y
+                                || nz < 0
+                                || nz >= max.z
+                            {
+                                continue;
+                            }
+                            let nv = offset_for_max(max, Int3D::new(nx, ny, nz));
+                            if (state.slot_membership[nv] & bit) == 0 {
+                                continue;
+                            }
+                            if state.occ[nv] != 0 && state.occ[nv] != id {
+                                continue;
+                            }
+                            if state.parent[nv] != u32::MAX {
+                                continue;
+                            }
+                            state.parent[nv] = u as u32;
+                            if state.in_tgt[nv] == tgt_stamp {
+                                found = Some(nv);
+                                break;
+                            }
+                            state.bfs_queue.push(nv);
+                        }
+                    }
+
+                    let mut v = found?;
+                    loop {
+                        if state.occ[v] == 0 {
+                            state.occ[v] = id;
+                            state.piece_voxels[si].push(v);
+                        }
+                        if state.in_cur[v] != cur_stamp {
+                            state.in_cur[v] = cur_stamp;
+                            cur_nodes.push(v);
+                        }
+                        let pv = state.parent[v] as usize;
+                        if pv == v {
+                            break;
+                        }
+                        v = pv;
+                    }
+                    for &tv in &state.fixed_comps[si][ci] {
+                        if state.in_cur[tv] != cur_stamp {
+                            state.in_cur[tv] = cur_stamp;
+                            cur_nodes.push(tv);
+                        }
+                    }
+                }
+            }
+
+            while state.piece_voxels[si].len() < options.min_piece_voxels {
+                let mut pick = None;
+                let mut seen = 0usize;
+                for &off in &state.slot_voxels[si] {
+                    if state.occ[off] == 0 && has_adjacent_with_owner(max, off, &state.occ, id) {
+                        seen += 1;
+                        if (state.rng.next_u64() as usize) % seen == 0 {
+                            pick = Some(off);
+                        }
+                    }
+                }
+                let off = pick?;
+                state.occ[off] = id;
+                state.piece_voxels[si].push(off);
+            }
+        } else {
+            while state.piece_voxels[si].len() < options.min_piece_voxels {
+                let mut pick = None;
+                for &off in &state.slot_voxels[si] {
+                    if state.occ[off] == 0 {
+                        pick = Some(off);
+                        break;
+                    }
+                }
+                let off = pick?;
+                state.occ[off] = id;
+                state.piece_voxels[si].push(off);
+            }
+        }
+    }
+
+    let mut unassigned: Vec<usize> = Vec::new();
+    let mut req_unassigned: Vec<usize> = Vec::new();
+    for (bi, &off) in ov_offsets.iter().enumerate() {
+        if state.occ[off] == 0 {
+            if state.ov_required[bi] {
+                req_unassigned.push(off);
+            } else {
+                unassigned.push(off);
+            }
+        }
+    }
+
+    if !req_unassigned.is_empty() {
+        let mut changed = true;
+        while !req_unassigned.is_empty() && changed {
+            changed = false;
+            state.rng.shuffle(&mut req_unassigned);
+            let mut idx = 0;
+            while idx < req_unassigned.len() {
+                let off = req_unassigned[idx];
+                let mask = state.slot_membership[off];
+                let mut pick = None;
+                let mut seen = 0usize;
+                for si in 0..slot_count {
+                    if (mask & (1u32 << si)) == 0 {
+                        continue;
+                    }
+                    let id = (si + 1) as u8;
+                    if !options.require_connected
+                        || has_adjacent_with_owner(max, off, &state.occ, id)
+                    {
+                        seen += 1;
+                        if (state.rng.next_u64() as usize) % seen == 0 {
+                            pick = Some(si);
+                        }
+                    }
+                }
+                if let Some(si) = pick {
+                    state.occ[off] = (si + 1) as u8;
+                    state.piece_voxels[si].push(off);
+                    req_unassigned.swap_remove(idx);
+                    changed = true;
+                } else {
+                    idx += 1;
+                }
+            }
+        }
+        if !req_unassigned.is_empty() {
+            return None;
+        }
+    }
+    Some(unassigned)
 }
 
 fn try_construct_general(
@@ -4166,7 +5522,12 @@ fn try_construct_general(
                         for &di in &dir_order {
                             let (dx, dy, dz) = DIRS_6[di];
                             let (nx, ny, nz) = (p.x + dx, p.y + dy, p.z + dz);
-                            if nx < 0 || nx >= max.x || ny < 0 || ny >= max.y || nz < 0 || nz >= max.z
+                            if nx < 0
+                                || nx >= max.x
+                                || ny < 0
+                                || ny >= max.y
+                                || nz < 0
+                                || nz >= max.z
                             {
                                 continue;
                             }
@@ -4222,7 +5583,8 @@ fn try_construct_general(
             } else {
                 0
             };
-            let target_len = (state.piece_voxels[si].len() + extra_target).max(options.min_piece_voxels);
+            let target_len =
+                (state.piece_voxels[si].len() + extra_target).max(options.min_piece_voxels);
             while state.piece_voxels[si].len() < target_len {
                 let mut pick = None;
                 let mut seen = 0usize;
@@ -4939,10 +6301,12 @@ fn canonical_piece_set_key(grid: &VoxelGrid, piece_count: usize) -> Vec<u8> {
     best.unwrap_or_default()
 }
 
-/// Quality tie-breaker when replacing a representative in the same canonical move family:
+/// Quality tie-breaker when replacing a representative in the same piece-set or canonical move family:
 /// prefers higher `(first_separation, total_moves)`, then uniqueness status (`Unique > No easier > unverified`),
-/// then more filled voxels (fewer internal holes).
-pub fn solution_quality_key(sol: &PuzzleSolution) -> (usize, usize, u8, usize) {
+/// then fewer exposed piece faces (cleanest geometry), then more filled voxels (fewer internal holes).
+pub fn solution_quality_key(
+    sol: &PuzzleSolution,
+) -> (usize, usize, u8, std::cmp::Reverse<usize>, usize) {
     let uniq_tier = match sol.uniqueness {
         Some(u) if u.is_unique_assembly => 2,
         Some(u) if u.has_no_easier_solution => 1,
@@ -4952,6 +6316,7 @@ pub fn solution_quality_key(sol: &PuzzleSolution) -> (usize, usize, u8, usize) {
         first_piece_shift_level(sol),
         sol.shifts.len(),
         uniq_tier,
+        std::cmp::Reverse(solution_piece_faces(&sol.grid)),
         sol.grid.count_nonzero(),
     )
 }
@@ -5224,5 +6589,106 @@ mod tests {
         ];
         assert_eq!(canonical_move_signature(&m1), canonical_move_signature(&m2));
         assert_ne!(canonical_move_signature(&m1), canonical_move_signature(&m3));
+    }
+
+    #[test]
+    fn extract_pieces_orients_largest_x_then_y_then_z_with_empties_in_front() {
+        // Piece 1: 2x2x8 rod along Z with 3 voxels carved out on one long face (`x = 1`, `y = 0`).
+        // Piece 2: 2x6x4 asymmetric slab with 4 voxels carved out on the `x = 1` face.
+        let mut sol_grid = VoxelGrid::new(Int3D::new(8, 8, 8));
+        for z in 0..8 {
+            for y in 0..2 {
+                for x in 0..2 {
+                    let carved = x == 1 && y == 0 && (2..=4).contains(&z);
+                    if !carved {
+                        sol_grid.set(x, y, z, 1);
+                    }
+                }
+            }
+        }
+        for z in 0..4 {
+            for y in 0..6 {
+                for x in 4..6 {
+                    let carved = x == 5 && (1..=4).contains(&y) && z == 1;
+                    if !carved {
+                        sol_grid.set(x, y, z, 2);
+                    }
+                }
+            }
+        }
+        let sol = PuzzleSolution::new(sol_grid, Vec::new(), Vec::new());
+        let pieces = extract_pieces_from_solution(&sol);
+        assert_eq!(pieces.len(), 2);
+
+        // Piece 1 must be rotated to 8x2x2 with its 3 carved voxels on the front face (z = 0).
+        let p1 = &pieces[0];
+        assert_eq!(p1.max, Int3D::new(8, 2, 2));
+        let p1_front_empty = (0..p1.max.y)
+            .flat_map(|y| (0..p1.max.x).map(move |x| (x, y)))
+            .filter(|&(x, y)| p1.get(x, y, 0) == 0)
+            .count();
+        let p1_back_empty = (0..p1.max.y)
+            .flat_map(|y| (0..p1.max.x).map(move |x| (x, y)))
+            .filter(|&(x, y)| p1.get(x, y, 1) == 0)
+            .count();
+        assert_eq!(p1_front_empty, 3);
+        assert_eq!(p1_back_empty, 0);
+
+        // Piece 2 must be rotated to 6x4x2 with all 4 carved voxels on the front face (z = 0).
+        let p2 = &pieces[1];
+        assert_eq!(p2.max, Int3D::new(6, 4, 2));
+        let p2_front_empty = (0..p2.max.y)
+            .flat_map(|y| (0..p2.max.x).map(move |x| (x, y)))
+            .filter(|&(x, y)| p2.get(x, y, 0) == 0)
+            .count();
+        let p2_back_empty = (0..p2.max.y)
+            .flat_map(|y| (0..p2.max.x).map(move |x| (x, y)))
+            .filter(|&(x, y)| p2.get(x, y, 1) == 0)
+            .count();
+        assert_eq!(p2_front_empty, 4);
+        assert_eq!(p2_back_empty, 0);
+    }
+
+    #[test]
+    fn face_count_ranking_prefers_cleaner_puzzles_with_fewer_holes() {
+        let max = Int3D::new(4, 2, 2);
+        let mut clean_grid = VoxelGrid::new(max);
+        for z in 0..2 {
+            for y in 0..2 {
+                for x in 0..4 {
+                    clean_grid.set(x, y, z, 1);
+                }
+            }
+        }
+        let mut holey_grid = clean_grid.clone();
+        holey_grid.set(1, 0, 0, 0);
+
+        assert_eq!(solution_piece_faces(&clean_grid), 40);
+        assert_eq!(solution_piece_faces(&holey_grid), 42);
+
+        let shifts = vec![
+            ShiftEntry::default(),
+            ShiftEntry {
+                delta: Int3D::new(1, 0, 0),
+                pieces: vec![1],
+                camera: None,
+            },
+            ShiftEntry {
+                delta: Int3D::new(OUT_OF_PUZ_POS, 0, 0),
+                pieces: vec![1],
+                camera: None,
+            },
+        ];
+        let clean_sol = PuzzleSolution::new(clean_grid, Vec::new(), shifts.clone());
+        let holey_sol = PuzzleSolution::new(holey_grid, Vec::new(), shifts);
+
+        assert!(
+            solution_rank_u64(&clean_sol) > solution_rank_u64(&holey_sol),
+            "cleaner lower-face puzzle must rank strictly above holey puzzle at same level/moves"
+        );
+        assert!(
+            solution_quality_key(&clean_sol) > solution_quality_key(&holey_sol),
+            "cleaner lower-face puzzle must win quality replacement in same move family"
+        );
     }
 }

@@ -4,6 +4,7 @@ use std::io;
 use std::path::Path;
 
 use puzzlesolver_core::{
+    ExactCoverWorkItem, FirstMoveWorkItem, GeneratorCheckpoint, GeneratorCheckpointKind,
     GeneratorOptions, GeneratorStats, Int3D, PiecePlacement, Puzzle, PuzzleSolution,
     SavedCameraPose, ShiftEntry, UniquenessReport, VoxelGrid, MAX_PIECES, MAX_PLACEMENTS,
     SOLVE_ENGINE_VERSION,
@@ -658,6 +659,172 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
                     }
                 }
             }
+            "GENSTATE" => {
+                let mut kind_str = "";
+                let mut fingerprint = 0u64;
+                let mut total_weight = 0u64;
+                let mut completed_weight = 0u64;
+                let mut count = 0usize;
+                let mut attempts_done = 0u64;
+                let mut max_attempts = 0u64;
+                let mut next_seed = 0u64;
+                for tok in tokens.iter().skip(1) {
+                    if let Some((k, v)) = tok.split_once('=') {
+                        match k.trim() {
+                            "kind" => kind_str = v.trim(),
+                            "fingerprint" => fingerprint = parse_u64(line_no, v)?,
+                            "total" => total_weight = parse_u64(line_no, v)?,
+                            "completed" => completed_weight = parse_u64(line_no, v)?,
+                            "count" => count = parse_usize(line_no, v)?,
+                            "attempts_done" => attempts_done = parse_u64(line_no, v)?,
+                            "max_attempts" => max_attempts = parse_u64(line_no, v)?,
+                            "next_seed" => next_seed = parse_u64(line_no, v)?,
+                            _ => {}
+                        }
+                    }
+                }
+                match kind_str {
+                    "exact" => {
+                        let mut items = Vec::with_capacity(count);
+                        for _ in 0..count {
+                            if cursor >= lines.len() {
+                                return Err(ParseError::UnexpectedEof {
+                                    line: line_no,
+                                    context: "GENSTATE exact items",
+                                });
+                            }
+                            let item_line_no = cursor + 1;
+                            let raw = lines[cursor].trim();
+                            cursor += 1;
+                            let parts: Vec<&str> = raw.split(',').collect();
+                            if parts.len() < 4 {
+                                return Err(ParseError::InvalidSyntax {
+                                    line: item_line_no,
+                                    message: "GENSTATE exact line requires slot,start,end,weight[,prefix]".to_string(),
+                                });
+                            }
+                            let slot_idx = parse_u8(item_line_no, parts[0])?;
+                            let start_idx = parse_usize(item_line_no, parts[1])?;
+                            let end_idx = parse_usize(item_line_no, parts[2])?;
+                            let weight = parse_u64(item_line_no, parts[3])?;
+                            let mut prefix = Vec::new();
+                            if let Some(pref_str) = parts.get(4).map(|s| s.trim()) {
+                                if !pref_str.is_empty() {
+                                    for pair in pref_str.split(';') {
+                                        if let Some((ps, pp)) = pair.split_once(':') {
+                                            prefix.push((
+                                                parse_u8(item_line_no, ps)?,
+                                                parse_usize(item_line_no, pp)?,
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                            items.push(ExactCoverWorkItem {
+                                prefix,
+                                slot_idx,
+                                start_idx,
+                                end_idx,
+                                weight,
+                            });
+                        }
+                        puzzle.generator_state = Some(GeneratorCheckpoint {
+                            fingerprint,
+                            total_weight,
+                            completed_weight,
+                            kind: GeneratorCheckpointKind::ExactCover { items },
+                        });
+                    }
+                    "firstmove" => {
+                        let mut items = Vec::with_capacity(count);
+                        for _ in 0..count {
+                            if cursor >= lines.len() {
+                                return Err(ParseError::UnexpectedEof {
+                                    line: line_no,
+                                    context: "GENSTATE firstmove items",
+                                });
+                            }
+                            let item_line_no = cursor + 1;
+                            let raw = lines[cursor].trim();
+                            cursor += 1;
+                            let parts: Vec<&str> = raw.split(',').collect();
+                            if parts.len() < 6 {
+                                return Err(ParseError::InvalidSyntax {
+                                    line: item_line_no,
+                                    message: "GENSTATE firstmove line requires 6 fields".to_string(),
+                                });
+                            }
+                            items.push(FirstMoveWorkItem {
+                                task_idx: parse_usize(item_line_no, parts[0])?,
+                                s_start: parse_usize(item_line_no, parts[1])?,
+                                s_end: parse_usize(item_line_no, parts[2])?,
+                                n_start: parse_usize(item_line_no, parts[3])?,
+                                n_end: parse_usize(item_line_no, parts[4])?,
+                                weight: parse_u64(item_line_no, parts[5])?,
+                            });
+                        }
+                        puzzle.generator_state = Some(GeneratorCheckpoint {
+                            fingerprint,
+                            total_weight,
+                            completed_weight,
+                            kind: GeneratorCheckpointKind::FirstMove { items },
+                        });
+                    }
+                    "sampled" => {
+                        let mut elites = Vec::with_capacity(count);
+                        for _ in 0..count {
+                            if cursor >= lines.len() {
+                                return Err(ParseError::UnexpectedEof {
+                                    line: line_no,
+                                    context: "GENSTATE sampled elites",
+                                });
+                            }
+                            let item_line_no = cursor + 1;
+                            let raw = lines[cursor].trim();
+                            cursor += 1;
+                            let parts: Vec<&str> = raw.split(',').collect();
+                            if parts.len() < 4 {
+                                return Err(ParseError::InvalidSyntax {
+                                    line: item_line_no,
+                                    message: "GENSTATE sampled elite requires level,moves,faces,chosen".to_string(),
+                                });
+                            }
+                            let lvl = parse_usize(item_line_no, parts[0])?;
+                            let moves = parse_usize(item_line_no, parts[1])?;
+                            let faces = parse_usize(item_line_no, parts[2])?;
+                            let mut chosen = Vec::new();
+                            let ch_str = parts[3].trim();
+                            if !ch_str.is_empty() {
+                                for tok in ch_str.split(';') {
+                                    if !tok.is_empty() {
+                                        chosen.push(parse_usize(item_line_no, tok)?);
+                                    }
+                                }
+                            }
+                            elites.push((lvl, moves, faces, chosen));
+                        }
+                        puzzle.generator_state = Some(GeneratorCheckpoint {
+                            fingerprint,
+                            total_weight,
+                            completed_weight,
+                            kind: GeneratorCheckpointKind::Sampled {
+                                attempts_done,
+                                max_attempts,
+                                next_seed,
+                                elites,
+                            },
+                        });
+                    }
+                    _ => {
+                        // Skip unknown future checkpoint versions cleanly if count lines follow.
+                        for _ in 0..count {
+                            if cursor < lines.len() {
+                                cursor += 1;
+                            }
+                        }
+                    }
+                }
+            }
             "FINISHED" => {
                 puzzle.solve_analyzed = true;
                 puzzle.solve_started = true;
@@ -974,6 +1141,75 @@ pub fn serialize_puz(puzzle: &Puzzle) -> String {
         }
     }
 
+    if let Some(cp) = &puzzle.generator_state {
+        match &cp.kind {
+            GeneratorCheckpointKind::ExactCover { items } => {
+                out.push_str(&format!(
+                    "GENSTATE version=1,kind=exact,fingerprint={},total={},completed={},count={}\r\n",
+                    cp.fingerprint,
+                    cp.total_weight,
+                    cp.completed_weight,
+                    items.len(),
+                ));
+                for it in items {
+                    out.push_str(&format!(
+                        "{},{},{},{},",
+                        it.slot_idx, it.start_idx, it.end_idx, it.weight
+                    ));
+                    for (pi, &(s, p)) in it.prefix.iter().enumerate() {
+                        if pi > 0 {
+                            out.push(';');
+                        }
+                        out.push_str(&format!("{s}:{p}"));
+                    }
+                    out.push_str("\r\n");
+                }
+            }
+            GeneratorCheckpointKind::FirstMove { items } => {
+                out.push_str(&format!(
+                    "GENSTATE version=1,kind=firstmove,fingerprint={},total={},completed={},count={}\r\n",
+                    cp.fingerprint,
+                    cp.total_weight,
+                    cp.completed_weight,
+                    items.len(),
+                ));
+                for it in items {
+                    out.push_str(&format!(
+                        "{},{},{},{},{},{}\r\n",
+                        it.task_idx, it.s_start, it.s_end, it.n_start, it.n_end, it.weight
+                    ));
+                }
+            }
+            GeneratorCheckpointKind::Sampled {
+                attempts_done,
+                max_attempts,
+                next_seed,
+                elites,
+            } => {
+                out.push_str(&format!(
+                    "GENSTATE version=1,kind=sampled,fingerprint={},total={},completed={},attempts_done={},max_attempts={},next_seed={},count={}\r\n",
+                    cp.fingerprint,
+                    cp.total_weight,
+                    cp.completed_weight,
+                    attempts_done,
+                    max_attempts,
+                    next_seed,
+                    elites.len(),
+                ));
+                for (lvl, moves, faces, chosen) in elites {
+                    out.push_str(&format!("{lvl},{moves},{faces},"));
+                    for (ci, &p) in chosen.iter().enumerate() {
+                        if ci > 0 {
+                            out.push(';');
+                        }
+                        out.push_str(&p.to_string());
+                    }
+                    out.push_str("\r\n");
+                }
+            }
+        }
+    }
+
     for sol in &puzzle.generated_solutions {
         write_solution_directive(&mut out, "GENERATED", sol, puzzle.pieces.len());
     }
@@ -1126,5 +1362,74 @@ mod tests {
         let parsed = parse_puz_bytes(&encode_cp1252(&text)).expect("reparse failed");
         assert_eq!(parsed.generator_options, Some(opts));
         assert_eq!(parsed.generator_stats, Some(stats));
+    }
+
+    #[test]
+    fn generator_checkpoint_all_kinds_roundtrip() {
+        let cases = vec![
+            GeneratorCheckpoint {
+                fingerprint: 0x1234_5678_9abc_def0,
+                total_weight: 1_000_000_000,
+                completed_weight: 420_000_000,
+                kind: GeneratorCheckpointKind::ExactCover {
+                    items: vec![
+                        ExactCoverWorkItem {
+                            prefix: vec![],
+                            slot_idx: 0,
+                            start_idx: 5,
+                            end_idx: 10,
+                            weight: 300_000_000,
+                        },
+                        ExactCoverWorkItem {
+                            prefix: vec![(0, 3), (2, 17)],
+                            slot_idx: 4,
+                            start_idx: 1,
+                            end_idx: 9,
+                            weight: 280_000_000,
+                        },
+                    ],
+                },
+            },
+            GeneratorCheckpoint {
+                fingerprint: 0xdead_beef_cafe_babe,
+                total_weight: 1_000_000_000,
+                completed_weight: 600_000_000,
+                kind: GeneratorCheckpointKind::FirstMove {
+                    items: vec![FirstMoveWorkItem {
+                        task_idx: 7,
+                        s_start: 12,
+                        s_end: 20,
+                        n_start: 128,
+                        n_end: 256,
+                        weight: 400_000_000,
+                    }],
+                },
+            },
+            GeneratorCheckpoint {
+                fingerprint: 0xfeed_face_0000_0001,
+                total_weight: 500_000,
+                completed_weight: 123_456,
+                kind: GeneratorCheckpointKind::Sampled {
+                    attempts_done: 123_456,
+                    max_attempts: 500_000,
+                    next_seed: 987_654_321,
+                    elites: vec![
+                        (9, 16, 384, vec![1, 5, 12, 0, 44, 7]),
+                        (8, 15, 372, vec![2, 6, 13, 1, 45, 8]),
+                    ],
+                },
+            },
+        ];
+
+        for cp in cases {
+            let mut p = Puzzle::new();
+            p.result = VoxelGrid::new(Int3D::new(2, 2, 2));
+            p.result.set(0, 0, 0, 1);
+            p.generator_state = Some(cp.clone());
+
+            let bytes = serialize_puz_bytes(&p);
+            let reparsed = parse_puz_bytes(&bytes).expect("reparse GENSTATE");
+            assert_eq!(reparsed.generator_state, Some(cp));
+        }
     }
 }

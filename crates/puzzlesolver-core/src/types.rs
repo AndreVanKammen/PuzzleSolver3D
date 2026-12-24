@@ -875,6 +875,8 @@ pub struct Puzzle {
     pub generator_options: Option<crate::generator::GeneratorOptions>,
     /// Optional generator progress and discovery statistics saved to `.puz` as `GENSTATS`.
     pub generator_stats: Option<crate::generator::GeneratorStats>,
+    /// Optional resumable generator checkpoint saved to `.puz` as `GENSTATE`.
+    pub generator_state: Option<crate::generator::GeneratorCheckpoint>,
     pub info: Vec<String>,
     pub solve_log: Vec<String>,
 }
@@ -904,6 +906,7 @@ impl Puzzle {
             generated_solutions: Vec::new(),
             generator_options: None,
             generator_stats: None,
+            generator_state: None,
             info: Vec::new(),
             solve_log: Vec::new(),
         }

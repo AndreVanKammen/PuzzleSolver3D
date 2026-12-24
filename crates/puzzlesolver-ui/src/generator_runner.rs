@@ -1,17 +1,21 @@
+use puzzlesolver_core::{
+    analyze_critical_path, checkpoint_fingerprint, coalesce_exact_cover_items,
+    coalesce_first_move_items, effective_edge_grid, effective_result_grid, refine_to_unique,
+    solution_rank_u64, verify_solution_uniqueness, ExactCoverWorkItem, FirstMoveWorkItem,
+    GeneratorCheckpoint, GeneratorCheckpointKind, GeneratorOptions, GeneratorStats,
+    IncrementalGenerator, Puzzle, PuzzleSolution, RefineOptions, StepStatus, UniquenessReport,
+    CHECKPOINT_TOTAL_WEIGHT,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use puzzlesolver_core::{
-    canonical_move_signature, first_piece_shift_level, solution_quality_key,
-    DEFAULT_UNIQUENESS_MAX_STEPS,
-};
-use puzzlesolver_core::{
-    analyze_critical_path, effective_edge_grid, effective_result_grid, refine_to_unique,
-    verify_solution_uniqueness, GeneratorOptions, GeneratorStats, IncrementalGenerator, Puzzle,
-    PuzzleSolution, RefineOptions, StepStatus, UniquenessReport,
+    canonical_move_signature, solution_quality_key, DEFAULT_UNIQUENESS_MAX_STEPS,
 };
 
 pub struct GeneratorUpdate {
     pub stats: GeneratorStats,
     pub replace_solutions: Option<Vec<PuzzleSolution>>,
+    pub checkpoint: Option<GeneratorCheckpoint>,
+    pub active_threads: usize,
     pub finished: bool,
     pub cancelled: bool,
     pub error: Option<String>,
@@ -32,15 +36,36 @@ struct WorkerMsg {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[inline]
-fn pack_rank(rank: (usize, usize)) -> u64 {
-    ((rank.0 as u64) << 32) | ((rank.1 as u64) & 0xFFFF_FFFF)
+struct WorkPool<T> {
+    queue: std::collections::VecDeque<T>,
+    active_workers: usize,
+    idle_workers: usize,
+    cancelled: bool,
+    saved_from_workers: Vec<T>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[inline]
-fn unpack_rank(v: u64) -> (usize, usize) {
-    ((v >> 32) as usize, (v & 0xFFFF_FFFF) as usize)
+impl<T> WorkPool<T> {
+    fn new(items: Vec<T>) -> Self {
+        Self {
+            queue: items.into(),
+            active_workers: 0,
+            idle_workers: 0,
+            cancelled: false,
+            saved_from_workers: Vec::new(),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum ActivePoolKind {
+    ExactCover(std::sync::Arc<(std::sync::Mutex<WorkPool<ExactCoverWorkItem>>, std::sync::Condvar)>),
+    FirstMove(std::sync::Arc<(std::sync::Mutex<WorkPool<FirstMoveWorkItem>>, std::sync::Condvar)>),
+    Sampled {
+        target_max_attempts: u64,
+        next_seed: std::sync::Arc<std::sync::atomic::AtomicU64>,
+        elites: std::sync::Arc<std::sync::Mutex<Vec<(usize, usize, usize, Vec<usize>)>>>,
+    },
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -75,6 +100,7 @@ fn merge_worker_stats(dst: &mut GeneratorStats, src: &GeneratorStats) {
 #[cfg(not(target_arch = "wasm32"))]
 struct MergedEntry {
     sol: PuzzleSolution,
+    rank: u64,
     piece_key: Option<Vec<u8>>,
     move_key: Option<Vec<u8>>,
 }
@@ -96,12 +122,11 @@ fn merge_worker_solutions(
     }
     let mut changed = false;
     for sol in incoming {
-        let rank = (first_piece_shift_level(&sol), sol.shifts.len());
+        let rank = solution_rank_u64(&sol);
         // Fast-reject before computing expensive canonical dedup keys!
         if dst.len() >= cap {
             if let Some(last) = dst.last() {
-                let last_rank = (first_piece_shift_level(&last.sol), last.sol.shifts.len());
-                if rank <= last_rank {
+                if rank <= last.rank {
                     continue;
                 }
             }
@@ -121,13 +146,13 @@ fn merge_worker_solutions(
                         };
                         dst.remove(dup_idx);
                         let insert_at = dst.partition_point(|e| {
-                            let erank = (first_piece_shift_level(&e.sol), e.sol.shifts.len());
-                            erank > rank || (erank == rank && e.sol.grid.data < sol.grid.data)
+                            e.rank > rank || (e.rank == rank && e.sol.grid.data < sol.grid.data)
                         });
                         dst.insert(
                             insert_at,
                             MergedEntry {
                                 sol,
+                                rank,
                                 piece_key: Some(pk),
                                 move_key: mk,
                             },
@@ -154,13 +179,13 @@ fn merge_worker_solutions(
                     if solution_quality_key(&sol) > solution_quality_key(&dst[dup_idx].sol) {
                         dst.remove(dup_idx);
                         let insert_at = dst.partition_point(|e| {
-                            let erank = (first_piece_shift_level(&e.sol), e.sol.shifts.len());
-                            erank > rank || (erank == rank && e.sol.grid.data < sol.grid.data)
+                            e.rank > rank || (e.rank == rank && e.sol.grid.data < sol.grid.data)
                         });
                         dst.insert(
                             insert_at,
                             MergedEntry {
                                 sol,
+                                rank,
                                 piece_key,
                                 move_key: Some(mk),
                             },
@@ -178,13 +203,13 @@ fn merge_worker_solutions(
         };
 
         let insert_at = dst.partition_point(|e| {
-            let erank = (first_piece_shift_level(&e.sol), e.sol.shifts.len());
-            erank > rank || (erank == rank && e.sol.grid.data < sol.grid.data)
+            e.rank > rank || (e.rank == rank && e.sol.grid.data < sol.grid.data)
         });
         dst.insert(
             insert_at,
             MergedEntry {
                 sol,
+                rank,
                 piece_key,
                 move_key,
             },
@@ -194,9 +219,7 @@ fn merge_worker_solutions(
         }
         if dst.len() >= cap {
             if let Some(last) = dst.last() {
-                let last_rank = (first_piece_shift_level(&last.sol), last.sol.shifts.len());
-                let packed = pack_rank(last_rank);
-                global_min_rank.fetch_max(packed, Ordering::Relaxed);
+                global_min_rank.fetch_max(last.rank, Ordering::Relaxed);
             }
         }
         changed = true;
@@ -205,10 +228,52 @@ fn merge_worker_solutions(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn merge_saved_elites(
+    dst: &mut Vec<(usize, usize, usize, Vec<usize>)>,
+    incoming: Vec<(usize, usize, usize, Vec<usize>)>,
+) {
+    for cand in incoming {
+        if dst.iter().any(|e| e.3 == cand.3) {
+            continue;
+        }
+        dst.push(cand);
+    }
+    dst.sort_by(|a, b| {
+        (b.0, b.1, std::cmp::Reverse(b.2)).cmp(&(a.0, a.1, std::cmp::Reverse(a.2)))
+    });
+    dst.truncate(24);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl GeneratorRunner {
     pub fn start(puzzle: Puzzle, options: GeneratorOptions, max_threads: usize) -> Self {
+        Self::start_inner(puzzle, options, max_threads, None)
+    }
+
+    pub fn resume(
+        puzzle: Puzzle,
+        options: GeneratorOptions,
+        max_threads: usize,
+        prev_stats: GeneratorStats,
+        prev_solutions: Vec<PuzzleSolution>,
+        checkpoint: GeneratorCheckpoint,
+    ) -> Self {
+        Self::start_inner(
+            puzzle,
+            options,
+            max_threads,
+            Some((prev_stats, prev_solutions, checkpoint)),
+        )
+    }
+
+    fn start_inner(
+        puzzle: Puzzle,
+        options: GeneratorOptions,
+        max_threads: usize,
+        resume_state: Option<(GeneratorStats, Vec<PuzzleSolution>, GeneratorCheckpoint)>,
+    ) -> Self {
         use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-        use std::sync::{mpsc, Arc};
+        use std::sync::{mpsc, Arc, Condvar, Mutex};
         use std::time::{Duration, Instant};
 
         let cancel = Arc::new(AtomicBool::new(false));
@@ -219,12 +284,15 @@ impl GeneratorRunner {
             let tx_panic = tx.clone();
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
                 let start = Instant::now();
+                let fp = checkpoint_fingerprint(&puzzle, &options);
                 let mut probe = match IncrementalGenerator::new(&puzzle, options.clone()) {
                     Ok(g) => g.with_cancel(cancel_bg.clone()),
                     Err(err) => {
                         let _ = tx.send(GeneratorUpdate {
                             stats: GeneratorStats::default(),
                             replace_solutions: None,
+                            checkpoint: None,
+                            active_threads: 0,
                             finished: true,
                             cancelled: false,
                             error: Some(err),
@@ -233,43 +301,112 @@ impl GeneratorRunner {
                     }
                 };
 
+                let cap = options.max_saved.max(1);
+                let dedup_piece_sets = options.deduplicate;
+                let diverse_moves_only = options.diverse_moves_only;
+                let global_min_rank = Arc::new(AtomicU64::new(0));
+
+                let mut agg_stats = GeneratorStats {
+                    is_sampled: probe.is_constructive() || probe.is_pattern_hill_climb(),
+                    is_hill_climb: probe.is_hill_climb(),
+                    ..Default::default()
+                };
+                let mut base_elapsed_ms: u64 = 0;
+                let mut agg_solutions: Vec<MergedEntry> = Vec::new();
+                let mut resume_cp: Option<GeneratorCheckpoint> = None;
+
+                if let Some((prev_stats, prev_solutions, cp)) = resume_state {
+                    if cp.fingerprint == fp {
+                        base_elapsed_ms = prev_stats.elapsed_ms;
+                        agg_stats = prev_stats;
+                        agg_stats.is_sampled =
+                            probe.is_constructive() || probe.is_pattern_hill_climb();
+                        agg_stats.is_hill_climb = probe.is_hill_climb();
+                        let _ = merge_worker_solutions(
+                            &mut agg_solutions,
+                            prev_solutions,
+                            cap,
+                            dedup_piece_sets.then_some(&probe),
+                            dedup_piece_sets,
+                            diverse_moves_only,
+                            &global_min_rank,
+                        );
+                        resume_cp = Some(cp);
+                    }
+                }
+
                 let thread_cap = max_threads.clamp(1, 256);
                 let num_workers = std::thread::available_parallelism()
                     .map(|n| n.get().saturating_sub(1).clamp(1, thread_cap))
                     .unwrap_or_else(|_| 4.min(thread_cap));
 
-                // Prepare solid first-move slices if active: keep small exact-dedup searches
-                // (e.g. classic 6-piece burr 314 / 119,979) on 1 thread for exact cross-orbit
-                // counts, and parallelize large solid searches (e.g. 5.5M leaves) across workers!
-                let fm_parallel_slices = if probe.uses_first_move_tasks() && num_workers > 1 {
-                    let (slices, total_leaves) = probe.prepare_first_move_slices();
-                    let keep_single = slices.len() <= 1
-                        || (probe.uses_fast_dedup() && options.deduplicate && total_leaves <= 250_000);
-                    if keep_single {
-                        None
-                    } else {
-                        Some(slices)
-                    }
+                // Prepare solid first-move slices if active (needed for both parallel and checkpointing).
+                let fm_init = if probe.uses_first_move_tasks() {
+                    let (items, total_leaves) = probe.initial_first_move_work_items();
+                    let keep_single = resume_cp.is_none()
+                        && (num_workers <= 1
+                            || items.len() <= 1
+                            || (probe.uses_fast_dedup()
+                                && options.deduplicate
+                                && total_leaves <= 250_000));
+                    Some((items, keep_single))
                 } else {
                     None
                 };
 
-                // Single-threaded path when max_threads == 1, already finished, or small solid
-                // first-move search.
-                if probe.is_finished()
-                    || num_workers <= 1
-                    || (probe.uses_first_move_tasks() && fm_parallel_slices.is_none())
-                {
+                // If probe finished during construction (e.g. 0 overlaps) and no checkpoint is resuming.
+                if probe.is_finished() && resume_cp.is_none() {
+                    agg_stats.elapsed_ms = base_elapsed_ms + start.elapsed().as_millis() as u64;
+                    merge_worker_stats(&mut agg_stats, &probe.stats);
+                    let probe_sols = std::mem::take(&mut probe.solutions);
+                    let _ = merge_worker_solutions(
+                        &mut agg_solutions,
+                        probe_sols,
+                        cap,
+                        dedup_piece_sets.then_some(&probe),
+                        dedup_piece_sets,
+                        diverse_moves_only,
+                        &global_min_rank,
+                    );
+                    agg_stats.progress = 100_000;
+                    let _ = tx.send(GeneratorUpdate {
+                        stats: agg_stats,
+                        replace_solutions: Some(agg_solutions.into_iter().map(|e| e.sol).collect()),
+                        checkpoint: None,
+                        active_threads: 0,
+                        finished: true,
+                        cancelled: false,
+                        error: None,
+                    });
+                    return;
+                }
+
+                // Single-threaded fast path for small exact-dedup solid runs (preserves exact cross-orbit counts).
+                if let Some((_, true)) = fm_init.as_ref() {
+                    probe.raise_min_retain_rank(global_min_rank.load(Ordering::Relaxed));
                     let mut last_send = Instant::now();
                     let mut last_sol_count = 0usize;
                     let mut last_best = (0usize, 0usize);
                     loop {
                         if cancel_bg.load(Ordering::Relaxed) {
+                            let remaining =
+                                coalesce_first_move_items(probe.export_remaining_first_move_work(
+                                    CHECKPOINT_TOTAL_WEIGHT / 2,
+                                ));
+                            let cp = (!remaining.is_empty()).then_some(GeneratorCheckpoint {
+                                fingerprint: fp,
+                                total_weight: CHECKPOINT_TOTAL_WEIGHT,
+                                completed_weight: (probe.stats.progress.max(0) as u64)
+                                    .saturating_mul(CHECKPOINT_TOTAL_WEIGHT / 100_000),
+                                kind: GeneratorCheckpointKind::FirstMove { items: remaining },
+                            });
                             let mut stats = probe.stats.clone();
-                            stats.elapsed_ms = start.elapsed().as_millis() as u64;
+                            stats.elapsed_ms = base_elapsed_ms + start.elapsed().as_millis() as u64;
                             let _ = tx.send(GeneratorUpdate {
                                 stats,
                                 replace_solutions: Some(probe.solutions.clone()),
+                                checkpoint: cp,
+                                active_threads: 0,
                                 finished: true,
                                 cancelled: true,
                                 error: None,
@@ -281,10 +418,12 @@ impl GeneratorRunner {
                         let best = (probe.stats.best_level, probe.stats.best_moves);
                         if status == StepStatus::Finished {
                             let mut stats = probe.stats.clone();
-                            stats.elapsed_ms = start.elapsed().as_millis() as u64;
+                            stats.elapsed_ms = base_elapsed_ms + start.elapsed().as_millis() as u64;
                             let _ = tx.send(GeneratorUpdate {
                                 stats,
                                 replace_solutions: Some(probe.solutions.clone()),
+                                checkpoint: None,
+                                active_threads: 0,
                                 finished: true,
                                 cancelled: false,
                                 error: None,
@@ -297,12 +436,14 @@ impl GeneratorRunner {
                             || best != last_best
                         {
                             let mut stats = probe.stats.clone();
-                            stats.elapsed_ms = start.elapsed().as_millis() as u64;
+                            stats.elapsed_ms = base_elapsed_ms + start.elapsed().as_millis() as u64;
                             last_sol_count = probe.solutions.len();
                             last_best = best;
                             let _ = tx.send(GeneratorUpdate {
                                 stats,
                                 replace_solutions: Some(probe.solutions.clone()),
+                                checkpoint: None,
+                                active_threads: 1,
                                 finished: false,
                                 cancelled: false,
                                 error: None,
@@ -312,318 +453,84 @@ impl GeneratorRunner {
                     }
                 }
 
-                // Multi-threaded parallel execution with bounded backpressure channel and shared
-                // atomic global top-N rank cutoff so RAM stays strictly bounded!
+                // Multi-threaded dynamic work-stealing execution (also handles 1-thread exact resume!).
                 let (w_tx, w_rx) = mpsc::sync_channel::<WorkerMsg>((num_workers * 4).max(16));
-                let global_min_rank = Arc::new(AtomicU64::new(0));
+                let active_threads_atomic = Arc::new(AtomicUsize::new(0));
+                let idle_threads_atomic = Arc::new(AtomicUsize::new(0));
                 let mut handles = Vec::new();
                 let total_progress_units: u64;
+                let mut completed_units: u64 = 0;
+                let active_pool: ActivePoolKind;
 
-                if let Some(slices) = fm_parallel_slices {
-                    let slices = Arc::new(slices);
-                    let total_slices = slices.len();
-                    total_progress_units = total_slices.max(1) as u64;
-                    let active_workers = num_workers.min(total_slices.max(1));
-                    let next_idx = Arc::new(AtomicUsize::new(0));
+                if let Some((init_items, _)) = fm_init {
+                    let items = match resume_cp.take() {
+                        Some(GeneratorCheckpoint {
+                            completed_weight,
+                            kind: GeneratorCheckpointKind::FirstMove { items },
+                            ..
+                        }) => {
+                            completed_units = completed_weight;
+                            items
+                        }
+                        _ => init_items,
+                    };
+                    total_progress_units = CHECKPOINT_TOTAL_WEIGHT;
+                    let pool = Arc::new((Mutex::new(WorkPool::new(items)), Condvar::new()));
+                    active_pool = ActivePoolKind::FirstMove(pool.clone());
 
-                    for _ in 0..active_workers {
+                    for _ in 0..num_workers {
                         let mut worker = probe.clone_fresh_worker();
-                        let slices_w = slices.clone();
-                        let next_w = next_idx.clone();
+                        let pool_w = pool.clone();
                         let wtx = w_tx.clone();
                         let cancel_w = cancel_bg.clone();
                         let min_rank_w = global_min_rank.clone();
+                        let active_w = active_threads_atomic.clone();
+                        let idle_w = idle_threads_atomic.clone();
                         handles.push(std::thread::spawn(move || {
                             let mut last_flush = Instant::now();
                             loop {
-                                if cancel_w.load(Ordering::Relaxed) {
-                                    return;
-                                }
-                                let si = next_w.fetch_add(1, Ordering::Relaxed);
-                                if si >= slices_w.len() {
-                                    return;
-                                }
-                                let (ti, s0, s1) = slices_w[si];
-                                worker.reset_to_first_move_slice(ti, s0, s1);
-                                loop {
-                                    worker.raise_min_retain_rank(unpack_rank(
-                                        min_rank_w.load(Ordering::Relaxed),
-                                    ));
-                                    if cancel_w.load(Ordering::Relaxed) {
-                                        let (stats, solutions) = worker.take_delta_update();
-                                        let _ = wtx.send(WorkerMsg {
-                                            stats,
-                                            solutions,
-                                            progress_units: 0,
-                                        });
-                                        return;
-                                    }
-                                    let status = worker.step_budget(4096);
-                                    if status == StepStatus::Finished {
-                                        break;
-                                    }
-                                    if last_flush.elapsed().as_millis() >= 60 {
-                                        let (stats, solutions) = worker.take_delta_update();
-                                        if wtx
-                                            .send(WorkerMsg {
-                                                stats,
-                                                solutions,
-                                                progress_units: 0,
-                                            })
-                                            .is_err()
-                                        {
+                                let item = {
+                                    let (lock, cvar) = &*pool_w;
+                                    let mut guard = lock.lock().unwrap();
+                                    loop {
+                                        if cancel_w.load(Ordering::Relaxed) || guard.cancelled {
                                             return;
                                         }
-                                        last_flush = Instant::now();
-                                    }
-                                }
-                                let (stats, solutions) = worker.take_delta_update();
-                                if wtx
-                                    .send(WorkerMsg {
-                                        stats,
-                                        solutions,
-                                        progress_units: 1,
-                                    })
-                                    .is_err()
-                                {
-                                    return;
-                                }
-                                last_flush = Instant::now();
-                            }
-                        }));
-                    }
-                } else if probe.is_pattern_hill_climb() {
-                    let total_attempts = probe.constructive_max_attempts().max(1);
-                    total_progress_units = total_attempts;
-                    let base_budget = (total_attempts / num_workers as u64).max(1);
-                    let remainder = total_attempts % num_workers as u64;
-
-                    for wi in 0..num_workers {
-                        let budget = base_budget + u64::from((wi as u64) < remainder);
-                        let seed = options
-                            .seed
-                            .wrapping_add((wi as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-                        let mut gen = probe
-                            .clone_fresh_worker()
-                            .with_hill_climb_budget(seed, budget);
-                        let wtx = w_tx.clone();
-                        let cancel_w = cancel_bg.clone();
-                        let min_rank_w = global_min_rank.clone();
-                        handles.push(std::thread::spawn(move || {
-                            let mut prev_attempts = 0u64;
-                            let mut last_flush = Instant::now();
-                            loop {
-                                gen.raise_min_retain_rank(unpack_rank(
-                                    min_rank_w.load(Ordering::Relaxed),
-                                ));
-                                if cancel_w.load(Ordering::Relaxed) {
-                                    let (stats, solutions) = gen.take_delta_update();
-                                    let cur = gen.constructive_attempts();
-                                    let _ = wtx.send(WorkerMsg {
-                                        stats,
-                                        solutions,
-                                        progress_units: cur.saturating_sub(prev_attempts),
-                                    });
-                                    return;
-                                }
-                                let status = gen.step_budget(2048);
-                                if status == StepStatus::Finished
-                                    || last_flush.elapsed().as_millis() >= 60
-                                {
-                                    let (stats, solutions) = gen.take_delta_update();
-                                    let cur = gen.constructive_attempts();
-                                    let delta = cur.saturating_sub(prev_attempts);
-                                    prev_attempts = cur;
-                                    if wtx
-                                        .send(WorkerMsg {
-                                            stats,
-                                            solutions,
-                                            progress_units: delta,
-                                        })
-                                        .is_err()
-                                    {
-                                        return;
-                                    }
-                                    last_flush = Instant::now();
-                                }
-                                if status == StepStatus::Finished {
-                                    return;
-                                }
-                            }
-                        }));
-                    }
-                } else if probe.is_constructive() {
-                    let total_attempts = probe.constructive_max_attempts().max(1);
-                    total_progress_units = total_attempts;
-                    let base_budget = (total_attempts / num_workers as u64).max(1);
-                    let remainder = total_attempts % num_workers as u64;
-                    let puzzle_arc = Arc::new(puzzle);
-                    let opts_arc = Arc::new(options.clone());
-
-                    for wi in 0..num_workers {
-                        let p = puzzle_arc.clone();
-                        let o = opts_arc.clone();
-                        let wtx = w_tx.clone();
-                        let cancel_w = cancel_bg.clone();
-                        let min_rank_w = global_min_rank.clone();
-                        let budget = base_budget + u64::from((wi as u64) < remainder);
-                        let seed = options
-                            .seed
-                            .wrapping_add((wi as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-                        handles.push(std::thread::spawn(move || {
-                            let Ok(gen) = IncrementalGenerator::new(&p, (*o).clone()) else {
-                                return;
-                            };
-                            let mut gen = gen
-                                .with_cancel(cancel_w.clone())
-                                .with_constructive_budget(seed, budget);
-                            let mut prev_attempts = 0u64;
-                            let mut last_flush = Instant::now();
-                            loop {
-                                gen.raise_min_retain_rank(unpack_rank(
-                                    min_rank_w.load(Ordering::Relaxed),
-                                ));
-                                if cancel_w.load(Ordering::Relaxed) {
-                                    let (stats, solutions) = gen.take_delta_update();
-                                    let cur = gen.constructive_attempts();
-                                    let _ = wtx.send(WorkerMsg {
-                                        stats,
-                                        solutions,
-                                        progress_units: cur.saturating_sub(prev_attempts),
-                                    });
-                                    return;
-                                }
-                                let status = gen.step_budget(32);
-                                if status == StepStatus::Finished
-                                    || last_flush.elapsed().as_millis() >= 60
-                                {
-                                    let (stats, solutions) = gen.take_delta_update();
-                                    let cur = gen.constructive_attempts();
-                                    let delta = cur.saturating_sub(prev_attempts);
-                                    prev_attempts = cur;
-                                    if wtx
-                                        .send(WorkerMsg {
-                                            stats,
-                                            solutions,
-                                            progress_units: delta,
-                                        })
-                                        .is_err()
-                                    {
-                                        return;
-                                    }
-                                    last_flush = Instant::now();
-                                }
-                                if status == StepStatus::Finished {
-                                    return;
-                                }
-                            }
-                        }));
-                    }
-                } else {
-                    let root_count = probe.root_pattern_count();
-                    let use_depth1 = probe.supports_depth1_sharding() && root_count <= 256;
-
-                    if use_depth1 {
-                        let tasks = Arc::new(probe.depth1_tasks());
-                        let total_tasks = tasks.len();
-                        total_progress_units = total_tasks.max(1) as u64;
-                        let active_workers = num_workers.min(total_tasks.max(1));
-                        let next_idx = Arc::new(AtomicUsize::new(0));
-
-                        for _ in 0..active_workers {
-                            let mut worker = probe.clone_fresh_worker();
-                            let tasks_w = tasks.clone();
-                            let next_w = next_idx.clone();
-                            let wtx = w_tx.clone();
-                            let cancel_w = cancel_bg.clone();
-                            let min_rank_w = global_min_rank.clone();
-                            handles.push(std::thread::spawn(move || {
-                                let mut last_flush = Instant::now();
-                                loop {
-                                    if cancel_w.load(Ordering::Relaxed) {
-                                        return;
-                                    }
-                                    let ti = next_w.fetch_add(1, Ordering::Relaxed);
-                                    if ti >= tasks_w.len() {
-                                        return;
-                                    }
-                                    let (r, c) = tasks_w[ti];
-                                    if worker.reset_to_root_child(r, c) {
-                                        loop {
-                                            worker.raise_min_retain_rank(unpack_rank(
-                                                min_rank_w.load(Ordering::Relaxed),
-                                            ));
-                                            if cancel_w.load(Ordering::Relaxed) {
-                                                let (stats, solutions) = worker.take_delta_update();
-                                                let _ = wtx.send(WorkerMsg {
-                                                    stats,
-                                                    solutions,
-                                                    progress_units: 0,
-                                                });
-                                                return;
-                                            }
-                                            let status = worker.step_budget(4096);
-                                            if status == StepStatus::Finished {
-                                                break;
-                                            }
-                                            if last_flush.elapsed().as_millis() >= 60 {
-                                                let (stats, solutions) = worker.take_delta_update();
-                                                if wtx
-                                                    .send(WorkerMsg {
-                                                        stats,
-                                                        solutions,
-                                                        progress_units: 0,
-                                                    })
-                                                    .is_err()
-                                                {
-                                                    return;
-                                                }
-                                                last_flush = Instant::now();
-                                            }
+                                        if let Some(it) = guard.queue.pop_front() {
+                                            guard.active_workers += 1;
+                                            active_w.fetch_add(1, Ordering::Relaxed);
+                                            break it;
                                         }
+                                        if guard.active_workers == 0 {
+                                            cvar.notify_all();
+                                            return;
+                                        }
+                                        guard.idle_workers += 1;
+                                        idle_w.fetch_add(1, Ordering::Relaxed);
+                                        guard = cvar.wait(guard).unwrap();
+                                        guard.idle_workers -= 1;
+                                        idle_w.fetch_sub(1, Ordering::Relaxed);
                                     }
-                                    let (stats, solutions) = worker.take_delta_update();
-                                    if wtx
-                                        .send(WorkerMsg {
-                                            stats,
-                                            solutions,
-                                            progress_units: 1,
-                                        })
-                                        .is_err()
-                                    {
-                                        return;
-                                    }
-                                    last_flush = Instant::now();
-                                }
-                            }));
-                        }
-                    } else {
-                        total_progress_units = root_count.max(1) as u64;
-                        let active_workers = num_workers.min(root_count.max(1));
-                        let next_idx = Arc::new(AtomicUsize::new(0));
+                                };
 
-                        for _ in 0..active_workers {
-                            let mut worker = probe.clone_fresh_worker();
-                            let next_w = next_idx.clone();
-                            let wtx = w_tx.clone();
-                            let cancel_w = cancel_bg.clone();
-                            let min_rank_w = global_min_rank.clone();
-                            handles.push(std::thread::spawn(move || {
-                                let mut last_flush = Instant::now();
-                                loop {
-                                    if cancel_w.load(Ordering::Relaxed) {
-                                        return;
-                                    }
-                                    let r = next_w.fetch_add(1, Ordering::Relaxed);
-                                    if r >= root_count {
-                                        return;
-                                    }
-                                    worker.reset_to_root_range(r, r + 1);
+                                let mut cur_weight = item.weight;
+                                if worker.reset_to_first_move_item(&item) {
                                     loop {
-                                        worker.raise_min_retain_rank(unpack_rank(
+                                        worker.raise_min_retain_rank(
                                             min_rank_w.load(Ordering::Relaxed),
-                                        ));
+                                        );
                                         if cancel_w.load(Ordering::Relaxed) {
+                                            let rem =
+                                                worker.export_remaining_first_move_work(cur_weight);
+                                            {
+                                                let (lock, cvar) = &*pool_w;
+                                                let mut guard = lock.lock().unwrap();
+                                                guard.saved_from_workers.extend(rem);
+                                                guard.active_workers -= 1;
+                                                guard.cancelled = true;
+                                                active_w.fetch_sub(1, Ordering::Relaxed);
+                                                cvar.notify_all();
+                                            }
                                             let (stats, solutions) = worker.take_delta_update();
                                             let _ = wtx.send(WorkerMsg {
                                                 stats,
@@ -632,7 +539,18 @@ impl GeneratorRunner {
                                             });
                                             return;
                                         }
-                                        let status = worker.step_budget(4096);
+                                        if idle_w.load(Ordering::Relaxed) > 0 {
+                                            if let Some((stolen, kept)) =
+                                                worker.try_split_first_move_work(cur_weight)
+                                            {
+                                                cur_weight = kept;
+                                                let (lock, cvar) = &*pool_w;
+                                                let mut guard = lock.lock().unwrap();
+                                                guard.queue.push_back(stolen);
+                                                cvar.notify_one();
+                                            }
+                                        }
+                                        let status = worker.step_budget(2048);
                                         if status == StepStatus::Finished {
                                             break;
                                         }
@@ -646,51 +564,374 @@ impl GeneratorRunner {
                                                 })
                                                 .is_err()
                                             {
+                                                let (lock, cvar) = &*pool_w;
+                                                let mut guard = lock.lock().unwrap();
+                                                guard.active_workers -= 1;
+                                                active_w.fetch_sub(1, Ordering::Relaxed);
+                                                cvar.notify_all();
                                                 return;
                                             }
                                             last_flush = Instant::now();
                                         }
                                     }
-                                    let (stats, solutions) = worker.take_delta_update();
-                                    if wtx
-                                        .send(WorkerMsg {
-                                            stats,
-                                            solutions,
-                                            progress_units: 1,
-                                        })
-                                        .is_err()
-                                    {
-                                        return;
-                                    }
-                                    last_flush = Instant::now();
                                 }
+
+                                {
+                                    let (lock, cvar) = &*pool_w;
+                                    let mut guard = lock.lock().unwrap();
+                                    guard.active_workers -= 1;
+                                    active_w.fetch_sub(1, Ordering::Relaxed);
+                                    if guard.active_workers == 0 && guard.queue.is_empty() {
+                                        cvar.notify_all();
+                                    }
+                                }
+                                let (stats, solutions) = worker.take_delta_update();
+                                if wtx
+                                    .send(WorkerMsg {
+                                        stats,
+                                        solutions,
+                                        progress_units: cur_weight,
+                                    })
+                                    .is_err()
+                                {
+                                    return;
+                                }
+                                last_flush = Instant::now();
+                            }
+                        }));
+                    }
+                } else if probe.is_pattern_hill_climb() || probe.is_constructive() {
+                    let is_pattern_hc = probe.is_pattern_hill_climb();
+                    let (attempts_done_base, saved_seed, saved_elites) = match resume_cp.take() {
+                        Some(GeneratorCheckpoint {
+                            kind:
+                                GeneratorCheckpointKind::Sampled {
+                                    attempts_done,
+                                    next_seed,
+                                    elites,
+                                    ..
+                                },
+                            ..
+                        }) => (attempts_done, next_seed, elites),
+                        _ => (0, options.seed, Vec::new()),
+                    };
+                    let target_max = options.max_sample_attempts.max(1);
+                    let remaining_total = target_max.saturating_sub(attempts_done_base);
+                    total_progress_units = target_max;
+                    completed_units = attempts_done_base;
+
+                    let rem_attempts = Arc::new(AtomicU64::new(remaining_total));
+                    let next_seed_val = saved_seed
+                        .wrapping_add((num_workers as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+                    let seed_counter = Arc::new(AtomicU64::new(next_seed_val));
+                    let shared_elites = Arc::new(Mutex::new(saved_elites.clone()));
+                    active_pool = ActivePoolKind::Sampled {
+                        target_max_attempts: target_max,
+                        next_seed: seed_counter.clone(),
+                        elites: shared_elites.clone(),
+                    };
+
+                    if remaining_total > 0 {
+                        let puzzle_arc = (!is_pattern_hc).then(|| Arc::new(puzzle));
+                        let opts_arc = (!is_pattern_hc).then(|| Arc::new(options.clone()));
+                        let chunk_size: u64 = if is_pattern_hc { 4_096 } else { 1_024 };
+
+                        for wi in 0..num_workers {
+                            let wtx = w_tx.clone();
+                            let cancel_w = cancel_bg.clone();
+                            let min_rank_w = global_min_rank.clone();
+                            let rem_w = rem_attempts.clone();
+                            let elites_w = shared_elites.clone();
+                            let active_w = active_threads_atomic.clone();
+                            let init_elites = saved_elites.clone();
+                            let worker_seed = saved_seed
+                                .wrapping_add((wi as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+
+                            let mut pattern_worker =
+                                is_pattern_hc.then(|| probe.clone_fresh_worker());
+                            let p_arc = puzzle_arc.clone();
+                            let o_arc = opts_arc.clone();
+
+                            handles.push(std::thread::spawn(move || {
+                                active_w.fetch_add(1, Ordering::Relaxed);
+                                let mut gen = if let Some(mut w) = pattern_worker.take() {
+                                    w = w.with_hill_climb_budget(worker_seed, 1);
+                                    if !init_elites.is_empty() {
+                                        w.seed_hill_climb_elites(&init_elites);
+                                    }
+                                    w
+                                } else {
+                                    let p = p_arc.unwrap();
+                                    let o = o_arc.unwrap();
+                                    let Ok(g) = IncrementalGenerator::new(&p, (*o).clone()) else {
+                                        active_w.fetch_sub(1, Ordering::Relaxed);
+                                        return;
+                                    };
+                                    g.with_cancel(cancel_w.clone())
+                                        .with_constructive_budget(worker_seed, 1)
+                                };
+
+                                let mut last_flush = Instant::now();
+                                let mut total_budget_claimed = 0u64;
+                                let mut prev_attempts = 0u64;
+
+                                loop {
+                                    if cancel_w.load(Ordering::Relaxed) {
+                                        break;
+                                    }
+                                    // Dynamically claim chunks from shared atomic counter so all
+                                    // threads stay 100% busy right up to the final attempts!
+                                    let claimed = {
+                                        let mut cur = rem_w.load(Ordering::Relaxed);
+                                        loop {
+                                            if cur == 0 {
+                                                break 0;
+                                            }
+                                            let take = cur.min(chunk_size);
+                                            match rem_w.compare_exchange_weak(
+                                                cur,
+                                                cur - take,
+                                                Ordering::Relaxed,
+                                                Ordering::Relaxed,
+                                            ) {
+                                                Ok(_) => break take,
+                                                Err(actual) => cur = actual,
+                                            }
+                                        }
+                                    };
+                                    if claimed == 0 {
+                                        break;
+                                    }
+                                    total_budget_claimed += claimed;
+                                    gen.extend_sample_budget(total_budget_claimed);
+
+                                    let step_sz = if is_pattern_hc { 1024 } else { 64 };
+                                    loop {
+                                        gen.raise_min_retain_rank(
+                                            min_rank_w.load(Ordering::Relaxed),
+                                        );
+                                        if cancel_w.load(Ordering::Relaxed) {
+                                            break;
+                                        }
+                                        let status = gen.step_budget(step_sz);
+                                        if last_flush.elapsed().as_millis() >= 60 {
+                                            let (stats, solutions) = gen.take_delta_update();
+                                            let cur = gen.constructive_attempts();
+                                            let delta = cur.saturating_sub(prev_attempts);
+                                            prev_attempts = cur;
+                                            if wtx
+                                                .send(WorkerMsg {
+                                                    stats,
+                                                    solutions,
+                                                    progress_units: delta,
+                                                })
+                                                .is_err()
+                                            {
+                                                active_w.fetch_sub(1, Ordering::Relaxed);
+                                                return;
+                                            }
+                                            last_flush = Instant::now();
+                                        }
+                                        if status == StepStatus::Finished {
+                                            break;
+                                        }
+                                    }
+                                }
+                                // Final flush on completion or cancellation.
+                                let (stats, solutions) = gen.take_delta_update();
+                                let cur = gen.constructive_attempts();
+                                let delta = cur.saturating_sub(prev_attempts);
+                                if stats.checked > 0
+                                    || stats.pruned > 0
+                                    || !solutions.is_empty()
+                                    || delta > 0
+                                {
+                                    let _ = wtx.send(WorkerMsg {
+                                        stats,
+                                        solutions,
+                                        progress_units: delta,
+                                    });
+                                }
+                                if is_pattern_hc {
+                                    let mut eg = elites_w.lock().unwrap();
+                                    merge_saved_elites(&mut eg, gen.export_hill_climb_elites());
+                                }
+                                active_w.fetch_sub(1, Ordering::Relaxed);
                             }));
                         }
+                    }
+                } else {
+                    // General exact-cover (`u64` or `multi`) with dynamic DFS subtree splitting!
+                    let items = match resume_cp.take() {
+                        Some(GeneratorCheckpoint {
+                            completed_weight,
+                            kind: GeneratorCheckpointKind::ExactCover { items },
+                            ..
+                        }) => {
+                            completed_units = completed_weight;
+                            items
+                        }
+                        _ => probe.initial_exact_cover_work_items(),
+                    };
+                    total_progress_units = CHECKPOINT_TOTAL_WEIGHT;
+                    let pool = Arc::new((Mutex::new(WorkPool::new(items)), Condvar::new()));
+                    active_pool = ActivePoolKind::ExactCover(pool.clone());
+
+                    for _ in 0..num_workers {
+                        let mut worker = probe.clone_fresh_worker();
+                        let pool_w = pool.clone();
+                        let wtx = w_tx.clone();
+                        let cancel_w = cancel_bg.clone();
+                        let min_rank_w = global_min_rank.clone();
+                        let active_w = active_threads_atomic.clone();
+                        let idle_w = idle_threads_atomic.clone();
+                        handles.push(std::thread::spawn(move || {
+                            let mut last_flush = Instant::now();
+                            loop {
+                                let item = {
+                                    let (lock, cvar) = &*pool_w;
+                                    let mut guard = lock.lock().unwrap();
+                                    loop {
+                                        if cancel_w.load(Ordering::Relaxed) || guard.cancelled {
+                                            return;
+                                        }
+                                        if let Some(it) = guard.queue.pop_front() {
+                                            guard.active_workers += 1;
+                                            active_w.fetch_add(1, Ordering::Relaxed);
+                                            break it;
+                                        }
+                                        if guard.active_workers == 0 {
+                                            cvar.notify_all();
+                                            return;
+                                        }
+                                        guard.idle_workers += 1;
+                                        idle_w.fetch_add(1, Ordering::Relaxed);
+                                        guard = cvar.wait(guard).unwrap();
+                                        guard.idle_workers -= 1;
+                                        idle_w.fetch_sub(1, Ordering::Relaxed);
+                                    }
+                                };
+
+                                let mut cur_weight = item.weight;
+                                if worker.reset_to_exact_cover_item(&item) {
+                                    loop {
+                                        worker.raise_min_retain_rank(
+                                            min_rank_w.load(Ordering::Relaxed),
+                                        );
+                                        if cancel_w.load(Ordering::Relaxed) {
+                                            let rem = worker
+                                                .export_remaining_exact_cover_work(cur_weight);
+                                            {
+                                                let (lock, cvar) = &*pool_w;
+                                                let mut guard = lock.lock().unwrap();
+                                                guard.saved_from_workers.extend(rem);
+                                                guard.active_workers -= 1;
+                                                guard.cancelled = true;
+                                                active_w.fetch_sub(1, Ordering::Relaxed);
+                                                cvar.notify_all();
+                                            }
+                                            let (stats, solutions) = worker.take_delta_update();
+                                            let _ = wtx.send(WorkerMsg {
+                                                stats,
+                                                solutions,
+                                                progress_units: 0,
+                                            });
+                                            return;
+                                        }
+                                        // Dynamic work-stealing: whenever any sibling thread is
+                                        // waiting idle, split our shallowest DFS subtree in half
+                                        // and wake an idle thread!
+                                        if idle_w.load(Ordering::Relaxed) > 0 {
+                                            if let Some((stolen, kept)) =
+                                                worker.try_split_exact_cover_work(cur_weight)
+                                            {
+                                                cur_weight = kept;
+                                                let (lock, cvar) = &*pool_w;
+                                                let mut guard = lock.lock().unwrap();
+                                                guard.queue.push_back(stolen);
+                                                cvar.notify_one();
+                                            }
+                                        }
+                                        let status = worker.step_budget(2048);
+                                        if status == StepStatus::Finished {
+                                            break;
+                                        }
+                                        if last_flush.elapsed().as_millis() >= 60 {
+                                            let (stats, solutions) = worker.take_delta_update();
+                                            if wtx
+                                                .send(WorkerMsg {
+                                                    stats,
+                                                    solutions,
+                                                    progress_units: 0,
+                                                })
+                                                .is_err()
+                                            {
+                                                let (lock, cvar) = &*pool_w;
+                                                let mut guard = lock.lock().unwrap();
+                                                guard.active_workers -= 1;
+                                                active_w.fetch_sub(1, Ordering::Relaxed);
+                                                cvar.notify_all();
+                                                return;
+                                            }
+                                            last_flush = Instant::now();
+                                        }
+                                    }
+                                }
+
+                                {
+                                    let (lock, cvar) = &*pool_w;
+                                    let mut guard = lock.lock().unwrap();
+                                    guard.active_workers -= 1;
+                                    active_w.fetch_sub(1, Ordering::Relaxed);
+                                    if guard.active_workers == 0 && guard.queue.is_empty() {
+                                        cvar.notify_all();
+                                    }
+                                }
+                                let (stats, solutions) = worker.take_delta_update();
+                                if wtx
+                                    .send(WorkerMsg {
+                                        stats,
+                                        solutions,
+                                        progress_units: cur_weight,
+                                    })
+                                    .is_err()
+                                {
+                                    return;
+                                }
+                                last_flush = Instant::now();
+                            }
+                        }));
                     }
                 }
                 drop(w_tx);
 
-                let cap = options.max_saved.max(1);
-                // Always enforce 48-symmetry piece-set deduplication across workers when
-                // `options.deduplicate` is enabled, AND additionally enforce `diverse_moves_only`
-                // on top (never replacing piece-set dedup).
-                let dedup_piece_sets = options.deduplicate;
-                let diverse_moves_only = options.diverse_moves_only;
-                let mut agg_stats = GeneratorStats {
-                    is_sampled: probe.is_constructive() || probe.is_pattern_hill_climb(),
-                    is_hill_climb: probe.is_hill_climb(),
-                    ..Default::default()
-                };
-                let mut agg_solutions: Vec<MergedEntry> = Vec::new();
-                let mut completed_units: u64 = 0;
                 let mut dirty_solutions = false;
                 let mut last_send = Instant::now();
 
                 loop {
+                    // Wake any idle workers immediately if cancel was signaled from UI thread.
+                    if cancel_bg.load(Ordering::Relaxed) {
+                        match &active_pool {
+                            ActivePoolKind::ExactCover(p) => {
+                                let (lock, cvar) = &**p;
+                                let mut g = lock.lock().unwrap();
+                                g.cancelled = true;
+                                cvar.notify_all();
+                            }
+                            ActivePoolKind::FirstMove(p) => {
+                                let (lock, cvar) = &**p;
+                                let mut g = lock.lock().unwrap();
+                                g.cancelled = true;
+                                cvar.notify_all();
+                            }
+                            ActivePoolKind::Sampled { .. } => {}
+                        }
+                    }
+
                     match w_rx.recv_timeout(Duration::from_millis(60)) {
                         Ok(msg) => {
                             merge_worker_stats(&mut agg_stats, &msg.stats);
-                            completed_units += msg.progress_units;
+                            completed_units = completed_units.saturating_add(msg.progress_units);
                             if merge_worker_solutions(
                                 &mut agg_solutions,
                                 msg.solutions,
@@ -708,7 +949,8 @@ impl GeneratorRunner {
                                     Ok(more) => {
                                         drained += 1;
                                         merge_worker_stats(&mut agg_stats, &more.stats);
-                                        completed_units += more.progress_units;
+                                        completed_units =
+                                            completed_units.saturating_add(more.progress_units);
                                         if merge_worker_solutions(
                                             &mut agg_solutions,
                                             more.solutions,
@@ -730,7 +972,7 @@ impl GeneratorRunner {
                     }
 
                     if last_send.elapsed().as_millis() >= 80 || dirty_solutions {
-                        agg_stats.elapsed_ms = start.elapsed().as_millis() as u64;
+                        agg_stats.elapsed_ms = base_elapsed_ms + start.elapsed().as_millis() as u64;
                         let prog = (completed_units as f64 / total_progress_units.max(1) as f64)
                             * 100_000.0;
                         agg_stats.progress = prog.clamp(0.0, 99_999.0) as i32;
@@ -743,6 +985,8 @@ impl GeneratorRunner {
                         let _ = tx.send(GeneratorUpdate {
                             stats: agg_stats.clone(),
                             replace_solutions,
+                            checkpoint: None,
+                            active_threads: active_threads_atomic.load(Ordering::Relaxed),
                             finished: false,
                             cancelled: false,
                             error: None,
@@ -755,13 +999,84 @@ impl GeneratorRunner {
                     let _ = h.join();
                 }
                 let was_cancelled = cancel_bg.load(Ordering::Relaxed);
-                agg_stats.elapsed_ms = start.elapsed().as_millis() as u64;
+                agg_stats.elapsed_ms = base_elapsed_ms + start.elapsed().as_millis() as u64;
+
+                // Build resumable checkpoint when cancelled (or for Sampled/HillClimb so the user
+                // can raise `max_sample_attempts` and continue with saved elites!).
+                let checkpoint = match active_pool {
+                    ActivePoolKind::ExactCover(p) => {
+                        if was_cancelled {
+                            let (lock, _) = &*p;
+                            let mut guard = lock.lock().unwrap();
+                            let mut rem: Vec<ExactCoverWorkItem> =
+                                guard.queue.drain(..).collect();
+                            rem.append(&mut guard.saved_from_workers);
+                            let items = coalesce_exact_cover_items(rem);
+                            (!items.is_empty()).then_some(GeneratorCheckpoint {
+                                fingerprint: fp,
+                                total_weight: CHECKPOINT_TOTAL_WEIGHT,
+                                completed_weight: completed_units.min(CHECKPOINT_TOTAL_WEIGHT),
+                                kind: GeneratorCheckpointKind::ExactCover { items },
+                            })
+                        } else {
+                            None
+                        }
+                    }
+                    ActivePoolKind::FirstMove(p) => {
+                        if was_cancelled {
+                            let (lock, _) = &*p;
+                            let mut guard = lock.lock().unwrap();
+                            let mut rem: Vec<FirstMoveWorkItem> =
+                                guard.queue.drain(..).collect();
+                            rem.append(&mut guard.saved_from_workers);
+                            let items = coalesce_first_move_items(rem);
+                            (!items.is_empty()).then_some(GeneratorCheckpoint {
+                                fingerprint: fp,
+                                total_weight: CHECKPOINT_TOTAL_WEIGHT,
+                                completed_weight: completed_units.min(CHECKPOINT_TOTAL_WEIGHT),
+                                kind: GeneratorCheckpointKind::FirstMove { items },
+                            })
+                        } else {
+                            None
+                        }
+                    }
+                    ActivePoolKind::Sampled {
+                        target_max_attempts,
+                        next_seed,
+                        elites,
+                    } => {
+                        let done = completed_units;
+                        if was_cancelled || done < target_max_attempts {
+                            let saved_elites = elites.lock().unwrap().clone();
+                            Some(GeneratorCheckpoint {
+                                fingerprint: fp,
+                                total_weight: target_max_attempts,
+                                completed_weight: done.min(target_max_attempts),
+                                kind: GeneratorCheckpointKind::Sampled {
+                                    attempts_done: done,
+                                    max_attempts: target_max_attempts,
+                                    next_seed: next_seed.load(Ordering::Relaxed),
+                                    elites: saved_elites,
+                                },
+                            })
+                        } else {
+                            None
+                        }
+                    }
+                };
+
                 if !was_cancelled {
                     agg_stats.progress = 100_000;
+                } else {
+                    let prog =
+                        (completed_units as f64 / total_progress_units.max(1) as f64) * 100_000.0;
+                    agg_stats.progress = prog.clamp(0.0, 99_999.0) as i32;
                 }
                 let _ = tx.send(GeneratorUpdate {
                     stats: agg_stats,
                     replace_solutions: Some(agg_solutions.into_iter().map(|e| e.sol).collect()),
+                    checkpoint,
+                    active_threads: 0,
                     finished: true,
                     cancelled: was_cancelled,
                     error: None,
@@ -772,6 +1087,8 @@ impl GeneratorRunner {
                 let _ = tx_panic.send(GeneratorUpdate {
                     stats: GeneratorStats::default(),
                     replace_solutions: None,
+                    checkpoint: None,
+                    active_threads: 0,
                     finished: true,
                     cancelled: false,
                     error: Some("Generator thread encountered an internal error.".to_string()),
@@ -812,6 +1129,8 @@ impl GeneratorRunner {
                         out.push(GeneratorUpdate {
                             stats: GeneratorStats::default(),
                             replace_solutions: None,
+                            checkpoint: None,
+                            active_threads: 0,
                             finished: true,
                             cancelled: false,
                             error: Some("Generator stopped unexpectedly.".to_string()),
@@ -826,8 +1145,33 @@ impl GeneratorRunner {
 }
 
 #[cfg(target_arch = "wasm32")]
+enum WasmQueue {
+    None,
+    ExactCover {
+        items: std::collections::VecDeque<ExactCoverWorkItem>,
+        cur_weight: u64,
+    },
+    FirstMove {
+        items: std::collections::VecDeque<FirstMoveWorkItem>,
+        cur_weight: u64,
+    },
+    Sampled {
+        attempts_done_base: u64,
+        target_max: u64,
+        next_seed: u64,
+    },
+}
+
+#[cfg(target_arch = "wasm32")]
 pub struct GeneratorRunner {
     gen: Option<IncrementalGenerator>,
+    fingerprint: u64,
+    queue: WasmQueue,
+    total_weight: u64,
+    completed_weight: u64,
+    agg_stats: GeneratorStats,
+    agg_solutions: Vec<PuzzleSolution>,
+    cap: usize,
     running: bool,
     pending_error: Option<String>,
     cancelled: bool,
@@ -836,11 +1180,164 @@ pub struct GeneratorRunner {
 #[cfg(target_arch = "wasm32")]
 impl GeneratorRunner {
     pub fn start(puzzle: Puzzle, options: GeneratorOptions, _max_threads: usize) -> Self {
-        match IncrementalGenerator::new(&puzzle, options) {
-            Ok(g) => {
-                let finished = g.is_finished();
+        Self::start_inner(puzzle, options, None)
+    }
+
+    pub fn resume(
+        puzzle: Puzzle,
+        options: GeneratorOptions,
+        _max_threads: usize,
+        prev_stats: GeneratorStats,
+        prev_solutions: Vec<PuzzleSolution>,
+        checkpoint: GeneratorCheckpoint,
+    ) -> Self {
+        Self::start_inner(puzzle, options, Some((prev_stats, prev_solutions, checkpoint)))
+    }
+
+    fn start_inner(
+        puzzle: Puzzle,
+        options: GeneratorOptions,
+        resume_state: Option<(GeneratorStats, Vec<PuzzleSolution>, GeneratorCheckpoint)>,
+    ) -> Self {
+        let fp = checkpoint_fingerprint(&puzzle, &options);
+        let cap = options.max_saved.max(1);
+        match IncrementalGenerator::new(&puzzle, options.clone()) {
+            Ok(mut g) => {
+                let mut agg_stats = GeneratorStats {
+                    is_sampled: g.is_constructive() || g.is_pattern_hill_climb(),
+                    is_hill_climb: g.is_hill_climb(),
+                    ..Default::default()
+                };
+                let mut agg_solutions = Vec::new();
+                let mut total_weight = CHECKPOINT_TOTAL_WEIGHT;
+                let mut completed_weight = 0u64;
+                let mut queue = WasmQueue::None;
+
+                if let Some((prev_stats, prev_solutions, cp)) = resume_state {
+                    if cp.fingerprint == fp {
+                        agg_stats = prev_stats;
+                        agg_solutions = prev_solutions;
+                        total_weight = cp.total_weight.max(1);
+                        completed_weight = cp.completed_weight;
+                        match cp.kind {
+                            GeneratorCheckpointKind::ExactCover { items } => {
+                                let mut q: std::collections::VecDeque<_> = items.into();
+                                let mut cur_weight = 0;
+                                while let Some(it) = q.pop_front() {
+                                    if g.reset_to_exact_cover_item(&it) {
+                                        cur_weight = it.weight;
+                                        break;
+                                    }
+                                    completed_weight = completed_weight.saturating_add(it.weight);
+                                }
+                                queue = WasmQueue::ExactCover {
+                                    items: q,
+                                    cur_weight,
+                                };
+                            }
+                            GeneratorCheckpointKind::FirstMove { items } => {
+                                let _ = g.prepare_first_move_slices();
+                                let mut q: std::collections::VecDeque<_> = items.into();
+                                let mut cur_weight = 0;
+                                while let Some(it) = q.pop_front() {
+                                    if g.reset_to_first_move_item(&it) {
+                                        cur_weight = it.weight;
+                                        break;
+                                    }
+                                    completed_weight = completed_weight.saturating_add(it.weight);
+                                }
+                                queue = WasmQueue::FirstMove {
+                                    items: q,
+                                    cur_weight,
+                                };
+                            }
+                            GeneratorCheckpointKind::Sampled {
+                                attempts_done,
+                                next_seed,
+                                elites,
+                                ..
+                            } => {
+                                let target_max = options.max_sample_attempts.max(1);
+                                let rem = target_max.saturating_sub(attempts_done);
+                                total_weight = target_max;
+                                completed_weight = attempts_done;
+                                if g.is_pattern_hill_climb() {
+                                    g = g.with_hill_climb_budget(next_seed, rem.max(1));
+                                    g.seed_hill_climb_elites(&elites);
+                                } else if g.is_constructive() {
+                                    g = g.with_constructive_budget(next_seed, rem.max(1));
+                                }
+                                if rem == 0 {
+                                    g.extend_sample_budget(0);
+                                }
+                                queue = WasmQueue::Sampled {
+                                    attempts_done_base: attempts_done,
+                                    target_max,
+                                    next_seed: next_seed.wrapping_add(0x9e37_79b9_7f4a_7c15),
+                                };
+                            }
+                        }
+                    }
+                } else if g.is_pattern_hill_climb() || g.is_constructive() {
+                    let target_max = options.max_sample_attempts.max(1);
+                    total_weight = target_max;
+                    queue = WasmQueue::Sampled {
+                        attempts_done_base: 0,
+                        target_max,
+                        next_seed: options.seed.wrapping_add(0x9e37_79b9_7f4a_7c15),
+                    };
+                } else if g.uses_first_move_tasks() {
+                    let (items, _) = g.initial_first_move_work_items();
+                    let mut q: std::collections::VecDeque<_> = items.into();
+                    let mut cur_weight = 0;
+                    while let Some(it) = q.pop_front() {
+                        if g.reset_to_first_move_item(&it) {
+                            cur_weight = it.weight;
+                            break;
+                        }
+                        completed_weight = completed_weight.saturating_add(it.weight);
+                    }
+                    queue = WasmQueue::FirstMove {
+                        items: q,
+                        cur_weight,
+                    };
+                } else if !g.is_finished() {
+                    let items = g.initial_exact_cover_work_items();
+                    let mut q: std::collections::VecDeque<_> = items.into();
+                    let mut cur_weight = 0;
+                    while let Some(it) = q.pop_front() {
+                        if g.reset_to_exact_cover_item(&it) {
+                            cur_weight = it.weight;
+                            break;
+                        }
+                        completed_weight = completed_weight.saturating_add(it.weight);
+                    }
+                    queue = WasmQueue::ExactCover {
+                        items: q,
+                        cur_weight,
+                    };
+                }
+
+                if agg_solutions.len() >= cap {
+                    if let Some(last) = agg_solutions.last() {
+                        g.raise_min_retain_rank(solution_rank_u64(last));
+                    }
+                }
+                let finished = g.is_finished()
+                    && match &queue {
+                        WasmQueue::ExactCover { items, .. } => items.is_empty(),
+                        WasmQueue::FirstMove { items, .. } => items.is_empty(),
+                        _ => true,
+                    };
                 Self {
                     gen: Some(g),
+                    fingerprint: fp,
+                    queue,
+                    total_weight,
+                    completed_weight,
+                    agg_stats,
+                    agg_solutions,
+                    cap,
                     running: !finished,
                     pending_error: None,
                     cancelled: false,
@@ -848,6 +1345,13 @@ impl GeneratorRunner {
             }
             Err(err) => Self {
                 gen: None,
+                fingerprint: fp,
+                queue: WasmQueue::None,
+                total_weight: 1,
+                completed_weight: 0,
+                agg_stats: GeneratorStats::default(),
+                agg_solutions: Vec::new(),
+                cap,
                 running: true,
                 pending_error: Some(err),
                 cancelled: false,
@@ -863,12 +1367,61 @@ impl GeneratorRunner {
         self.running
     }
 
+    fn merge_delta_wasm(&mut self, delta: GeneratorStats, sols: Vec<PuzzleSolution>) {
+        self.agg_stats.checked += delta.checked;
+        self.agg_stats.pruned += delta.pruned;
+        self.agg_stats.valid_connected += delta.valid_connected;
+        self.agg_stats.valid_disassemblable += delta.valid_disassemblable;
+        self.agg_stats.unique_disassemblable += delta.unique_disassemblable;
+        self.agg_stats.duplicates_skipped += delta.duplicates_skipped;
+        self.agg_stats.uniqueness_checked += delta.uniqueness_checked;
+        self.agg_stats.uniqueness_rejected += delta.uniqueness_rejected;
+        self.agg_stats.unique_verified += delta.unique_verified;
+        self.agg_stats.uniqueness_refined += delta.uniqueness_refined;
+        if delta.best_level > self.agg_stats.best_level
+            || (delta.best_level == self.agg_stats.best_level
+                && delta.best_moves > self.agg_stats.best_moves)
+        {
+            self.agg_stats.best_level = delta.best_level;
+            self.agg_stats.best_split_pieces = delta.best_split_pieces;
+            self.agg_stats.best_moves = delta.best_moves;
+        } else if delta.best_moves > self.agg_stats.best_moves {
+            self.agg_stats.best_moves = delta.best_moves;
+        }
+        for i in 0..16 {
+            self.agg_stats.level_counts[i] += delta.level_counts[i];
+        }
+        for i in 0..33 {
+            self.agg_stats.hole_counts[i] += delta.hole_counts[i];
+        }
+        if !sols.is_empty() {
+            for s in sols {
+                let rank = solution_rank_u64(&s);
+                let pos = self.agg_solutions.partition_point(|e| {
+                    let er = solution_rank_u64(e);
+                    er > rank || (er == rank && e.grid.data < s.grid.data)
+                });
+                self.agg_solutions.insert(pos, s);
+            }
+            if self.agg_solutions.len() > self.cap {
+                self.agg_solutions.truncate(self.cap);
+            }
+            if self.agg_solutions.len() >= self.cap {
+                if let (Some(g), Some(last)) = (self.gen.as_mut(), self.agg_solutions.last()) {
+                    g.raise_min_retain_rank(solution_rank_u64(last));
+                }
+            }
+        }
+    }
+
     pub fn poll(&mut self) -> Vec<GeneratorUpdate> {
         if let Some(err) = self.pending_error.take() {
             self.running = false;
             return vec![GeneratorUpdate {
                 stats: GeneratorStats::default(),
                 replace_solutions: None,
+                checkpoint: None,
+                active_threads: 0,
                 finished: true,
                 cancelled: false,
                 error: Some(err),
@@ -877,33 +1430,132 @@ impl GeneratorRunner {
         if !self.running {
             return Vec::new();
         }
-        let Some(ref mut gen) = self.gen else {
+        if self.gen.is_none() {
             self.running = false;
             return Vec::new();
-        };
+        }
 
         if self.cancelled {
-            let stats = gen.stats.clone();
+            let (delta, sols) = self.gen.as_mut().unwrap().take_delta_update();
+            self.merge_delta_wasm(delta, sols);
+            let gen = self.gen.as_ref().unwrap();
+            let cp = match &mut self.queue {
+                WasmQueue::ExactCover { items, cur_weight } => {
+                    let mut rem: Vec<_> = items.drain(..).collect();
+                    rem.extend(gen.export_remaining_exact_cover_work(*cur_weight));
+                    let coalesced = coalesce_exact_cover_items(rem);
+                    (!coalesced.is_empty()).then_some(GeneratorCheckpoint {
+                        fingerprint: self.fingerprint,
+                        total_weight: self.total_weight,
+                        completed_weight: self.completed_weight.min(self.total_weight),
+                        kind: GeneratorCheckpointKind::ExactCover { items: coalesced },
+                    })
+                }
+                WasmQueue::FirstMove { items, cur_weight } => {
+                    let mut rem: Vec<_> = items.drain(..).collect();
+                    rem.extend(gen.export_remaining_first_move_work(*cur_weight));
+                    let coalesced = coalesce_first_move_items(rem);
+                    (!coalesced.is_empty()).then_some(GeneratorCheckpoint {
+                        fingerprint: self.fingerprint,
+                        total_weight: self.total_weight,
+                        completed_weight: self.completed_weight.min(self.total_weight),
+                        kind: GeneratorCheckpointKind::FirstMove { items: coalesced },
+                    })
+                }
+                WasmQueue::Sampled {
+                    attempts_done_base,
+                    target_max,
+                    next_seed,
+                } => {
+                    let done = attempts_done_base.saturating_add(gen.constructive_attempts());
+                    Some(GeneratorCheckpoint {
+                        fingerprint: self.fingerprint,
+                        total_weight: *target_max,
+                        completed_weight: done.min(*target_max),
+                        kind: GeneratorCheckpointKind::Sampled {
+                            attempts_done: done,
+                            max_attempts: *target_max,
+                            next_seed: *next_seed,
+                            elites: gen.export_hill_climb_elites(),
+                        },
+                    })
+                }
+                WasmQueue::None => None,
+            };
             self.running = false;
             return vec![GeneratorUpdate {
-                stats,
-                replace_solutions: Some(gen.solutions.clone()),
+                stats: self.agg_stats.clone(),
+                replace_solutions: Some(self.agg_solutions.clone()),
+                checkpoint: cp,
+                active_threads: 0,
                 finished: true,
                 cancelled: true,
                 error: None,
             }];
         }
 
-        let status = gen.step_budget(512);
-        let stats = gen.stats.clone();
-        let finished = status == StepStatus::Finished;
-        if finished {
+        let status = self.gen.as_mut().unwrap().step_budget(512);
+        let (delta, sols) = self.gen.as_mut().unwrap().take_delta_update();
+        self.merge_delta_wasm(delta, sols);
+
+        let mut all_finished = status == StepStatus::Finished;
+        if all_finished {
+            match &mut self.queue {
+                WasmQueue::ExactCover { items, cur_weight } => {
+                    self.completed_weight = self.completed_weight.saturating_add(*cur_weight);
+                    *cur_weight = 0;
+                    let g = self.gen.as_mut().unwrap();
+                    while let Some(it) = items.pop_front() {
+                        if g.reset_to_exact_cover_item(&it) {
+                            *cur_weight = it.weight;
+                            all_finished = false;
+                            break;
+                        }
+                        self.completed_weight = self.completed_weight.saturating_add(it.weight);
+                    }
+                }
+                WasmQueue::FirstMove { items, cur_weight } => {
+                    self.completed_weight = self.completed_weight.saturating_add(*cur_weight);
+                    *cur_weight = 0;
+                    let g = self.gen.as_mut().unwrap();
+                    while let Some(it) = items.pop_front() {
+                        if g.reset_to_first_move_item(&it) {
+                            *cur_weight = it.weight;
+                            all_finished = false;
+                            break;
+                        }
+                        self.completed_weight = self.completed_weight.saturating_add(it.weight);
+                    }
+                }
+                WasmQueue::Sampled {
+                    attempts_done_base, ..
+                } => {
+                    self.completed_weight = attempts_done_base
+                        .saturating_add(self.gen.as_ref().unwrap().constructive_attempts());
+                }
+                WasmQueue::None => {}
+            }
+        } else if let WasmQueue::Sampled {
+            attempts_done_base, ..
+        } = &self.queue
+        {
+            self.completed_weight = attempts_done_base
+                .saturating_add(self.gen.as_ref().unwrap().constructive_attempts());
+        }
+
+        if all_finished {
+            self.agg_stats.progress = 100_000;
             self.running = false;
+        } else {
+            let prog = (self.completed_weight as f64 / self.total_weight.max(1) as f64) * 100_000.0;
+            self.agg_stats.progress = prog.clamp(0.0, 99_999.0) as i32;
         }
         vec![GeneratorUpdate {
-            stats,
-            replace_solutions: Some(gen.solutions.clone()),
-            finished,
+            stats: self.agg_stats.clone(),
+            replace_solutions: Some(self.agg_solutions.clone()),
+            checkpoint: None,
+            active_threads: usize::from(!all_finished),
+            finished: all_finished,
             cancelled: false,
             error: None,
         }]
@@ -1754,5 +2406,184 @@ mod tests {
         // All L2 (4m) solutions on simple_burr.puz share one canonical move sequence -> diverse must keep 1!
         assert_eq!(exh_div.len(), 1, "expected 1 diverse move solution in Exhaustive");
         assert_eq!(smp_div.len(), 1, "expected 1 diverse move solution in Sampled");
+    }
+
+    #[test]
+    fn pause_save_puz_and_resume_preserves_exact_exhaustive_count() {
+        use puzzlesolver_io::serialize_puz_bytes;
+
+        let mut puzzle = classic_6_piece_burr_with_placements();
+        let opts = GeneratorOptions {
+            search_mode: puzzlesolver_core::GeneratorSearchMode::Exhaustive,
+            outer_limits: true,
+            require_connected: true,
+            disassemble_only: true,
+            notchable_only: true,
+            allow_empty: true,
+            max_empty_voxels: 2,
+            min_move_level: 1,
+            max_saved: 50,
+            deduplicate: true,
+            randomized: false,
+            ..Default::default()
+        };
+
+        // 1. Start parallel run and stop mid-way once some progress is made.
+        let mut runner = GeneratorRunner::start(puzzle.clone(), opts.clone(), 8);
+        let mut paused_stats = GeneratorStats::default();
+        let mut paused_sols = Vec::new();
+        let mut paused_cp: Option<GeneratorCheckpoint> = None;
+        let mut stopped = false;
+
+        while runner.is_running() {
+            for upd in runner.poll() {
+                assert!(upd.error.is_none(), "unexpected error: {:?}", upd.error);
+                paused_stats = upd.stats;
+                if let Some(s) = upd.replace_solutions {
+                    paused_sols = s;
+                }
+                if upd.finished {
+                    paused_cp = upd.checkpoint;
+                }
+                if !stopped && paused_stats.checked >= 5_000 {
+                    runner.stop();
+                    stopped = true;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+
+        // If the 8-thread machine finished max_empty=2 before 5k pause check, test max_empty=3 instead.
+        if paused_cp.is_none() {
+            // Confirm exact count even if it finished without pausing!
+            assert_eq!(paused_stats.unique_disassemblable, 17_925);
+            assert_eq!(paused_stats.checked, 88_562);
+            return;
+        }
+
+        let cp = paused_cp.expect("expected resumable checkpoint on stop");
+        assert!(
+            paused_stats.checked < 88_562,
+            "expected partial run before stop, got {}",
+            paused_stats.checked
+        );
+
+        // 2. Round-trip the paused puzzle + GENSTATE + GENSTATS + GENERATED through .puz bytes!
+        puzzle.generator_options = Some(opts.clone());
+        puzzle.generator_stats = Some(paused_stats.clone());
+        puzzle.generator_state = Some(cp);
+        puzzle.generated_solutions = paused_sols;
+        let saved_bytes = serialize_puz_bytes(&puzzle);
+        let reloaded = parse_puz_bytes(&saved_bytes).expect("reparse saved paused .puz");
+        let reloaded_cp = reloaded
+            .generator_state
+            .clone()
+            .expect("expected GENSTATE after reload");
+        let reloaded_stats = reloaded
+            .generator_stats
+            .clone()
+            .expect("expected GENSTATS after reload");
+        let reloaded_opts = reloaded
+            .generator_options
+            .clone()
+            .expect("expected GENOPTIONS after reload");
+        let reloaded_sols = reloaded.generated_solutions.clone();
+
+        // 3. Resume from the reloaded .puz checkpoint to completion!
+        let mut resumed = GeneratorRunner::resume(
+            reloaded,
+            reloaded_opts,
+            8,
+            reloaded_stats,
+            reloaded_sols,
+            reloaded_cp,
+        );
+        let mut final_stats = GeneratorStats::default();
+        let mut final_cp = None;
+        let mut final_sols = Vec::new();
+        while resumed.is_running() {
+            for upd in resumed.poll() {
+                assert!(upd.error.is_none(), "unexpected error: {:?}", upd.error);
+                final_stats = upd.stats;
+                if let Some(s) = upd.replace_solutions {
+                    final_sols = s;
+                }
+                if upd.finished {
+                    final_cp = upd.checkpoint;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        eprintln!(
+            "Pause->Save->Reload->Resume holey max_empty=2: paused_checked={}, final_checked={}, unique_disasm={}, saved={}",
+            paused_stats.checked,
+            final_stats.checked,
+            final_stats.unique_disassemblable,
+            final_sols.len()
+        );
+        assert!(final_cp.is_none(), "completed exhaustive run should clear checkpoint");
+        assert_eq!(
+            final_stats.checked, 88_562,
+            "resumed exhaustive search must visit the exact same total leaves without loss or duplication"
+        );
+        assert_eq!(
+            final_stats.unique_disassemblable, 17_925,
+            "resumed exhaustive search must produce exact Bill Cutler holey max_empty=2 count (17,925)"
+        );
+        assert_eq!(final_stats.progress, 100_000);
+        // Verify saved top-50 are sorted cleanly by (level, moves, fewest faces).
+        for w in final_sols.windows(2) {
+            assert!(
+                solution_rank_u64(&w[0]) >= solution_rank_u64(&w[1]),
+                "retained solutions must stay sorted by rank (level, moves, fewest faces)"
+            );
+        }
+    }
+
+    #[test]
+    fn constructive_adaptive_fill_finds_high_level_puzzles_on_ak_2026_12_24_888428_2() {
+        let path = std::path::Path::new("../../test-data/AK_2026_12_24_888428_2.puz");
+        if !path.exists() {
+            return;
+        }
+        let bytes = std::fs::read(path).expect("read AK_2026_12_24_888428_2.puz");
+        let puzzle = parse_puz_bytes(&bytes).expect("parse AK_2026_12_24_888428_2.puz");
+        let mut opts = puzzle.generator_options.clone().unwrap_or_default();
+        opts.max_sample_attempts = 100_000;
+        let mut runner = GeneratorRunner::start(puzzle, opts, 8);
+        let mut stats = GeneratorStats::default();
+        let mut sols = Vec::new();
+        while runner.is_running() {
+            for upd in runner.poll() {
+                assert!(upd.error.is_none(), "unexpected error: {:?}", upd.error);
+                stats = upd.stats;
+                if let Some(s) = upd.replace_solutions {
+                    sols = s;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        eprintln!(
+            "AK_2026_12_24_888428_2 (max_empty=32, 100k): checked={}, disasm={}, saved={}, best=L{}.{} ({}m), elapsed={}ms",
+            stats.checked,
+            stats.valid_disassemblable,
+            sols.len(),
+            stats.best_level,
+            stats.best_split_pieces,
+            stats.best_moves,
+            stats.elapsed_ms
+        );
+        assert!(
+            stats.valid_disassemblable > 100,
+            "expected adaptive disassembly-preserving fill to find many disassemblable seeds, got {}",
+            stats.valid_disassemblable
+        );
+        assert!(
+            !sols.is_empty() && stats.best_level >= 4,
+            "expected high-level saved puzzles (best L{}, saved {})",
+            stats.best_level,
+            sols.len()
+        );
     }
 }

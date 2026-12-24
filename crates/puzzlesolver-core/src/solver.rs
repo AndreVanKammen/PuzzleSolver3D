@@ -977,8 +977,19 @@ impl Hash for RelKey {
 struct BfsNode {
     from_idx: usize,
     positions: [Int3D; MAX_PIECES],
-    angle: i8,
-    from_pieces: [bool; MAX_PIECES],
+    /// Axis (`0..3`) of the move that reached this node, or `255` for the root.
+    from_axis: u8,
+    /// Canonical anchor-free moving subset mask (`piece1_index` bit is 0) of the move
+    /// that reached this node.
+    from_s_mask: u32,
+}
+
+#[derive(Clone, Copy)]
+struct FoundExit {
+    move_count: usize,
+    from_idx: usize,
+    new_pos: [Int3D; MAX_PIECES],
+    move_mask: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -1088,7 +1099,7 @@ impl Disassembler {
 
         // Fast-fail for immediately locked assemblies (~85-99% of generated candidates):
         // compute initial pairwise distances once and bail before seeding BFS/history if no
-        // piece or movable group can slide even 1 voxel in any of the 6 directions.
+        // non-empty proper closed subset can slide even 1 voxel in any of the 6 directions.
         if piece_count > 1 {
             self.reset_cache();
             self.update_distance_array(
@@ -1099,27 +1110,11 @@ impl Disassembler {
                 piece_count,
                 stats,
             );
-            let init_max_move = (piece_count / 2).max(1);
             let mut any_movable = false;
-            'check_locked: for angle in [-3i8, -2, -1, 1, 2, 3] {
-                for piece_nr in 0..piece_count {
-                    let mut move_piece = [false; MAX_PIECES];
-                    let mut max_move_len: i16 = OUT_OF_PUZ_POS;
-                    let mut move_count = 0usize;
-                    self.collect_move_group(
-                        piece_nr,
-                        angle,
-                        piece_count,
-                        init_max_move,
-                        &out_of_puzzle,
-                        &mut move_piece,
-                        &mut move_count,
-                        &mut max_move_len,
-                    );
-                    if move_count <= init_max_move {
-                        any_movable = true;
-                        break 'check_locked;
-                    }
+            for angle in [-3i8, -2, -1, 1, 2, 3] {
+                if self.has_any_initial_move(angle, piece_count) {
+                    any_movable = true;
+                    break;
                 }
             }
             if !any_movable {
@@ -1135,11 +1130,45 @@ impl Disassembler {
 
         while pieces_remaining > 0 {
             let mut inactive = [false; MAX_PIECES];
+            let mut active_list = [0usize; MAX_PIECES];
+            let mut active_len = 0usize;
+            let mut active_mask = 0u32;
             for i in 0..piece_count {
                 inactive[i] = out_of_puzzle[i] || sub_move_level[i] != 0;
+                if !inactive[i] {
+                    active_list[active_len] = i;
+                    active_len += 1;
+                    active_mask |= 1u32 << i;
+                }
             }
-            let piece1_index = (0..piece_count).find(|&i| !inactive[i])?;
-            let max_pieces_to_move = (pieces_remaining / 2).max(1);
+            if active_len == 0 {
+                return None;
+            }
+            let piece1_index = active_list[0];
+            let anchor_bit = 1u32 << piece1_index;
+
+            // Single remaining piece in this sub-assembly exits directly in 1 move.
+            if active_len == 1 {
+                let exit_pos = apply_move_mask(&current_pos, anchor_bit, -3, OUT_OF_PUZ_POS);
+                stats.total_piece_moved += 1;
+                self.history.push(exit_pos);
+                current_pos = exit_pos;
+                out_of_puzzle[piece1_index] = true;
+                pieces_remaining -= 1;
+                first_wave = false;
+                if pieces_remaining == 0 {
+                    for q in 0..piece_count {
+                        if sub_move_level[q] != 0 {
+                            sub_move_level[q] -= 1;
+                            if sub_move_level[q] == 0 {
+                                pieces_remaining += 1;
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+
             if !first_wave {
                 self.reset_cache();
             }
@@ -1166,8 +1195,8 @@ impl Disassembler {
             self.next_frontier.push(BfsNode {
                 from_idx: 0,
                 positions: current_pos,
-                angle: 0,
-                from_pieces: [false; MAX_PIECES],
+                from_axis: 255,
+                from_s_mask: 0,
             });
 
             let mut found_exit: Option<(usize, usize, [Int3D; MAX_PIECES])> = None;
@@ -1178,7 +1207,9 @@ impl Disassembler {
                 std::mem::swap(&mut self.cur_frontier, &mut self.next_frontier);
                 self.next_frontier.clear();
 
+                let mut best_exit: Option<FoundExit> = None;
                 let frontier_len = self.cur_frontier.len();
+
                 'expand: for fi in 0..frontier_len {
                     let node = self.cur_frontier[fi];
                     self.update_distance_array(
@@ -1191,126 +1222,258 @@ impl Disassembler {
                     );
 
                     for angle in [-3i8, -2, -1, 1, 2, 3] {
-                        for piece_nr in 0..piece_count {
-                            if inactive[piece_nr] {
-                                continue;
-                            }
-                            if node.from_pieces[piece_nr]
-                                && (node.angle == -angle || node.angle == angle)
-                            {
-                                continue;
-                            }
+                        let axis = (angle.abs() - 1) as usize;
 
-                            let mut move_piece = [false; MAX_PIECES];
-                            let mut max_move_len: i16 = OUT_OF_PUZ_POS;
-                            let mut move_count = 0usize;
-                            self.collect_move_group(
-                                piece_nr,
-                                angle,
-                                piece_count,
-                                max_pieces_to_move,
-                                &inactive,
-                                &mut move_piece,
-                                &mut move_count,
-                                &mut max_move_len,
-                            );
-
-                            if move_count > max_pieces_to_move {
-                                continue;
-                            }
-
-                            if max_move_len == OUT_OF_PUZ_POS {
-                                let exit_dist = if move_count > 1 {
-                                    match angle.abs() {
-                                        1 => analysis.result_max.x * 2,
-                                        2 => analysis.result_max.y * 2,
-                                        3 => analysis.result_max.z * 2,
-                                        _ => OUT_OF_PUZ_POS,
-                                    }
+                        // Backward 0-edge BFS from `piece1_index`: any piece that can reach the
+                        // anchor via 0-gap pushes can never belong to an anchor-free moving subset.
+                        // Eliminates locked directions immediately and shrinks the remaining DAG
+                        // to just the few unconstrained pieces.
+                        let mut reaches_anchor = anchor_bit;
+                        let mut b_frontier = anchor_bit;
+                        while b_frontier != 0 && reaches_anchor != active_mask {
+                            let target = b_frontier.trailing_zeros() as usize;
+                            b_frontier &= b_frontier - 1;
+                            let mut rem = active_mask & !reaches_anchor;
+                            while rem != 0 {
+                                let u = rem.trailing_zeros() as usize;
+                                rem &= rem - 1;
+                                let hit = if angle > 0 {
+                                    self.dist[target][u][axis]
                                 } else {
-                                    OUT_OF_PUZ_POS
+                                    self.dist[u][target][axis]
                                 };
-                                let new_pos = apply_move(
-                                    &node.positions,
-                                    &move_piece,
-                                    angle,
-                                    exit_dist,
-                                    piece_count,
-                                );
-                                stats.total_piece_moved += 1;
-
-                                // Exit moves are the BFS goal: do not suppress them via `visited`.
-                                let idx = self.prev_nodes.len();
-                                self.prev_nodes.push(PrevNode {
-                                    from_idx: node.from_idx,
-                                    piece1_ofs: new_pos[piece1_index],
-                                    rel_positions: Self::make_rel(
-                                        &new_pos,
-                                        &inactive,
-                                        piece1_index,
-                                        piece_count,
-                                    ),
-                                });
-                                if move_count > 1 {
-                                    for q in 0..piece_count {
-                                        if !move_piece[q] && !out_of_puzzle[q] {
-                                            if sub_move_level[q] == 0 {
-                                                pieces_remaining -= 1;
-                                            }
-                                            sub_move_level[q] += 1;
-                                        }
-                                    }
-                                    found_exit = Some((idx, 0, new_pos));
-                                } else {
-                                    pieces_remaining -= 1;
-                                    found_exit = Some((idx, piece_nr + 1, new_pos));
-                                }
-                                break 'expand;
-                            } else {
-                                for step in 1..=max_move_len {
-                                    let new_pos = apply_move(
-                                        &node.positions,
-                                        &move_piece,
-                                        angle,
-                                        step,
-                                        piece_count,
-                                    );
-                                    stats.total_piece_moved += 1;
-
-                                    let key = Self::make_key(
-                                        &new_pos,
-                                        &inactive,
-                                        piece1_index,
-                                        piece_count,
-                                    );
-                                    if !self.visited.insert(key) {
-                                        continue;
-                                    }
-                                    if self.prev_nodes.len() >= MAX_MOVES_PER_PIECE {
-                                        continue;
-                                    }
-                                    let idx = self.prev_nodes.len();
-                                    self.prev_nodes.push(PrevNode {
-                                        from_idx: node.from_idx,
-                                        piece1_ofs: new_pos[piece1_index],
-                                        rel_positions: Self::make_rel(
-                                            &new_pos,
-                                            &inactive,
-                                            piece1_index,
-                                            piece_count,
-                                        ),
-                                    });
-                                    if self.next_frontier.len() < MAX_MOVES_PER_PIECE {
-                                        self.next_frontier.push(BfsNode {
-                                            from_idx: idx,
-                                            positions: new_pos,
-                                            angle,
-                                            from_pieces: move_piece,
-                                        });
-                                    }
+                                if hit == 0 {
+                                    let bit = 1u32 << u;
+                                    reaches_anchor |= bit;
+                                    b_frontier |= bit;
                                 }
                             }
                         }
+
+                        let cand_mask = active_mask & !reaches_anchor;
+                        if cand_mask == 0 {
+                            continue;
+                        }
+
+                        // Fast path: only 1 unconstrained piece -> unique valid subset `cand_mask`.
+                        if (cand_mask & (cand_mask - 1)) == 0 {
+                            if self.eval_subset_move(
+                                &node,
+                                cand_mask,
+                                angle,
+                                axis,
+                                active_mask,
+                                active_len,
+                                piece1_index,
+                                piece_count,
+                                &inactive,
+                                analysis.result_max,
+                                stats,
+                                &mut best_exit,
+                            ) {
+                                break 'expand;
+                            }
+                            continue;
+                        }
+
+                        // Build 0-distance forced-push digraph over `cand_mask` only (guaranteed
+                        // to have no 0-edges into `reaches_anchor`) and take transitive closure.
+                        let mut cand_list = [0usize; MAX_PIECES];
+                        let mut cand_len = 0usize;
+                        let mut cm = cand_mask;
+                        while cm != 0 {
+                            let u = cm.trailing_zeros() as usize;
+                            cm &= cm - 1;
+                            cand_list[cand_len] = u;
+                            cand_len += 1;
+                        }
+
+                        let mut reach = [0u32; MAX_PIECES];
+                        for idx_u in 0..cand_len {
+                            let u = cand_list[idx_u];
+                            let mut mask = 1u32 << u;
+                            for idx_v in 0..cand_len {
+                                let v = cand_list[idx_v];
+                                if v == u {
+                                    continue;
+                                }
+                                let hit = if angle > 0 {
+                                    self.dist[v][u][axis]
+                                } else {
+                                    self.dist[u][v][axis]
+                                };
+                                if hit == 0 {
+                                    mask |= 1u32 << v;
+                                }
+                            }
+                            reach[u] = mask;
+                        }
+                        for idx_k in 0..cand_len {
+                            let k = cand_list[idx_k];
+                            let rk = reach[k];
+                            let kbit = 1u32 << k;
+                            for idx_i in 0..cand_len {
+                                let i = cand_list[idx_i];
+                                if (reach[i] & kbit) != 0 {
+                                    reach[i] |= rk;
+                                }
+                            }
+                        }
+
+                        // Compress `cand_list` into distinct SCCs (`u, v` share an SCC iff
+                        // `reach[u] == reach[v]`).
+                        let mut scc_bits = [0u32; MAX_PIECES];
+                        let mut scc_reach = [0u32; MAX_PIECES];
+                        let mut num_sccs = 0usize;
+                        for idx_u in 0..cand_len {
+                            let u = cand_list[idx_u];
+                            let ru = reach[u];
+                            let mut found = None;
+                            for s in 0..num_sccs {
+                                if scc_reach[s] == ru {
+                                    found = Some(s);
+                                    break;
+                                }
+                            }
+                            if let Some(s) = found {
+                                scc_bits[s] |= 1u32 << u;
+                            } else {
+                                scc_bits[num_sccs] = 1u32 << u;
+                                scc_reach[num_sccs] = ru;
+                                num_sccs += 1;
+                            }
+                        }
+
+                        // Sort SCCs in topological order (ascending closure size) so every
+                        // dependency of SCC `i` has index `< i`.
+                        for i in 1..num_sccs {
+                            let mut j = i;
+                            while j > 0
+                                && scc_reach[j].count_ones() < scc_reach[j - 1].count_ones()
+                            {
+                                scc_bits.swap(j, j - 1);
+                                scc_reach.swap(j, j - 1);
+                                j -= 1;
+                            }
+                        }
+                        let mut scc_dep = [0u32; MAX_PIECES];
+                        for i in 0..num_sccs {
+                            let mut dep = 0u32;
+                            let ri = scc_reach[i];
+                            for j in 0..i {
+                                if (ri & scc_bits[j]) != 0 {
+                                    dep |= 1u32 << j;
+                                }
+                            }
+                            scc_dep[i] = dep;
+                        }
+
+                        // 1. Evaluate all single-SCC closures first (fast path for immediate
+                        //    1-piece exits and single-group moves).
+                        for s in 0..num_sccs {
+                            if self.eval_subset_move(
+                                &node,
+                                scc_reach[s],
+                                angle,
+                                axis,
+                                active_mask,
+                                active_len,
+                                piece1_index,
+                                piece_count,
+                                &inactive,
+                                analysis.result_max,
+                                stats,
+                                &mut best_exit,
+                            ) {
+                                break 'expand;
+                            }
+                        }
+
+                        // 2. Evaluate all multi-SCC closed subsets (simultaneous moves of 2+
+                        //    independent pieces/groups in the same direction).
+                        if num_sccs > 1 {
+                            const MAX_MULTI_SUBSETS_PER_DIR: usize = 4096;
+                            let mut dfs_stack = [(0u8, 0u32, 0u32, 0u8); MAX_PIECES + 2];
+                            let mut sp = 1usize;
+                            dfs_stack[0] = (0, 0, 0, 0);
+                            let mut multi_checked = 0usize;
+
+                            while sp > 0 {
+                                sp -= 1;
+                                let (idx_u8, chosen, piece_mask, hi_u8) = dfs_stack[sp];
+                                let idx = idx_u8 as usize;
+                                if idx == num_sccs {
+                                    if chosen != 0 {
+                                        let hi = hi_u8 as usize;
+                                        if chosen != ((1u32 << hi) | scc_dep[hi]) {
+                                            if self.eval_subset_move(
+                                                &node,
+                                                piece_mask,
+                                                angle,
+                                                axis,
+                                                active_mask,
+                                                active_len,
+                                                piece1_index,
+                                                piece_count,
+                                                &inactive,
+                                                analysis.result_max,
+                                                stats,
+                                                &mut best_exit,
+                                            ) {
+                                                break 'expand;
+                                            }
+                                            multi_checked += 1;
+                                            if multi_checked >= MAX_MULTI_SUBSETS_PER_DIR {
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    continue;
+                                }
+                                // Push WITH `idx` first so LIFO explores smaller subsets first.
+                                if (chosen & scc_dep[idx]) == scc_dep[idx] {
+                                    dfs_stack[sp] = (
+                                        (idx + 1) as u8,
+                                        chosen | (1u32 << idx),
+                                        piece_mask | scc_bits[idx],
+                                        idx as u8,
+                                    );
+                                    sp += 1;
+                                }
+                                dfs_stack[sp] = ((idx + 1) as u8, chosen, piece_mask, hi_u8);
+                                sp += 1;
+                            }
+                        }
+                    }
+                }
+
+                if let Some(ex) = best_exit {
+                    // Commit the winning separation move at this BFS depth.
+                    let idx = self.prev_nodes.len();
+                    self.prev_nodes.push(PrevNode {
+                        from_idx: ex.from_idx,
+                        piece1_ofs: ex.new_pos[piece1_index],
+                        rel_positions: Self::make_rel(
+                            &ex.new_pos,
+                            &inactive,
+                            piece1_index,
+                            piece_count,
+                        ),
+                    });
+                    if ex.move_count > 1 {
+                        for q in 0..piece_count {
+                            if (ex.move_mask & (1u32 << q)) == 0 && !out_of_puzzle[q] {
+                                if sub_move_level[q] == 0 {
+                                    pieces_remaining -= 1;
+                                }
+                                sub_move_level[q] += 1;
+                            }
+                        }
+                        found_exit = Some((idx, 0, ex.new_pos));
+                    } else {
+                        let exit_piece = ex.move_mask.trailing_zeros() as usize;
+                        pieces_remaining -= 1;
+                        found_exit = Some((idx, exit_piece + 1, ex.new_pos));
                     }
                 }
             }
@@ -1382,52 +1545,176 @@ impl Disassembler {
         Some(shifts)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn collect_move_group(
-        &self,
-        piece_nr: usize,
-        angle: i8,
-        piece_count: usize,
-        max_pieces_to_move: usize,
-        out_of_puzzle: &[bool; MAX_PIECES],
-        move_piece: &mut [bool; MAX_PIECES],
-        move_count: &mut usize,
-        max_move_len: &mut i16,
-    ) {
-        *move_count += 1;
-        if *move_count > max_pieces_to_move {
-            return;
-        }
-        move_piece[piece_nr] = true;
+    /// Fast initial locked check: returns `true` iff some non-empty proper 0-closed subset
+    /// can slide along `angle` (equivalently, some piece cannot reach anchor `0` via 0-edges).
+    fn has_any_initial_move(&self, angle: i8, piece_count: usize) -> bool {
         let axis = (angle.abs() - 1) as usize;
+        let all_mask = if piece_count == 32 {
+            u32::MAX
+        } else {
+            (1u32 << piece_count) - 1
+        };
+        let mut reaches_zero = 1u32;
+        let mut frontier = 1u32;
+        while frontier != 0 && reaches_zero != all_mask {
+            let target = frontier.trailing_zeros() as usize;
+            frontier &= frontier - 1;
+            let mut rem = all_mask & !reaches_zero;
+            while rem != 0 {
+                let u = rem.trailing_zeros() as usize;
+                rem &= rem - 1;
+                let hit = if angle > 0 {
+                    self.dist[target][u][axis]
+                } else {
+                    self.dist[u][target][axis]
+                };
+                if hit == 0 {
+                    let bit = 1u32 << u;
+                    reaches_zero |= bit;
+                    frontier |= bit;
+                }
+            }
+        }
+        reaches_zero != all_mask
+    }
 
-        for other in 0..piece_count {
-            if move_piece[other] || out_of_puzzle[other] {
+    /// Evaluates one valid non-empty anchor-free 0-closed subset `s_mask` moving in `angle`.
+    /// Returns `true` if a 1-piece exit was found (allowing immediate termination of this depth).
+    #[allow(clippy::too_many_arguments)]
+    fn eval_subset_move(
+        &mut self,
+        node: &BfsNode,
+        s_mask: u32,
+        angle: i8,
+        axis: usize,
+        active_mask: u32,
+        active_len: usize,
+        piece1_index: usize,
+        piece_count: usize,
+        inactive: &[bool; MAX_PIECES],
+        result_max: Int3D,
+        stats: &mut PuzzleStats,
+        best_exit: &mut Option<FoundExit>,
+    ) -> bool {
+        if s_mask == node.from_s_mask && (axis as u8) == node.from_axis {
+            return false;
+        }
+        let s_count = s_mask.count_ones() as usize;
+        let stay_mask = active_mask & !s_mask;
+        let stay_count = active_len - s_count;
+        let (move_mask, move_angle, move_count) = if s_count <= stay_count {
+            (s_mask, angle, s_count)
+        } else {
+            (stay_mask, -angle, stay_count)
+        };
+
+        let need_exit_only = if let Some(be) = best_exit.as_ref() {
+            if move_count >= be.move_count {
+                return false;
+            }
+            true
+        } else {
+            false
+        };
+
+        let mut max_move_len: i16 = 127;
+        if angle > 0 {
+            let mut tm = stay_mask;
+            'outer_pos: while tm != 0 {
+                let v = tm.trailing_zeros() as usize;
+                tm &= tm - 1;
+                let row = &self.dist[v];
+                let mut sm = s_mask;
+                while sm != 0 {
+                    let u = sm.trailing_zeros() as usize;
+                    sm &= sm - 1;
+                    let hit = row[u][axis] as i16;
+                    if hit < max_move_len {
+                        max_move_len = hit;
+                        if need_exit_only {
+                            break 'outer_pos;
+                        }
+                    }
+                }
+            }
+        } else {
+            let mut sm = s_mask;
+            'outer_neg: while sm != 0 {
+                let u = sm.trailing_zeros() as usize;
+                sm &= sm - 1;
+                let row = &self.dist[u];
+                let mut tm = stay_mask;
+                while tm != 0 {
+                    let v = tm.trailing_zeros() as usize;
+                    tm &= tm - 1;
+                    let hit = row[v][axis] as i16;
+                    if hit < max_move_len {
+                        max_move_len = hit;
+                        if need_exit_only {
+                            break 'outer_neg;
+                        }
+                    }
+                }
+            }
+        }
+
+        if max_move_len <= 0 {
+            return false;
+        }
+
+        if max_move_len == 127 {
+            let exit_dist = if move_count > 1 {
+                match move_angle.abs() {
+                    1 => result_max.x * 2,
+                    2 => result_max.y * 2,
+                    3 => result_max.z * 2,
+                    _ => OUT_OF_PUZ_POS,
+                }
+            } else {
+                OUT_OF_PUZ_POS
+            };
+            let new_pos = apply_move_mask(&node.positions, move_mask, move_angle, exit_dist);
+            stats.total_piece_moved += 1;
+            *best_exit = Some(FoundExit {
+                move_count,
+                from_idx: node.from_idx,
+                new_pos,
+                move_mask,
+            });
+            return move_count == 1;
+        }
+
+        if need_exit_only {
+            return false;
+        }
+
+        for step in 1..=max_move_len {
+            let new_pos = apply_move_mask(&node.positions, move_mask, move_angle, step);
+            stats.total_piece_moved += 1;
+
+            let key = Self::make_key(&new_pos, inactive, piece1_index, piece_count);
+            if !self.visited.insert(key) {
                 continue;
             }
-            let hit = if angle > 0 {
-                self.dist[other][piece_nr][axis]
-            } else {
-                self.dist[piece_nr][other][axis]
-            };
-            if hit == 0 {
-                self.collect_move_group(
-                    other,
-                    angle,
-                    piece_count,
-                    max_pieces_to_move,
-                    out_of_puzzle,
-                    move_piece,
-                    move_count,
-                    max_move_len,
-                );
-                if *move_count > max_pieces_to_move {
-                    return;
-                }
-            } else if hit > 0 && (hit as i16) < *max_move_len {
-                *max_move_len = hit as i16;
+            if self.prev_nodes.len() >= MAX_MOVES_PER_PIECE {
+                continue;
+            }
+            let idx = self.prev_nodes.len();
+            self.prev_nodes.push(PrevNode {
+                from_idx: node.from_idx,
+                piece1_ofs: new_pos[piece1_index],
+                rel_positions: Self::make_rel(&new_pos, inactive, piece1_index, piece_count),
+            });
+            if self.next_frontier.len() < MAX_MOVES_PER_PIECE {
+                self.next_frontier.push(BfsNode {
+                    from_idx: idx,
+                    positions: new_pos,
+                    from_axis: axis as u8,
+                    from_s_mask: s_mask,
+                });
             }
         }
+        false
     }
 
     /// Recomputes pairwise directional distances for active pieces that moved since the last call,
@@ -1714,18 +2001,17 @@ fn scan_axis_fallback(
 }
 
 #[inline]
-fn apply_move(
+fn apply_move_mask(
     positions: &[Int3D; MAX_PIECES],
-    move_piece: &[bool; MAX_PIECES],
+    move_mask: u32,
     angle: i8,
     dist: i16,
-    piece_count: usize,
 ) -> [Int3D; MAX_PIECES] {
     let mut next = *positions;
-    for p in 0..piece_count {
-        if !move_piece[p] {
-            continue;
-        }
+    let mut m = move_mask;
+    while m != 0 {
+        let p = m.trailing_zeros() as usize;
+        m &= m - 1;
         if dist == OUT_OF_PUZ_POS {
             match angle {
                 3 => next[p].z = next[p].z.min(0) - OUT_OF_PUZ_POS,
@@ -2009,5 +2295,104 @@ mod tests {
             "expected immediate visited-state termination, got {} moves",
             stats.total_piece_moved
         );
+    }
+
+    #[test]
+    fn simultaneous_non_touching_subset_move_reduces_level() {
+        // 4 pieces on a 6x5x5 grid:
+        // - Piece 0: fixed anchor frame enclosing the puzzle.
+        //   * +Z exit window at (3, 1..=2, 4) for Piece 3 only.
+        //   * -Z exit window at (2..=3, 2, 0) for Pieces 1 & 2 (blocked while Piece 3 is present,
+        //     and blocked at x=1 so Pieces 1 & 2 cannot exit -Z while shifted to x=1..=2).
+        // - Piece 1 at (2..=3, 2, 2) and Piece 2 at (2..=3, 2, 3): two bars that do NOT push each
+        //   other along -X (independent SCCs), each able to slide -1 in -X to x=1..=2.
+        // - Piece 3 at (3, 1..=2, 1): vertical pin blocked in +Z by BOTH Piece 1 and Piece 2 until
+        //   BOTH shift -1 in -X.
+        // Without simultaneous subset moves, Piece 1 and Piece 2 must shift separately -> L3.
+        // With simultaneous closed-subset moves, {1, 2} shift -1 in -X together on move 1, and
+        // Piece 3 exits in +Z on move 2 -> Level 2!
+        let max = Int3D::new(6, 5, 5);
+        let mut pieces: Vec<VoxelGrid> = (0..4).map(|_| VoxelGrid::new(max)).collect();
+
+        // Fill Piece 0 everywhere on the 6x5x5 shell and interior partitions, then carve cavities.
+        for z in 0..5 {
+            for y in 0..5 {
+                for x in 0..6 {
+                    pieces[0].set(x, y, z, 1);
+                }
+            }
+        }
+        // Carve horizontal slots for Piece 1 (z=2) and Piece 2 (z=3) at x=1..=3, y=2.
+        for x in 1..=3 {
+            pieces[0].set(x, 2, 2, 0);
+            pieces[0].set(x, 2, 3, 0);
+        }
+        // Carve vertical +Z channel for Piece 3 at x=3, y=1..=2, z=1..=4.
+        for z in 1..=4 {
+            pieces[0].set(3, 1, z, 0);
+            pieces[0].set(3, 2, z, 0);
+        }
+        // Carve -Z exit window for Pieces 1 & 2 at x=2..=3, y=2, z=0..=1.
+        for x in 2..=3 {
+            pieces[0].set(x, 2, 0, 0);
+            pieces[0].set(x, 2, 1, 0);
+        }
+
+        // Piece 1: bar at (2..=3, 2, 2).
+        pieces[1].set(2, 2, 2, 2);
+        pieces[1].set(3, 2, 2, 2);
+
+        // Piece 2: bar at (2..=3, 2, 3).
+        pieces[2].set(2, 2, 3, 3);
+        pieces[2].set(3, 2, 3, 3);
+
+        // Piece 3: vertical pin at (3, 1..=2, 1).
+        pieces[3].set(3, 1, 1, 4);
+        pieces[3].set(3, 2, 1, 4);
+
+        let mut analyzed = Vec::with_capacity(4);
+        let mut placements = Vec::with_capacity(4);
+        for (idx, g) in pieces.iter().enumerate() {
+            let ro = RotationOffsets::new(g, max, 0, 0);
+            let bc = ro.offsets.len();
+            let mut rotations: [Option<RotationOffsets>; 24] = std::array::from_fn(|_| None);
+            rotations[0] = Some(ro);
+            analyzed.push(crate::analysis::AnalyzedPiece {
+                rotations,
+                placements: Vec::new(),
+                block_count: bc,
+                color: (idx + 1) as u8,
+                canonical_index: idx,
+                group_count: 1,
+            });
+            placements.push(PiecePlacement {
+                offset: 0,
+                rotation: 0,
+            });
+        }
+        let analysis = AnalysisResult {
+            pieces: analyzed,
+            sorted_indices: (0..4).collect(),
+            result_offsets: Vec::new(),
+            edge_offsets: Vec::new(),
+            result_symmetry: [false; 24],
+            result_max: max,
+            empty_room: 0,
+        };
+
+        let mut disasm = Disassembler::new();
+        let mut stats = PuzzleStats::default();
+        let shifts = disasm
+            .disassemble(&analysis, &placements, 4, &mut stats)
+            .expect("puzzle must disassemble");
+        let dl = disassembly_level_of_shifts(&shifts, max);
+        assert_eq!(
+            dl.first_separation, 2,
+            "expected L2 via simultaneous move of pieces 2 & 3, got shifts: {:?}",
+            shifts
+        );
+        assert_eq!(shifts[1].delta, Int3D::new(-1, 0, 0));
+        assert_eq!(shifts[1].pieces, vec![2, 3]);
+        assert_eq!(shifts[2].pieces, vec![4]);
     }
 }

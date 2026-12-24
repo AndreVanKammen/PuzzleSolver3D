@@ -13,7 +13,7 @@ use three_d::{
     Texture2DRef, TextureData, Vec2 as TdVec2, Vec3, Viewport, WriteMask,
 };
 
-use crate::palette::piece_color;
+use crate::palette::{piece_color, CAGE_COLOR};
 use crate::samples::WOOD_TEXTURES;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +36,9 @@ pub struct VoxelRenderOptions {
     /// Cast real-time directional shadows from the viewer-fixed key light.
     pub shadows: bool,
     pub show_result_overlay: bool,
+    /// When `true` and the puzzle defines an immovable cage, render the cage solidly;
+    /// when `false`, render the cage as a subtle translucent wireframe ghost.
+    pub show_cage: bool,
     /// How open/separated pieces are: `0.0` (closed) to `1.0` (2× more open than the previous Open checkbox).
     pub open_amount: f32,
     /// Edge chamfer/bevel width: `0.0` (sharp 90° edges) to `0.16` (heavy bevel).
@@ -55,6 +58,7 @@ impl Default for VoxelRenderOptions {
             solid_pieces: true,
             shadows: true,
             show_result_overlay: false,
+            show_cage: true,
             open_amount: 0.03,
             chamfer_amount: 0.03,
             exploded: 0.0,
@@ -71,6 +75,8 @@ pub struct RenderSceneData {
     /// Optional target Result volume rendered as a subtle outside-only raster using the exact same
     /// centering offset as `grid` (used only when the user enables "Show Target" in Solve/Play).
     pub result_overlay: Option<VoxelGrid>,
+    /// Optional immovable cage rendered stationary at `(0, 0, 0)` (never explodes or slides).
+    pub cage: Option<VoxelGrid>,
     /// Per-piece (0-based) world offset in voxel units (supports smooth animation interpolation).
     pub piece_offsets: [Vec3; MAX_PIECES],
     /// Per-piece (0-based) opacity (`1.0` = opaque, `0.0` = hidden after exiting puzzle).
@@ -89,6 +95,7 @@ impl Default for RenderSceneData {
         Self {
             grid: VoxelGrid::default(),
             result_overlay: None,
+            cage: None,
             piece_offsets: [Vec3::new(0.0, 0.0, 0.0); MAX_PIECES],
             piece_opacity: [1.0; MAX_PIECES],
             hover_cells: Vec::new(),
@@ -254,8 +261,26 @@ struct CachedHoverMeshes {
 }
 
 #[derive(Clone, PartialEq, Eq)]
+struct CageCacheKey {
+    cage_max: puzzlesolver_core::Int3D,
+    center_max: puzzlesolver_core::Int3D,
+    cage_data: Vec<u8>,
+    solid_pieces: bool,
+    show_edges: bool,
+    open_pct: u8,
+    chamfer_mm: u16,
+    checkered: bool,
+}
+
+struct CachedCageMesh {
+    key: CageCacheKey,
+    mesh: CachedPieceMeshes,
+}
+
+#[derive(Clone, PartialEq, Eq)]
 struct ShadowCacheKey {
     cache_key: PieceCacheKey,
+    cage_key: Option<CageCacheKey>,
     piece_visible: [bool; MAX_PIECES],
     translations_mm: [[i32; 3]; MAX_PIECES],
     /// Quantized key-light direction so viewer-fixed shadows update smoothly while rotating the puzzle.
@@ -284,6 +309,7 @@ pub struct ThreeDRenderer {
     context: Context,
     wood_textures: Vec<Texture2DRef>,
     cache: Option<PieceMeshCache>,
+    cage_cache: Option<CachedCageMesh>,
     result_raster: Option<CachedResultRaster>,
     hover_cache: Option<CachedHoverMeshes>,
     // Viewer-fixed three-point lighting rig (directions updated from camera view each frame).
@@ -332,6 +358,7 @@ impl ThreeDRenderer {
             context,
             wood_textures,
             cache: None,
+            cage_cache: None,
             result_raster: None,
             hover_cache: None,
             ambient_light,
@@ -482,6 +509,7 @@ impl ThreeDRenderer {
                 &scene.options,
                 is_wood,
                 contact_ao,
+                None,
             );
             self.cache = Some(PieceMeshCache {
                 key: cache_key.clone(),
@@ -489,6 +517,57 @@ impl ThreeDRenderer {
             });
             self.shadow_key = None;
         }
+
+        // Build or reuse stationary metallic cage mesh when present.
+        let mut active_cage_key: Option<CageCacheKey> = None;
+        if let Some(ref cage) = scene.cage {
+            if cage.max.x > 0 && cage.max.y > 0 && cage.max.z > 0 && cage.count_nonzero() > 0 {
+                let mut norm_data = Vec::with_capacity(cage.data.len());
+                for &v in &cage.data {
+                    norm_data.push(u8::from(v != 0));
+                }
+                let ckey = CageCacheKey {
+                    cage_max: cage.max,
+                    center_max,
+                    cage_data: norm_data,
+                    solid_pieces: scene.options.solid_pieces,
+                    show_edges: scene.options.show_edges,
+                    open_pct,
+                    chamfer_mm,
+                    checkered: scene.options.checkered,
+                };
+                if self.cage_cache.as_ref().is_none_or(|c| c.key != ckey) {
+                    let norm_grid = VoxelGrid {
+                        max: cage.max,
+                        data: ckey.cage_data.clone(),
+                    };
+                    let mut cage_opts = scene.options.clone();
+                    cage_opts.highlight_piece = None;
+                    let mut built = build_all_piece_meshes(
+                        &self.context,
+                        &norm_grid,
+                        center_max,
+                        &cage_opts,
+                        false,
+                        false,
+                        Some([CAGE_COLOR.r(), CAGE_COLOR.g(), CAGE_COLOR.b()]),
+                    );
+                    if let Some(mesh) = built.pop() {
+                        self.cage_cache = Some(CachedCageMesh {
+                            key: ckey.clone(),
+                            mesh,
+                        });
+                    } else {
+                        self.cage_cache = None;
+                    }
+                    self.shadow_key = None;
+                }
+                if self.cage_cache.is_some() {
+                    active_cage_key = Some(ckey);
+                }
+            }
+        }
+        let has_active_cage = active_cage_key.is_some() && self.cage_cache.is_some();
 
         let cached_pieces = &mut self.cache.as_mut().unwrap().pieces;
         let max_dim = center_max.x.max(center_max.y).max(center_max.z) as f32;
@@ -549,16 +628,26 @@ impl ThreeDRenderer {
             ];
             let new_shadow_key = ShadowCacheKey {
                 cache_key,
+                cage_key: if has_active_cage && scene.options.show_cage {
+                    active_cage_key.clone()
+                } else {
+                    None
+                },
                 piece_visible: shadow_casters,
                 translations_mm,
                 key_dir_mm,
             };
             if self.shadow_key.as_ref() != Some(&new_shadow_key) {
-                let casters: Vec<&Mesh> = cached_pieces
+                let mut casters: Vec<&Mesh> = cached_pieces
                     .iter()
                     .filter(|cp| shadow_casters[cp.piece_idx])
                     .map(|cp| &cp.solid_mesh)
                     .collect();
+                if has_active_cage && scene.options.show_cage {
+                    if let Some(ref c) = self.cage_cache {
+                        casters.push(&c.mesh.solid_mesh);
+                    }
+                }
                 if casters.is_empty() {
                     self.key_light.clear_shadow_map();
                 } else {
@@ -628,6 +717,34 @@ impl ThreeDRenderer {
             );
         }
 
+        // Pass 1b: Stationary brushed-steel immovable cage (never explodes or slides).
+        if has_active_cage && scene.options.show_cage {
+            if let Some(ref c) = self.cage_cache {
+                let mut cage_mat = PhysicalMaterial::new_opaque(
+                    &self.context,
+                    &CpuMaterial {
+                        albedo: Srgba::WHITE,
+                        roughness: 0.36,
+                        metallic: 0.45,
+                        ..Default::default()
+                    },
+                );
+                cage_mat.render_states = opaque_states;
+                target.render_partially_with_material(
+                    scissor,
+                    &cage_mat,
+                    camera,
+                    [&c.mesh.solid_mesh],
+                    &[
+                        &self.ambient_light,
+                        &self.key_light,
+                        &self.fill_light,
+                        &self.rim_light,
+                    ],
+                );
+            }
+        }
+
         // Pass 2: Opaque edge outlines on visible non-faded pieces (depth-tested LessOrEqual).
         if scene.options.show_edges {
             let mut cmat = ColorMaterial::new_opaque(
@@ -654,6 +771,19 @@ impl ThreeDRenderer {
                         piece_translations[cp.piece_idx],
                     ));
                     target.render_partially_with_material(scissor, &cmat, camera, [edge_gpu], &[]);
+                }
+            }
+            if has_active_cage && scene.options.show_cage {
+                if let Some(ref c) = self.cage_cache {
+                    if let Some(ref edge_gpu) = c.mesh.edge_mesh {
+                        target.render_partially_with_material(
+                            scissor,
+                            &cmat,
+                            camera,
+                            [edge_gpu],
+                            &[],
+                        );
+                    }
                 }
             }
         }
@@ -734,6 +864,22 @@ impl ThreeDRenderer {
                 );
                 cmat.render_states = ghost_render_states;
                 target.render_partially_with_material(scissor, &cmat, camera, [ghost_gpu], &[]);
+            }
+        }
+
+        if has_active_cage && !scene.options.show_cage {
+            if let Some(ref c) = self.cage_cache {
+                if let Some(ref ghost_gpu) = c.mesh.ghost_raster_mesh {
+                    let mut cmat = ColorMaterial::new_transparent(
+                        &self.context,
+                        &CpuMaterial {
+                            albedo: Srgba::new(CAGE_COLOR.r(), CAGE_COLOR.g(), CAGE_COLOR.b(), 110),
+                            ..Default::default()
+                        },
+                    );
+                    cmat.render_states = ghost_render_states;
+                    target.render_partially_with_material(scissor, &cmat, camera, [ghost_gpu], &[]);
+                }
             }
         }
 
@@ -1199,7 +1345,62 @@ fn pick_voxel_pivot(
         }
     }
 
-    best_piece.map(|i| (bbox_min[i] + bbox_max[i]) * 0.5 + translations[i])
+    let mut best_pivot = best_piece.map(|i| (bbox_min[i] + bbox_max[i]) * 0.5 + translations[i]);
+
+    if scene.options.show_cage {
+        if let Some(ref cage) = scene.cage {
+            let mut c_min = vec3(f32::INFINITY, f32::INFINITY, f32::INFINITY);
+            let mut c_max = vec3(f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+            let mut cage_hit = false;
+            for z in 0..cage.max.z {
+                for y in 0..cage.max.y {
+                    for x in 0..cage.max.x {
+                        if cage.get(x, y, z) == 0 {
+                            continue;
+                        }
+                        let c = vec3(
+                            x as f32 - half_x,
+                            -(y as f32 - half_y),
+                            -(z as f32 - half_z),
+                        );
+                        c_min.x = c_min.x.min(c.x);
+                        c_min.y = c_min.y.min(c.y);
+                        c_min.z = c_min.z.min(c.z);
+                        c_max.x = c_max.x.max(c.x);
+                        c_max.y = c_max.y.max(c.y);
+                        c_max.z = c_max.z.max(c.z);
+
+                        let min_b = c - vec3(0.5, 0.5, 0.5);
+                        let max_b = c + vec3(0.5, 0.5, 0.5);
+                        let tx1 = (min_b.x - ray_origin.x) * inv_dir.x;
+                        let tx2 = (max_b.x - ray_origin.x) * inv_dir.x;
+                        let mut tmin = tx1.min(tx2);
+                        let mut tmax = tx1.max(tx2);
+                        let ty1 = (min_b.y - ray_origin.y) * inv_dir.y;
+                        let ty2 = (max_b.y - ray_origin.y) * inv_dir.y;
+                        tmin = tmin.max(ty1.min(ty2));
+                        tmax = tmax.min(ty1.max(ty2));
+                        let tz1 = (min_b.z - ray_origin.z) * inv_dir.z;
+                        let tz2 = (max_b.z - ray_origin.z) * inv_dir.z;
+                        tmin = tmin.max(tz1.min(tz2));
+                        tmax = tmax.min(tz1.max(tz2));
+                        if tmax >= tmin.max(0.05) {
+                            let t = if tmin >= 0.05 { tmin } else { tmax };
+                            if t < best_t {
+                                best_t = t;
+                                cage_hit = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if cage_hit {
+                best_pivot = Some((c_min + c_max) * 0.5);
+            }
+        }
+    }
+
+    best_pivot
 }
 
 fn decode_png_to_texture(context: &Context, png_bytes: &[u8]) -> Option<Texture2DRef> {
@@ -1380,6 +1581,7 @@ fn build_all_piece_meshes(
     options: &VoxelRenderOptions,
     is_wood: bool,
     contact_ao: bool,
+    override_rgb: Option<[u8; 3]>,
 ) -> Vec<CachedPieceMeshes> {
     let half_x = (center_max.x as f32 - 1.0) * 0.5;
     let half_y = (center_max.y as f32 - 1.0) * 0.5;
@@ -1486,7 +1688,7 @@ fn build_all_piece_meshes(
         );
 
         let base = piece_color(v_id);
-        let mut base_rgb = [base.r(), base.g(), base.b()];
+        let mut base_rgb = override_rgb.unwrap_or([base.r(), base.g(), base.b()]);
         if let Some(hl) = options.highlight_piece {
             if v_id == hl {
                 base_rgb = [

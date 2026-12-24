@@ -1,15 +1,17 @@
 use puzzlesolver_core::{
-    analyze_critical_path, checkpoint_fingerprint, coalesce_exact_cover_items,
-    coalesce_first_move_items, effective_edge_grid, effective_result_grid, refine_to_unique,
-    solution_rank_u64, verify_solution_uniqueness, ExactCoverWorkItem, FirstMoveWorkItem,
-    GeneratorCheckpoint, GeneratorCheckpointKind, GeneratorOptions, GeneratorStats,
-    IncrementalGenerator, Puzzle, PuzzleSolution, RefineOptions, StepStatus, UniquenessReport,
-    CHECKPOINT_TOTAL_WEIGHT,
+    checkpoint_fingerprint, coalesce_exact_cover_items, coalesce_first_move_items,
+    effective_edge_grid, effective_result_grid, refine_to_unique, solution_rank_u64,
+    ExactCoverWorkItem, FirstMoveWorkItem, GeneratorCheckpoint, GeneratorCheckpointKind,
+    GeneratorOptions, GeneratorStats, IncrementalGenerator, Puzzle, PuzzleSolution, RefineOptions,
+    StepStatus, UniquenessReport, VoxelGrid, CHECKPOINT_TOTAL_WEIGHT,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use puzzlesolver_core::{
-    canonical_move_signature, solution_quality_key, DEFAULT_UNIQUENESS_MAX_STEPS,
+    analyze_critical_path_cancellable, canonical_move_signature, solution_quality_key,
+    verify_solution_uniqueness_cancellable, DEFAULT_UNIQUENESS_MAX_STEPS,
 };
+#[cfg(target_arch = "wasm32")]
+use puzzlesolver_core::{analyze_critical_path, verify_solution_uniqueness};
 
 pub struct GeneratorUpdate {
     pub stats: GeneratorStats,
@@ -247,7 +249,16 @@ fn merge_saved_elites(
 #[cfg(not(target_arch = "wasm32"))]
 impl GeneratorRunner {
     pub fn start(puzzle: Puzzle, options: GeneratorOptions, max_threads: usize) -> Self {
-        Self::start_inner(puzzle, options, max_threads, None)
+        Self::start_inner(puzzle, options, max_threads, None, None)
+    }
+
+    pub fn start_with_seed(
+        puzzle: Puzzle,
+        options: GeneratorOptions,
+        max_threads: usize,
+        seed_solution: Option<VoxelGrid>,
+    ) -> Self {
+        Self::start_inner(puzzle, options, max_threads, seed_solution, None)
     }
 
     pub fn resume(
@@ -262,6 +273,25 @@ impl GeneratorRunner {
             puzzle,
             options,
             max_threads,
+            None,
+            Some((prev_stats, prev_solutions, checkpoint)),
+        )
+    }
+
+    pub fn resume_with_seed(
+        puzzle: Puzzle,
+        options: GeneratorOptions,
+        max_threads: usize,
+        seed_solution: Option<VoxelGrid>,
+        prev_stats: GeneratorStats,
+        prev_solutions: Vec<PuzzleSolution>,
+        checkpoint: GeneratorCheckpoint,
+    ) -> Self {
+        Self::start_inner(
+            puzzle,
+            options,
+            max_threads,
+            seed_solution,
             Some((prev_stats, prev_solutions, checkpoint)),
         )
     }
@@ -270,6 +300,7 @@ impl GeneratorRunner {
         puzzle: Puzzle,
         options: GeneratorOptions,
         max_threads: usize,
+        seed_solution: Option<VoxelGrid>,
         resume_state: Option<(GeneratorStats, Vec<PuzzleSolution>, GeneratorCheckpoint)>,
     ) -> Self {
         use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -285,7 +316,11 @@ impl GeneratorRunner {
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
                 let start = Instant::now();
                 let fp = checkpoint_fingerprint(&puzzle, &options);
-                let mut probe = match IncrementalGenerator::new(&puzzle, options.clone()) {
+                let mut probe = match IncrementalGenerator::new_with_seed(
+                    &puzzle,
+                    options.clone(),
+                    seed_solution.as_ref(),
+                ) {
                     Ok(g) => g.with_cancel(cancel_bg.clone()),
                     Err(err) => {
                         let _ = tx.send(GeneratorUpdate {
@@ -479,10 +514,10 @@ impl GeneratorRunner {
                     active_pool = ActivePoolKind::FirstMove(pool.clone());
 
                     for _ in 0..num_workers {
-                        let mut worker = probe.clone_fresh_worker();
+                        let cancel_w = cancel_bg.clone();
+                        let mut worker = probe.clone_fresh_worker().with_cancel(cancel_w.clone());
                         let pool_w = pool.clone();
                         let wtx = w_tx.clone();
-                        let cancel_w = cancel_bg.clone();
                         let min_rank_w = global_min_rank.clone();
                         let active_w = active_threads_atomic.clone();
                         let idle_w = idle_threads_atomic.clone();
@@ -634,6 +669,7 @@ impl GeneratorRunner {
                     if remaining_total > 0 {
                         let puzzle_arc = (!is_pattern_hc).then(|| Arc::new(puzzle));
                         let opts_arc = (!is_pattern_hc).then(|| Arc::new(options.clone()));
+                        let seed_arc = (!is_pattern_hc).then(|| Arc::new(seed_solution));
                         let chunk_size: u64 = if is_pattern_hc { 4_096 } else { 1_024 };
 
                         for wi in 0..num_workers {
@@ -646,29 +682,46 @@ impl GeneratorRunner {
                             let init_elites = saved_elites.clone();
                             let worker_seed = saved_seed
                                 .wrapping_add((wi as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+                            let skip_seed_eval = wi > 0 || attempts_done_base > 0;
 
                             let mut pattern_worker =
                                 is_pattern_hc.then(|| probe.clone_fresh_worker());
                             let p_arc = puzzle_arc.clone();
                             let o_arc = opts_arc.clone();
+                            let s_arc = seed_arc.clone();
 
                             handles.push(std::thread::spawn(move || {
                                 active_w.fetch_add(1, Ordering::Relaxed);
                                 let mut gen = if let Some(mut w) = pattern_worker.take() {
-                                    w = w.with_hill_climb_budget(worker_seed, 1);
+                                    w = w
+                                        .with_cancel(cancel_w.clone())
+                                        .with_hill_climb_budget(worker_seed, 1);
                                     if !init_elites.is_empty() {
                                         w.seed_hill_climb_elites(&init_elites);
+                                    }
+                                    if skip_seed_eval {
+                                        w.mark_seed_evaluated();
                                     }
                                     w
                                 } else {
                                     let p = p_arc.unwrap();
                                     let o = o_arc.unwrap();
-                                    let Ok(g) = IncrementalGenerator::new(&p, (*o).clone()) else {
+                                    let s = s_arc.unwrap();
+                                    let Ok(mut g) = IncrementalGenerator::new_with_seed(
+                                        &p,
+                                        (*o).clone(),
+                                        s.as_ref().as_ref(),
+                                    ) else {
                                         active_w.fetch_sub(1, Ordering::Relaxed);
                                         return;
                                     };
-                                    g.with_cancel(cancel_w.clone())
-                                        .with_constructive_budget(worker_seed, 1)
+                                    g = g
+                                        .with_cancel(cancel_w.clone())
+                                        .with_constructive_budget(worker_seed, 1);
+                                    if skip_seed_eval {
+                                        g.mark_seed_evaluated();
+                                    }
+                                    g
                                 };
 
                                 let mut last_flush = Instant::now();
@@ -778,10 +831,10 @@ impl GeneratorRunner {
                     active_pool = ActivePoolKind::ExactCover(pool.clone());
 
                     for _ in 0..num_workers {
-                        let mut worker = probe.clone_fresh_worker();
+                        let cancel_w = cancel_bg.clone();
+                        let mut worker = probe.clone_fresh_worker().with_cancel(cancel_w.clone());
                         let pool_w = pool.clone();
                         let wtx = w_tx.clone();
-                        let cancel_w = cancel_bg.clone();
                         let min_rank_w = global_min_rank.clone();
                         let active_w = active_threads_atomic.clone();
                         let idle_w = idle_threads_atomic.clone();
@@ -1108,6 +1161,10 @@ impl GeneratorRunner {
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
+    pub fn is_stopping(&self) -> bool {
+        self.running && self.cancel.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn is_running(&self) -> bool {
         self.running
     }
@@ -1179,10 +1236,21 @@ pub struct GeneratorRunner {
 
 #[cfg(target_arch = "wasm32")]
 impl GeneratorRunner {
+    #[allow(dead_code)]
     pub fn start(puzzle: Puzzle, options: GeneratorOptions, _max_threads: usize) -> Self {
-        Self::start_inner(puzzle, options, None)
+        Self::start_inner(puzzle, options, None, None)
     }
 
+    pub fn start_with_seed(
+        puzzle: Puzzle,
+        options: GeneratorOptions,
+        _max_threads: usize,
+        seed_solution: Option<VoxelGrid>,
+    ) -> Self {
+        Self::start_inner(puzzle, options, seed_solution, None)
+    }
+
+    #[allow(dead_code)]
     pub fn resume(
         puzzle: Puzzle,
         options: GeneratorOptions,
@@ -1191,17 +1259,40 @@ impl GeneratorRunner {
         prev_solutions: Vec<PuzzleSolution>,
         checkpoint: GeneratorCheckpoint,
     ) -> Self {
-        Self::start_inner(puzzle, options, Some((prev_stats, prev_solutions, checkpoint)))
+        Self::start_inner(
+            puzzle,
+            options,
+            None,
+            Some((prev_stats, prev_solutions, checkpoint)),
+        )
+    }
+
+    pub fn resume_with_seed(
+        puzzle: Puzzle,
+        options: GeneratorOptions,
+        _max_threads: usize,
+        seed_solution: Option<VoxelGrid>,
+        prev_stats: GeneratorStats,
+        prev_solutions: Vec<PuzzleSolution>,
+        checkpoint: GeneratorCheckpoint,
+    ) -> Self {
+        Self::start_inner(
+            puzzle,
+            options,
+            seed_solution,
+            Some((prev_stats, prev_solutions, checkpoint)),
+        )
     }
 
     fn start_inner(
         puzzle: Puzzle,
         options: GeneratorOptions,
+        seed_solution: Option<VoxelGrid>,
         resume_state: Option<(GeneratorStats, Vec<PuzzleSolution>, GeneratorCheckpoint)>,
     ) -> Self {
         let fp = checkpoint_fingerprint(&puzzle, &options);
         let cap = options.max_saved.max(1);
-        match IncrementalGenerator::new(&puzzle, options.clone()) {
+        match IncrementalGenerator::new_with_seed(&puzzle, options.clone(), seed_solution.as_ref()) {
             Ok(mut g) => {
                 let mut agg_stats = GeneratorStats {
                     is_sampled: g.is_constructive() || g.is_pattern_hill_climb(),
@@ -1264,8 +1355,14 @@ impl GeneratorRunner {
                                 if g.is_pattern_hill_climb() {
                                     g = g.with_hill_climb_budget(next_seed, rem.max(1));
                                     g.seed_hill_climb_elites(&elites);
+                                    if attempts_done > 0 {
+                                        g.mark_seed_evaluated();
+                                    }
                                 } else if g.is_constructive() {
                                     g = g.with_constructive_budget(next_seed, rem.max(1));
+                                    if attempts_done > 0 {
+                                        g.mark_seed_evaluated();
+                                    }
                                 }
                                 if rem == 0 {
                                     g.extend_sample_budget(0);
@@ -1361,6 +1458,10 @@ impl GeneratorRunner {
 
     pub fn stop(&mut self) {
         self.cancelled = true;
+    }
+
+    pub fn is_stopping(&self) -> bool {
+        self.running && self.cancelled
     }
 
     pub fn is_running(&self) -> bool {
@@ -1593,24 +1694,30 @@ impl RefineRunner {
         use std::sync::{mpsc, Arc};
 
         let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_bg = cancel.clone();
         let (tx, rx) = mpsc::channel();
 
         std::thread::spawn(move || {
             let res_grid = effective_result_grid(&puzzle, &solution);
             let edge_grid = effective_edge_grid(&puzzle, &res_grid);
-            let report = verify_solution_uniqueness(
+            let cage_grid = puzzle.aligned_cage(res_grid.max);
+            let report = verify_solution_uniqueness_cancellable(
                 &solution,
                 &res_grid,
                 Some(&edge_grid),
+                cage_grid.as_ref(),
                 outer_limits,
                 false,
                 DEFAULT_UNIQUENESS_MAX_STEPS,
+                Some(&cancel_bg),
             );
-            let cp = analyze_critical_path(
+            let cp = analyze_critical_path_cancellable(
                 &solution,
                 &res_grid,
                 &puzzle.placement_volumes,
+                cage_grid.as_ref(),
                 require_connected,
+                Some(&cancel_bg),
             );
             let msg = if report.is_unique_assembly {
                 format!(
@@ -1674,11 +1781,13 @@ impl RefineRunner {
         std::thread::spawn(move || {
             let res_grid = effective_result_grid(&puzzle, &solution);
             let edge_grid = effective_edge_grid(&puzzle, &res_grid);
+            let cage_grid = puzzle.aligned_cage(res_grid.max);
             let mut last_send = Instant::now();
             let result = refine_to_unique(
                 &solution,
                 &res_grid,
                 Some(&edge_grid),
+                cage_grid.as_ref(),
                 &puzzle.placement_volumes,
                 &options,
                 &cancel_bg,
@@ -1716,6 +1825,10 @@ impl RefineRunner {
     pub fn stop(&mut self) {
         self.cancel
             .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn is_stopping(&self) -> bool {
+        self.running && self.cancel.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn is_running(&self) -> bool {
@@ -1811,6 +1924,10 @@ impl RefineRunner {
         self.running = false;
     }
 
+    pub fn is_stopping(&self) -> bool {
+        false
+    }
+
     pub fn is_running(&self) -> bool {
         self.running
     }
@@ -1831,10 +1948,12 @@ impl RefineRunner {
             } => {
                 let res_grid = effective_result_grid(&puzzle, &solution);
                 let edge_grid = effective_edge_grid(&puzzle, &res_grid);
+                let cage_grid = puzzle.aligned_cage(res_grid.max);
                 let report = verify_solution_uniqueness(
                     &solution,
                     &res_grid,
                     Some(&edge_grid),
+                    cage_grid.as_ref(),
                     outer_limits,
                     false,
                     150_000,
@@ -1843,6 +1962,7 @@ impl RefineRunner {
                     &solution,
                     &res_grid,
                     &puzzle.placement_volumes,
+                    cage_grid.as_ref(),
                     require_connected,
                 );
                 let msg = if report.is_unique_assembly {
@@ -1885,11 +2005,13 @@ impl RefineRunner {
             } => {
                 let res_grid = effective_result_grid(&puzzle, &solution);
                 let edge_grid = effective_edge_grid(&puzzle, &res_grid);
+                let cage_grid = puzzle.aligned_cage(res_grid.max);
                 let cancel = std::sync::atomic::AtomicBool::new(false);
                 let result = refine_to_unique(
                     &solution,
                     &res_grid,
                     Some(&edge_grid),
+                    cage_grid.as_ref(),
                     &puzzle.placement_volumes,
                     &options,
                     &cancel,
@@ -2124,7 +2246,8 @@ mod tests {
     fn uniqueness_filter_and_critical_path_refinement_work_on_6_piece_burr() {
         let puzzle = classic_6_piece_burr_with_placements();
 
-        // 1. Generator with inline uniqueness verification + auto-refine from official level >= 2 on max_empty = 1.
+        // 1. Generator with inline uniqueness verification + auto-refine from official level >= 2 on max_empty = 1
+        // (with min_move_level = 1 to also verify puzzles below verify_unique_min_level are ignored!).
         let opts = GeneratorOptions {
             outer_limits: true,
             require_connected: true,
@@ -2132,7 +2255,7 @@ mod tests {
             notchable_only: true,
             allow_empty: true,
             max_empty_voxels: 1,
-            min_move_level: 2,
+            min_move_level: 1,
             max_saved: 10,
             verify_unique: true,
             verify_unique_min_level: 2,
@@ -2208,6 +2331,7 @@ mod tests {
         {
             let res_grid = effective_result_grid(&puzzle, non_unique);
             let edge_grid = effective_edge_grid(&puzzle, &res_grid);
+            let cage_grid = puzzle.aligned_cage(res_grid.max);
             let cancel = std::sync::atomic::AtomicBool::new(false);
             let ropts = RefineOptions {
                 outer_limits: true,
@@ -2224,6 +2348,7 @@ mod tests {
                 non_unique,
                 &res_grid,
                 Some(&edge_grid),
+                cage_grid.as_ref(),
                 &puzzle.placement_volumes,
                 &ropts,
                 &cancel,
@@ -2324,11 +2449,11 @@ mod tests {
             );
         }
 
-        // Verify lucky seed reproducibility on identical config!
+        // Verify lucky seed reproducibility on identical config (single-threaded avoids dynamic chunk-steal jitter).
         let mut small_opts = opts;
         small_opts.max_sample_attempts = 20_000;
-        let (r1_stats, r1_sols, _) = run_once(puzzle.clone(), small_opts.clone(), 4);
-        let (r2_stats, r2_sols, _) = run_once(puzzle, small_opts, 4);
+        let (r1_stats, r1_sols, _) = run_once(puzzle.clone(), small_opts.clone(), 1);
+        let (r2_stats, r2_sols, _) = run_once(puzzle, small_opts, 1);
         assert_eq!(r1_stats.checked, r2_stats.checked);
         assert_eq!(r1_stats.best_level, r2_stats.best_level);
         assert_eq!(r1_sols.len(), r2_sols.len());
@@ -2584,6 +2709,67 @@ mod tests {
             "expected high-level saved puzzles (best L{}, saved {})",
             stats.best_level,
             sols.len()
+        );
+    }
+
+    #[test]
+    fn excaliburr_test_stops_promptly_under_heavy_uniqueness_and_refine() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/excaliburr_test.puz");
+        if !path.exists() {
+            return;
+        }
+        let bytes = std::fs::read(path).expect("read excaliburr_test.puz");
+        let puzzle = parse_puz_bytes(&bytes).expect("parse excaliburr_test.puz");
+        let opts = puzzle.generator_options.clone().unwrap_or_default();
+        let mut runner = GeneratorRunner::start(puzzle, opts, 16);
+        let run_start = std::time::Instant::now();
+        let mut stats = GeneratorStats::default();
+        let mut active_threads = 0usize;
+        while runner.is_running() && run_start.elapsed().as_millis() < 2_500 {
+            for upd in runner.poll() {
+                assert!(upd.error.is_none(), "unexpected error: {:?}", upd.error);
+                stats = upd.stats;
+                active_threads = upd.active_threads;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        let stop_start = std::time::Instant::now();
+        runner.stop();
+        assert!(runner.is_stopping() || !runner.is_running());
+        let mut cancelled = false;
+        while runner.is_running() {
+            for upd in runner.poll() {
+                assert!(upd.error.is_none(), "unexpected error: {:?}", upd.error);
+                stats = upd.stats;
+                if upd.finished {
+                    cancelled = upd.cancelled;
+                }
+            }
+            if stop_start.elapsed().as_secs() >= 5 {
+                panic!(
+                    "GeneratorRunner::stop() timed out after 5s on excaliburr_test.puz (checked={}, ucheck={})",
+                    stats.checked, stats.uniqueness_checked
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let stop_ms = stop_start.elapsed().as_millis();
+        eprintln!(
+            "excaliburr_test.puz (2.5s run, {}t): checked={}, disasm={}, ucheck={}, best=L{} ({}m), stop_latency={}ms, cancelled={}",
+            active_threads,
+            stats.checked,
+            stats.valid_disassemblable,
+            stats.uniqueness_checked,
+            stats.best_level,
+            stats.best_moves,
+            stop_ms,
+            cancelled
+        );
+        assert!(
+            stop_ms < 1_000,
+            "Stop took {stop_ms} ms on excaliburr_test.puz (expected < 1000 ms)"
         );
     }
 }

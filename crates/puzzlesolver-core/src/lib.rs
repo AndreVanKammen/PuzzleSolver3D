@@ -33,7 +33,8 @@ pub use types::{
     MAX_SOLUTION_STEPS_TOTAL, OUT_OF_PUZ_POS, SOLVE_ENGINE_VERSION,
 };
 pub use uniqueness::{
-    analyze_critical_path, effective_edge_grid, effective_result_grid, refine_to_unique,
-    verify_solution_uniqueness, CriticalPathAnalysis, RefineOptions, RefineProgress, RefineResult,
-    DEFAULT_UNIQUENESS_MAX_STEPS,
+    analyze_critical_path, analyze_critical_path_cancellable, effective_edge_grid,
+    effective_result_grid, refine_to_unique, verify_solution_uniqueness,
+    verify_solution_uniqueness_cancellable, CriticalPathAnalysis, RefineOptions, RefineProgress,
+    RefineResult, DEFAULT_UNIQUENESS_MAX_STEPS,
 };

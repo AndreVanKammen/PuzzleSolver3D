@@ -1,7 +1,10 @@
 use std::collections::HashSet;
 use std::hash::{BuildHasher, Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
-use crate::analysis::{analyze_puzzle, AnalysisError, AnalysisResult, RotationOffsets};
+use crate::analysis::{
+    analyze_puzzle_cancellable, AnalysisError, AnalysisResult, RotationOffsets,
+};
 use crate::types::{
     disassembly_level_of_shifts, offset_for_max, xyz_from_offset, Int3D, PiecePlacement, Puzzle,
     PuzzleSolution, PuzzleStats, ShiftEntry, SolveOptions, VoxelGrid, MAX_MOVES_PER_PIECE,
@@ -185,7 +188,19 @@ impl DisassemblyWorker {
         stats: &mut PuzzleStats,
     ) -> Option<Vec<ShiftEntry>> {
         self.inner
-            .disassemble(analysis, placements, piece_count, stats)
+            .disassemble_cancellable(analysis, placements, piece_count, stats, None)
+    }
+
+    pub fn disassemble_cancellable(
+        &mut self,
+        analysis: &AnalysisResult,
+        placements: &[PiecePlacement],
+        piece_count: usize,
+        stats: &mut PuzzleStats,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Vec<ShiftEntry>> {
+        self.inner
+            .disassemble_cancellable(analysis, placements, piece_count, stats, cancel)
     }
 }
 
@@ -196,6 +211,8 @@ pub struct SolutionCollector {
     save_solutions: bool,
     piece_count: usize,
     limits: Option<SolutionLimits>,
+    /// Optional symmetry filter `(rot, mirrored)` that preserve the fixed cage; `None` = all 48.
+    cage_symmetries: Option<Vec<(u8, bool)>>,
     seen_keys: HashSet<Box<[u8]>, FxBuildHasher>,
     pub solutions: Vec<PuzzleSolution>,
     pub newly_found: Vec<PuzzleSolution>,
@@ -225,11 +242,18 @@ impl SolutionCollector {
             save_solutions: options.save_solutions,
             piece_count,
             limits,
+            cage_symmetries: None,
             seen_keys: HashSet::with_hasher(FxBuildHasher),
             solutions: Vec::new(),
             newly_found: Vec::new(),
             dirty: false,
         }
+    }
+
+    /// Restrict solution symmetry deduplication to octahedral symmetries that preserve `cage`.
+    pub fn with_cage(mut self, cage: Option<&VoxelGrid>) -> Self {
+        self.cage_symmetries = cage.map(compute_grid_octahedral_symmetries);
+        self
     }
 
     pub fn set_max_saved(&mut self, max_saved: Option<usize>) {
@@ -252,7 +276,11 @@ impl SolutionCollector {
             return;
         }
         if !self.allow_doubles {
-            let key = canonical_solution_key(&sol_grid, self.piece_count);
+            let key = canonical_solution_key(
+                &sol_grid,
+                self.piece_count,
+                self.cage_symmetries.as_deref(),
+            );
             if !self.seen_keys.insert(key) {
                 return;
             }
@@ -340,7 +368,14 @@ pub struct IncrementalSolver {
 
 impl IncrementalSolver {
     pub fn new(puzzle: &Puzzle) -> Result<Self, AnalysisError> {
-        let analysis = analyze_puzzle(puzzle)?;
+        Self::new_with_cancel(puzzle, None)
+    }
+
+    pub fn new_with_cancel(
+        puzzle: &Puzzle,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Self, AnalysisError> {
+        let analysis = analyze_puzzle_cancellable(puzzle, cancel)?;
         let piece_count = puzzle.pieces.len();
 
         let nr_of_bits = analysis.result_offsets.len();
@@ -406,6 +441,8 @@ impl IncrementalSolver {
         }
 
         let initial_indices: Vec<usize> = (0..all_placements.len()).collect();
+        let collector = SolutionCollector::new(puzzle.options, piece_count, None)
+            .with_cage(analysis.cage_ro.as_ref().map(|ro| &ro.rot_grid));
         let mut solver = Self {
             options: puzzle.options,
             piece_count,
@@ -419,7 +456,7 @@ impl IncrementalSolver {
             chosen: Vec::with_capacity(piece_count),
             stack: Vec::with_capacity(piece_count + 1),
             disasm: Disassembler::new(),
-            collector: SolutionCollector::new(puzzle.options, piece_count, None),
+            collector,
             defer_disassembly: false,
             pending_assemblies: Vec::new(),
             scan_count: 0,
@@ -592,12 +629,24 @@ impl IncrementalSolver {
 
     /// Execute up to `max_steps` search iterations.
     pub fn step_budget(&mut self, max_steps: usize) -> StepStatus {
+        self.step_budget_cancellable(max_steps, None)
+    }
+
+    /// Execute up to `max_steps` search iterations, aborting promptly when `cancel` becomes true.
+    pub fn step_budget_cancellable(
+        &mut self,
+        max_steps: usize,
+        cancel: Option<&AtomicBool>,
+    ) -> StepStatus {
         if self.finished {
             return StepStatus::Finished;
         }
 
         let mut steps = 0usize;
         while steps < max_steps {
+            if (steps & 63) == 0 && cancel.is_some_and(|c| c.load(AtomicOrdering::Relaxed)) {
+                break;
+            }
             steps += 1;
 
             let Some(frame) = self.stack.last_mut() else {
@@ -643,8 +692,11 @@ impl IncrementalSolver {
                     continue;
                 }
                 self.chosen.push(cand_idx);
-                self.on_solution_found();
+                self.on_solution_found(cancel);
                 self.chosen.pop();
+                if cancel.is_some_and(|c| c.load(AtomicOrdering::Relaxed)) {
+                    break;
+                }
             } else {
                 let bits = &self.all_placements[cand_idx].bits;
                 for w in 0..self.num_words {
@@ -757,7 +809,7 @@ impl IncrementalSolver {
         })
     }
 
-    fn on_solution_found(&mut self) {
+    fn on_solution_found(&mut self, cancel: Option<&AtomicBool>) {
         self.stats.solutions_assembled += 1;
 
         let (sol_grid, placements) = self.build_viewable_assembly();
@@ -771,11 +823,12 @@ impl IncrementalSolver {
         }
 
         let shifts = if self.options.disassemble {
-            let Some(shifts) = self.disasm.disassemble(
+            let Some(shifts) = self.disasm.disassemble_cancellable(
                 &self.analysis,
                 &placements,
                 self.piece_count,
                 &mut self.stats,
+                cancel,
             ) else {
                 return;
             };
@@ -846,10 +899,47 @@ impl IncrementalSolver {
     }
 }
 
+/// Precompute all octahedral symmetries `(rot, mirrored)` (out of 48) that map `grid` onto itself.
+fn compute_grid_octahedral_symmetries(grid: &VoxelGrid) -> Vec<(u8, bool)> {
+    let mut syms = Vec::new();
+    for rot in 0..24u8 {
+        let rotated = grid.rotated(rot);
+        if rotated.max != grid.max {
+            continue;
+        }
+        if rotated
+            .data
+            .iter()
+            .zip(grid.data.iter())
+            .all(|(&a, &b)| (a != 0) == (b != 0))
+        {
+            syms.push((rot, false));
+        }
+        let mirrored = rotated.mirrored(1);
+        if mirrored
+            .data
+            .iter()
+            .zip(grid.data.iter())
+            .all(|(&a, &b)| (a != 0) == (b != 0))
+        {
+            syms.push((rot, true));
+        }
+    }
+    if syms.is_empty() {
+        syms.push((0, false));
+    }
+    syms
+}
+
 /// Compute a canonical symmetry- and relabeling-invariant byte key for a solved grid across all
-/// 48 octahedral symmetries (24 proper rotations × optional Y-axis mirror).
+/// allowed octahedral symmetries (all 48 when `allowed_syms` is `None`, or only cage-preserving
+/// symmetries when a fixed cage is present).
 /// Nibble-packs IDs when `piece_count <= 15` to halve memory usage.
-fn canonical_solution_key(grid: &VoxelGrid, piece_count: usize) -> Box<[u8]> {
+fn canonical_solution_key(
+    grid: &VoxelGrid,
+    piece_count: usize,
+    allowed_syms: Option<&[(u8, bool)]>,
+) -> Box<[u8]> {
     let pack4 = piece_count <= 15;
     let out_len = if pack4 {
         (grid.data.len() + 1) / 2
@@ -908,14 +998,33 @@ fn canonical_solution_key(grid: &VoxelGrid, piece_count: usize) -> Box<[u8]> {
         }
     };
 
-    for rot in 0..24u8 {
-        let rotated = grid.rotated(rot);
-        if rotated.max != grid.max {
-            continue;
+    if let Some(syms) = allowed_syms {
+        for &(rot, mirrored) in syms {
+            let rotated = if rot == 0 {
+                grid.clone()
+            } else {
+                grid.rotated(rot)
+            };
+            if rotated.max != grid.max {
+                continue;
+            }
+            if mirrored {
+                let m = rotated.mirrored(1);
+                consider(&m);
+            } else {
+                consider(&rotated);
+            }
         }
-        consider(&rotated);
-        let mirrored = rotated.mirrored(1);
-        consider(&mirrored);
+    } else {
+        for rot in 0..24u8 {
+            let rotated = grid.rotated(rot);
+            if rotated.max != grid.max {
+                continue;
+            }
+            consider(&rotated);
+            let mirrored = rotated.mirrored(1);
+            consider(&mirrored);
+        }
     }
 
     best.into_boxed_slice()
@@ -1006,6 +1115,10 @@ pub(crate) struct Disassembler {
     /// `>0` = free slide gap before collision,
     /// `127` = no collision along that axis.
     dist: [[[i8; 3]; MAX_PIECES]; MAX_PIECES],
+    /// Distance piece `p` can move in `+axis` before hitting the immovable cage.
+    cage_dist_pos: [[i8; 3]; MAX_PIECES],
+    /// Distance piece `p` can move in `-axis` before hitting the immovable cage.
+    cage_dist_neg: [[i8; 3]; MAX_PIECES],
     cache_pos: [Int3D; MAX_PIECES],
     cache_pl: [PiecePlacement; MAX_PIECES],
     // Reusable BFS buffers (avoid heap reallocations across thousands of assemblies).
@@ -1020,6 +1133,8 @@ impl Disassembler {
     pub(crate) fn new() -> Self {
         Self {
             dist: [[[127; 3]; MAX_PIECES]; MAX_PIECES],
+            cage_dist_pos: [[127; 3]; MAX_PIECES],
+            cage_dist_neg: [[127; 3]; MAX_PIECES],
             cache_pos: [Int3D::new(i16::MIN, i16::MIN, i16::MIN); MAX_PIECES],
             cache_pl: [PiecePlacement {
                 offset: u16::MAX,
@@ -1047,7 +1162,25 @@ impl Disassembler {
         out: &[bool; MAX_PIECES],
         piece1_index: usize,
         piece_count: usize,
+        cage_active: bool,
     ) -> RelKey {
+        if cage_active {
+            let mut deltas = [[0i8; 3]; MAX_PIECES];
+            for t in 0..piece_count {
+                if !out[t] {
+                    let d = pos[t];
+                    deltas[t] = [
+                        d.x.clamp(-127, 127) as i8,
+                        d.y.clamp(-127, 127) as i8,
+                        d.z.clamp(-127, 127) as i8,
+                    ];
+                }
+            }
+            return RelKey {
+                len: piece_count as u8,
+                deltas,
+            };
+        }
         let anchor = pos[piece1_index];
         let mut deltas = [[0i8; 3]; MAX_PIECES];
         let mut len = 0usize;
@@ -1074,7 +1207,17 @@ impl Disassembler {
         out: &[bool; MAX_PIECES],
         piece1_index: usize,
         piece_count: usize,
+        cage_active: bool,
     ) -> [Int3D; MAX_PIECES] {
+        if cage_active {
+            let mut rel = [Int3D::ZERO; MAX_PIECES];
+            for t in 0..piece_count {
+                if !out[t] {
+                    rel[t] = pos[t];
+                }
+            }
+            return rel;
+        }
         let anchor = pos[piece1_index];
         let mut rel = [Int3D::ZERO; MAX_PIECES];
         for t in (piece1_index + 1)..piece_count {
@@ -1092,15 +1235,28 @@ impl Disassembler {
         piece_count: usize,
         stats: &mut PuzzleStats,
     ) -> Option<Vec<ShiftEntry>> {
+        self.disassemble_cancellable(analysis, placements, piece_count, stats, None)
+    }
+
+    pub(crate) fn disassemble_cancellable(
+        &mut self,
+        analysis: &AnalysisResult,
+        placements: &[PiecePlacement],
+        piece_count: usize,
+        stats: &mut PuzzleStats,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Vec<ShiftEntry>> {
         let mut out_of_puzzle = [false; MAX_PIECES];
         let mut sub_move_level = [0u8; MAX_PIECES];
         let mut pieces_remaining = piece_count;
         let mut current_pos = [Int3D::ZERO; MAX_PIECES];
+        let mut cage_present = analysis.cage_ro.is_some();
+        let mut cage_sub_level = 0u8;
 
         // Fast-fail for immediately locked assemblies (~85-99% of generated candidates):
         // compute initial pairwise distances once and bail before seeding BFS/history if no
         // non-empty proper closed subset can slide even 1 voxel in any of the 6 directions.
-        if piece_count > 1 {
+        if piece_count > 1 || cage_present {
             self.reset_cache();
             self.update_distance_array(
                 analysis,
@@ -1108,11 +1264,12 @@ impl Disassembler {
                 &current_pos,
                 &out_of_puzzle,
                 piece_count,
+                cage_present,
                 stats,
             );
             let mut any_movable = false;
             for angle in [-3i8, -2, -1, 1, 2, 3] {
-                if self.has_any_initial_move(angle, piece_count) {
+                if self.has_any_initial_move(angle, piece_count, cage_present) {
                     any_movable = true;
                     break;
                 }
@@ -1129,6 +1286,7 @@ impl Disassembler {
         let mut first_wave = true;
 
         while pieces_remaining > 0 {
+            let cage_active = cage_present && cage_sub_level == 0;
             let mut inactive = [false; MAX_PIECES];
             let mut active_list = [0usize; MAX_PIECES];
             let mut active_len = 0usize;
@@ -1147,8 +1305,9 @@ impl Disassembler {
             let piece1_index = active_list[0];
             let anchor_bit = 1u32 << piece1_index;
 
-            // Single remaining piece in this sub-assembly exits directly in 1 move.
-            if active_len == 1 {
+            // Single remaining piece in a cage-free sub-assembly exits directly in 1 move.
+            // When `cage_active` is true, even a single piece must navigate out of the cage via BFS.
+            if active_len == 1 && !cage_active {
                 let exit_pos = apply_move_mask(&current_pos, anchor_bit, -3, OUT_OF_PUZ_POS);
                 stats.total_piece_moved += 1;
                 self.history.push(exit_pos);
@@ -1165,6 +1324,9 @@ impl Disassembler {
                             }
                         }
                     }
+                    if cage_present && cage_sub_level > 0 {
+                        cage_sub_level -= 1;
+                    }
                 }
                 continue;
             }
@@ -1179,17 +1341,28 @@ impl Disassembler {
             self.cur_frontier.clear();
             self.next_frontier.clear();
 
-            // Seed BFS with current state (relative to an active piece in this sub-assembly).
-            let seed_key = Self::make_key(&current_pos, &inactive, piece1_index, piece_count);
+            // Seed BFS with current state (relative to cage when caged, or piece1_index when free).
+            let seed_key = Self::make_key(
+                &current_pos,
+                &inactive,
+                piece1_index,
+                piece_count,
+                cage_active,
+            );
             self.visited.insert(seed_key);
             self.prev_nodes.push(PrevNode {
                 from_idx: usize::MAX,
-                piece1_ofs: current_pos[piece1_index],
+                piece1_ofs: if cage_active {
+                    Int3D::ZERO
+                } else {
+                    current_pos[piece1_index]
+                },
                 rel_positions: Self::make_rel(
                     &current_pos,
                     &inactive,
                     piece1_index,
                     piece_count,
+                    cage_active,
                 ),
             });
             self.next_frontier.push(BfsNode {
@@ -1199,7 +1372,7 @@ impl Disassembler {
                 from_s_mask: 0,
             });
 
-            let mut found_exit: Option<(usize, usize, [Int3D; MAX_PIECES])> = None;
+            let mut found_exit: Option<(usize, usize, bool, [Int3D; MAX_PIECES])> = None;
             let mut tree_depth = 0usize;
 
             while !self.next_frontier.is_empty() && found_exit.is_none() {
@@ -1211,6 +1384,9 @@ impl Disassembler {
                 let frontier_len = self.cur_frontier.len();
 
                 'expand: for fi in 0..frontier_len {
+                    if (fi & 31) == 0 && cancel.is_some_and(|c| c.load(AtomicOrdering::Relaxed)) {
+                        return None;
+                    }
                     let node = self.cur_frontier[fi];
                     self.update_distance_array(
                         analysis,
@@ -1218,18 +1394,35 @@ impl Disassembler {
                         &node.positions,
                         &inactive,
                         piece_count,
+                        cage_active,
                         stats,
                     );
 
                     for angle in [-3i8, -2, -1, 1, 2, 3] {
                         let axis = (angle.abs() - 1) as usize;
 
-                        // Backward 0-edge BFS from `piece1_index`: any piece that can reach the
-                        // anchor via 0-gap pushes can never belong to an anchor-free moving subset.
-                        // Eliminates locked directions immediately and shrinks the remaining DAG
-                        // to just the few unconstrained pieces.
-                        let mut reaches_anchor = anchor_bit;
-                        let mut b_frontier = anchor_bit;
+                        // Backward 0-edge BFS from the fixed anchor (the cage when `cage_active`,
+                        // otherwise `piece1_index`): any piece that can reach the anchor via 0-gap
+                        // pushes can never belong to a moving subset.
+                        let (mut reaches_anchor, mut b_frontier) = if cage_active {
+                            let mut blocked = 0u32;
+                            let mut am = active_mask;
+                            while am != 0 {
+                                let u = am.trailing_zeros() as usize;
+                                am &= am - 1;
+                                let hit = if angle > 0 {
+                                    self.cage_dist_neg[u][axis]
+                                } else {
+                                    self.cage_dist_pos[u][axis]
+                                };
+                                if hit == 0 {
+                                    blocked |= 1u32 << u;
+                                }
+                            }
+                            (blocked, blocked)
+                        } else {
+                            (anchor_bit, anchor_bit)
+                        };
                         while b_frontier != 0 && reaches_anchor != active_mask {
                             let target = b_frontier.trailing_zeros() as usize;
                             b_frontier &= b_frontier - 1;
@@ -1267,6 +1460,7 @@ impl Disassembler {
                                 piece1_index,
                                 piece_count,
                                 &inactive,
+                                cage_active,
                                 analysis.result_max,
                                 stats,
                                 &mut best_exit,
@@ -1381,6 +1575,7 @@ impl Disassembler {
                                 piece1_index,
                                 piece_count,
                                 &inactive,
+                                cage_active,
                                 analysis.result_max,
                                 stats,
                                 &mut best_exit,
@@ -1416,6 +1611,7 @@ impl Disassembler {
                                                 piece1_index,
                                                 piece_count,
                                                 &inactive,
+                                                cage_active,
                                                 analysis.result_max,
                                                 stats,
                                                 &mut best_exit,
@@ -1452,33 +1648,46 @@ impl Disassembler {
                     let idx = self.prev_nodes.len();
                     self.prev_nodes.push(PrevNode {
                         from_idx: ex.from_idx,
-                        piece1_ofs: ex.new_pos[piece1_index],
+                        piece1_ofs: if cage_active {
+                            Int3D::ZERO
+                        } else {
+                            ex.new_pos[piece1_index]
+                        },
                         rel_positions: Self::make_rel(
                             &ex.new_pos,
                             &inactive,
                             piece1_index,
                             piece_count,
+                            cage_active,
                         ),
                     });
                     if ex.move_count > 1 {
-                        for q in 0..piece_count {
-                            if (ex.move_mask & (1u32 << q)) == 0 && !out_of_puzzle[q] {
-                                if sub_move_level[q] == 0 {
-                                    pieces_remaining -= 1;
+                        let escaped_all_from_cage = cage_active && ex.move_mask == active_mask;
+                        if !escaped_all_from_cage {
+                            for q in 0..piece_count {
+                                if (ex.move_mask & (1u32 << q)) == 0 && !out_of_puzzle[q] {
+                                    if sub_move_level[q] == 0 {
+                                        pieces_remaining -= 1;
+                                    }
+                                    sub_move_level[q] += 1;
                                 }
-                                sub_move_level[q] += 1;
+                            }
+                            if cage_present {
+                                cage_sub_level += 1;
                             }
                         }
-                        found_exit = Some((idx, 0, ex.new_pos));
+                        found_exit = Some((idx, 0, escaped_all_from_cage, ex.new_pos));
                     } else {
                         let exit_piece = ex.move_mask.trailing_zeros() as usize;
                         pieces_remaining -= 1;
-                        found_exit = Some((idx, exit_piece + 1, ex.new_pos));
+                        found_exit = Some((idx, exit_piece + 1, false, ex.new_pos));
                     }
                 }
             }
 
-            let Some((mut exit_idx, exit_piece_1based, exit_pos)) = found_exit else {
+            let Some((mut exit_idx, exit_piece_1based, escaped_all_from_cage, exit_pos)) =
+                found_exit
+            else {
                 return None;
             };
 
@@ -1489,10 +1698,18 @@ impl Disassembler {
             for slot in (0..tree_depth).rev() {
                 let pnode = self.prev_nodes[exit_idx];
                 let mut pos = base_pos;
-                pos[piece1_index] = pnode.piece1_ofs;
-                for t in (piece1_index + 1)..piece_count {
-                    if !inactive[t] {
-                        pos[t] = pnode.rel_positions[t].add(pnode.piece1_ofs);
+                if cage_active {
+                    for t in 0..piece_count {
+                        if !inactive[t] {
+                            pos[t] = pnode.rel_positions[t];
+                        }
+                    }
+                } else {
+                    pos[piece1_index] = pnode.piece1_ofs;
+                    for t in (piece1_index + 1)..piece_count {
+                        if !inactive[t] {
+                            pos[t] = pnode.rel_positions[t].add(pnode.piece1_ofs);
+                        }
                     }
                 }
                 self.history[base_idx + slot] = pos;
@@ -1503,9 +1720,15 @@ impl Disassembler {
             if exit_piece_1based != 0 {
                 out_of_puzzle[exit_piece_1based - 1] = true;
             }
+            if escaped_all_from_cage {
+                cage_present = false;
+            }
 
             // PopSubMoves when current detached sub-assembly is completely separated.
             if pieces_remaining == 0 {
+                if cage_active {
+                    cage_present = false;
+                }
                 for q in 0..piece_count {
                     if sub_move_level[q] != 0 {
                         sub_move_level[q] -= 1;
@@ -1513,6 +1736,9 @@ impl Disassembler {
                             pieces_remaining += 1;
                         }
                     }
+                }
+                if cage_present && cage_sub_level > 0 {
+                    cage_sub_level -= 1;
                 }
             }
         }
@@ -1545,17 +1771,31 @@ impl Disassembler {
         Some(shifts)
     }
 
-    /// Fast initial locked check: returns `true` iff some non-empty proper 0-closed subset
-    /// can slide along `angle` (equivalently, some piece cannot reach anchor `0` via 0-edges).
-    fn has_any_initial_move(&self, angle: i8, piece_count: usize) -> bool {
+    /// Fast initial locked check: returns `true` iff some non-empty 0-closed subset
+    /// can slide along `angle` (equivalently, some piece cannot reach the fixed anchor via 0-edges).
+    fn has_any_initial_move(&self, angle: i8, piece_count: usize, cage_active: bool) -> bool {
         let axis = (angle.abs() - 1) as usize;
         let all_mask = if piece_count == 32 {
             u32::MAX
         } else {
             (1u32 << piece_count) - 1
         };
-        let mut reaches_zero = 1u32;
-        let mut frontier = 1u32;
+        let (mut reaches_zero, mut frontier) = if cage_active {
+            let mut blocked = 0u32;
+            for u in 0..piece_count {
+                let hit = if angle > 0 {
+                    self.cage_dist_neg[u][axis]
+                } else {
+                    self.cage_dist_pos[u][axis]
+                };
+                if hit == 0 {
+                    blocked |= 1u32 << u;
+                }
+            }
+            (blocked, blocked)
+        } else {
+            (1u32, 1u32)
+        };
         while frontier != 0 && reaches_zero != all_mask {
             let target = frontier.trailing_zeros() as usize;
             frontier &= frontier - 1;
@@ -1592,6 +1832,7 @@ impl Disassembler {
         piece1_index: usize,
         piece_count: usize,
         inactive: &[bool; MAX_PIECES],
+        cage_active: bool,
         result_max: Int3D,
         stats: &mut PuzzleStats,
         best_exit: &mut Option<FoundExit>,
@@ -1602,7 +1843,7 @@ impl Disassembler {
         let s_count = s_mask.count_ones() as usize;
         let stay_mask = active_mask & !s_mask;
         let stay_count = active_len - s_count;
-        let (move_mask, move_angle, move_count) = if s_count <= stay_count {
+        let (move_mask, move_angle, move_count) = if cage_active || s_count <= stay_count {
             (s_mask, angle, s_count)
         } else {
             (stay_mask, -angle, stay_count)
@@ -1618,40 +1859,60 @@ impl Disassembler {
         };
 
         let mut max_move_len: i16 = 127;
-        if angle > 0 {
-            let mut tm = stay_mask;
-            'outer_pos: while tm != 0 {
-                let v = tm.trailing_zeros() as usize;
-                tm &= tm - 1;
-                let row = &self.dist[v];
-                let mut sm = s_mask;
-                while sm != 0 {
-                    let u = sm.trailing_zeros() as usize;
-                    sm &= sm - 1;
-                    let hit = row[u][axis] as i16;
-                    if hit < max_move_len {
-                        max_move_len = hit;
-                        if need_exit_only {
-                            break 'outer_pos;
-                        }
+        if cage_active {
+            let mut sm = s_mask;
+            while sm != 0 {
+                let u = sm.trailing_zeros() as usize;
+                sm &= sm - 1;
+                let hit = if angle > 0 {
+                    self.cage_dist_neg[u][axis]
+                } else {
+                    self.cage_dist_pos[u][axis]
+                } as i16;
+                if hit < max_move_len {
+                    max_move_len = hit;
+                    if need_exit_only {
+                        break;
                     }
                 }
             }
-        } else {
-            let mut sm = s_mask;
-            'outer_neg: while sm != 0 {
-                let u = sm.trailing_zeros() as usize;
-                sm &= sm - 1;
-                let row = &self.dist[u];
+        }
+        if max_move_len > 0 && stay_mask != 0 && (!need_exit_only || max_move_len == 127) {
+            if angle > 0 {
                 let mut tm = stay_mask;
-                while tm != 0 {
+                'outer_pos: while tm != 0 {
                     let v = tm.trailing_zeros() as usize;
                     tm &= tm - 1;
-                    let hit = row[v][axis] as i16;
-                    if hit < max_move_len {
-                        max_move_len = hit;
-                        if need_exit_only {
-                            break 'outer_neg;
+                    let row = &self.dist[v];
+                    let mut sm = s_mask;
+                    while sm != 0 {
+                        let u = sm.trailing_zeros() as usize;
+                        sm &= sm - 1;
+                        let hit = row[u][axis] as i16;
+                        if hit < max_move_len {
+                            max_move_len = hit;
+                            if need_exit_only {
+                                break 'outer_pos;
+                            }
+                        }
+                    }
+                }
+            } else {
+                let mut sm = s_mask;
+                'outer_neg: while sm != 0 {
+                    let u = sm.trailing_zeros() as usize;
+                    sm &= sm - 1;
+                    let row = &self.dist[u];
+                    let mut tm = stay_mask;
+                    while tm != 0 {
+                        let v = tm.trailing_zeros() as usize;
+                        tm &= tm - 1;
+                        let hit = row[v][axis] as i16;
+                        if hit < max_move_len {
+                            max_move_len = hit;
+                            if need_exit_only {
+                                break 'outer_neg;
+                            }
                         }
                     }
                 }
@@ -1692,7 +1953,7 @@ impl Disassembler {
             let new_pos = apply_move_mask(&node.positions, move_mask, move_angle, step);
             stats.total_piece_moved += 1;
 
-            let key = Self::make_key(&new_pos, inactive, piece1_index, piece_count);
+            let key = Self::make_key(&new_pos, inactive, piece1_index, piece_count, cage_active);
             if !self.visited.insert(key) {
                 continue;
             }
@@ -1702,8 +1963,18 @@ impl Disassembler {
             let idx = self.prev_nodes.len();
             self.prev_nodes.push(PrevNode {
                 from_idx: node.from_idx,
-                piece1_ofs: new_pos[piece1_index],
-                rel_positions: Self::make_rel(&new_pos, inactive, piece1_index, piece_count),
+                piece1_ofs: if cage_active {
+                    Int3D::ZERO
+                } else {
+                    new_pos[piece1_index]
+                },
+                rel_positions: Self::make_rel(
+                    &new_pos,
+                    inactive,
+                    piece1_index,
+                    piece_count,
+                    cage_active,
+                ),
             });
             if self.next_frontier.len() < MAX_MOVES_PER_PIECE {
                 self.next_frontier.push(BfsNode {
@@ -1719,6 +1990,7 @@ impl Disassembler {
 
     /// Recomputes pairwise directional distances for active pieces that moved since the last call,
     /// using precomputed `u32` ray bitmasks (widened to `u64`) for fast gap calculation.
+    #[allow(clippy::too_many_arguments)]
     fn update_distance_array(
         &mut self,
         analysis: &AnalysisResult,
@@ -1726,6 +1998,7 @@ impl Disassembler {
         current_pos: &[Int3D; MAX_PIECES],
         out_of_puzzle: &[bool; MAX_PIECES],
         piece_count: usize,
+        cage_active: bool,
         stats: &mut PuzzleStats,
     ) {
         stats.total_puzzle_move_check += 1;
@@ -1763,6 +2036,32 @@ impl Disassembler {
             active[i] = true;
         }
 
+        if cage_active {
+            if let Some(ref cage_ro) = analysis.cage_ro {
+                let cage_lo = Int3D::ZERO;
+                let cage_hi = Int3D::new(
+                    cage_ro.max.x - 1,
+                    cage_ro.max.y - 1,
+                    cage_ro.max.z - 1,
+                );
+                for p in 0..piece_count {
+                    if !active[p] || !dirty[p] {
+                        continue;
+                    }
+                    let (d_pos, d_neg) = compute_pair_distances(
+                        ros[p].unwrap(),
+                        lo[p],
+                        hi[p],
+                        cage_ro,
+                        cage_lo,
+                        cage_hi,
+                    );
+                    self.cage_dist_pos[p] = d_pos;
+                    self.cage_dist_neg[p] = d_neg;
+                }
+            }
+        }
+
         for p1 in 0..piece_count.saturating_sub(1) {
             if !active[p1] {
                 continue;
@@ -1773,123 +2072,185 @@ impl Disassembler {
                 if !active[p2] || (!dirty[p1] && !dirty[p2]) {
                     continue;
                 }
-                let (b_lo, b_hi) = (lo[p2], hi[p2]);
-                let ro2 = ros[p2].unwrap();
-
-                let x_ov = !(a_hi.x < b_lo.x || b_hi.x < a_lo.x);
-                let y_ov = !(a_hi.y < b_lo.y || b_hi.y < a_lo.y);
-                let z_ov = !(a_hi.z < b_lo.z || b_hi.z < a_lo.z);
-
-                // Z axis (index 2)
-                let (mut d1, mut d2) = (127i8, 127i8);
-                if x_ov && y_ov {
-                    let x0 = a_lo.x.max(b_lo.x);
-                    let x1 = a_hi.x.min(b_hi.x);
-                    let y0 = a_lo.y.max(b_lo.y);
-                    let y1 = a_hi.y.min(b_hi.y);
-                    let base = a_lo.z.min(b_lo.z);
-                    let span = a_hi.z.max(b_hi.z) - base;
-                    if span < 64 {
-                        let sh1 = (a_lo.z - base) as u32;
-                        let sh2 = (b_lo.z - base) as u32;
-                        let mx1 = ro1.max.x;
-                        let mx2 = ro2.max.x;
-                        'zbit: for y in y0..=y1 {
-                            let row1 = ((y - a_lo.y) * mx1) as usize;
-                            let row2 = ((y - b_lo.y) * mx2) as usize;
-                            for x in x0..=x1 {
-                                let m1 = (ro1.ray_masks[2][row1 + (x - a_lo.x) as usize] as u64) << sh1;
-                                let m2 = (ro2.ray_masks[2][row2 + (x - b_lo.x) as usize] as u64) << sh2;
-                                if m1 == 0 || m2 == 0 {
-                                    continue;
-                                }
-                                update_ray_distances(m1, m2, &mut d1, &mut d2);
-                                if d1 == 0 && d2 == 0 {
-                                    break 'zbit;
-                                }
-                            }
-                        }
-                    } else {
-                        scan_axis_fallback(ro1, a_lo, ro2, b_lo, x0, x1, y0, y1, a_lo.z.min(b_lo.z), a_hi.z.max(b_hi.z), 2, &mut d1, &mut d2);
-                    }
-                }
-                self.dist[p1][p2][2] = d1;
-                self.dist[p2][p1][2] = d2;
-
-                // Y axis (index 1)
-                let (mut d1, mut d2) = (127i8, 127i8);
-                if x_ov && z_ov {
-                    let x0 = a_lo.x.max(b_lo.x);
-                    let x1 = a_hi.x.min(b_hi.x);
-                    let z0 = a_lo.z.max(b_lo.z);
-                    let z1 = a_hi.z.min(b_hi.z);
-                    let base = a_lo.y.min(b_lo.y);
-                    let span = a_hi.y.max(b_hi.y) - base;
-                    if span < 64 {
-                        let sh1 = (a_lo.y - base) as u32;
-                        let sh2 = (b_lo.y - base) as u32;
-                        let mx1 = ro1.max.x;
-                        let mx2 = ro2.max.x;
-                        'ybit: for z in z0..=z1 {
-                            let row1 = ((z - a_lo.z) * mx1) as usize;
-                            let row2 = ((z - b_lo.z) * mx2) as usize;
-                            for x in x0..=x1 {
-                                let m1 = (ro1.ray_masks[1][row1 + (x - a_lo.x) as usize] as u64) << sh1;
-                                let m2 = (ro2.ray_masks[1][row2 + (x - b_lo.x) as usize] as u64) << sh2;
-                                if m1 == 0 || m2 == 0 {
-                                    continue;
-                                }
-                                update_ray_distances(m1, m2, &mut d1, &mut d2);
-                                if d1 == 0 && d2 == 0 {
-                                    break 'ybit;
-                                }
-                            }
-                        }
-                    } else {
-                        scan_axis_fallback(ro1, a_lo, ro2, b_lo, x0, x1, z0, z1, a_lo.y.min(b_lo.y), a_hi.y.max(b_hi.y), 1, &mut d1, &mut d2);
-                    }
-                }
-                self.dist[p1][p2][1] = d1;
-                self.dist[p2][p1][1] = d2;
-
-                // X axis (index 0)
-                let (mut d1, mut d2) = (127i8, 127i8);
-                if y_ov && z_ov {
-                    let y0 = a_lo.y.max(b_lo.y);
-                    let y1 = a_hi.y.min(b_hi.y);
-                    let z0 = a_lo.z.max(b_lo.z);
-                    let z1 = a_hi.z.min(b_hi.z);
-                    let base = a_lo.x.min(b_lo.x);
-                    let span = a_hi.x.max(b_hi.x) - base;
-                    if span < 64 {
-                        let sh1 = (a_lo.x - base) as u32;
-                        let sh2 = (b_lo.x - base) as u32;
-                        let my1 = ro1.max.y;
-                        let my2 = ro2.max.y;
-                        'xbit: for z in z0..=z1 {
-                            let row1 = ((z - a_lo.z) * my1) as usize;
-                            let row2 = ((z - b_lo.z) * my2) as usize;
-                            for y in y0..=y1 {
-                                let m1 = (ro1.ray_masks[0][row1 + (y - a_lo.y) as usize] as u64) << sh1;
-                                let m2 = (ro2.ray_masks[0][row2 + (y - b_lo.y) as usize] as u64) << sh2;
-                                if m1 == 0 || m2 == 0 {
-                                    continue;
-                                }
-                                update_ray_distances(m1, m2, &mut d1, &mut d2);
-                                if d1 == 0 && d2 == 0 {
-                                    break 'xbit;
-                                }
-                            }
-                        }
-                    } else {
-                        scan_axis_fallback(ro1, a_lo, ro2, b_lo, y0, y1, z0, z1, a_lo.x.min(b_lo.x), a_hi.x.max(b_hi.x), 0, &mut d1, &mut d2);
-                    }
-                }
-                self.dist[p1][p2][0] = d1;
-                self.dist[p2][p1][0] = d2;
+                let (d1, d2) =
+                    compute_pair_distances(ro1, a_lo, a_hi, ros[p2].unwrap(), lo[p2], hi[p2]);
+                self.dist[p1][p2] = d1;
+                self.dist[p2][p1] = d2;
             }
         }
     }
+}
+
+/// Compute 3-axis directional free-slide distances between two positioned `RotationOffsets`.
+/// Returns `(d1, d2)` where `d1[axis]` is min distance object 1 can slide in `+axis` before
+/// hitting object 2, and `d2[axis]` is min distance object 2 can slide in `+axis` before hitting 1.
+#[inline]
+fn compute_pair_distances(
+    ro1: &RotationOffsets,
+    a_lo: Int3D,
+    a_hi: Int3D,
+    ro2: &RotationOffsets,
+    b_lo: Int3D,
+    b_hi: Int3D,
+) -> ([i8; 3], [i8; 3]) {
+    let x_ov = !(a_hi.x < b_lo.x || b_hi.x < a_lo.x);
+    let y_ov = !(a_hi.y < b_lo.y || b_hi.y < a_lo.y);
+    let z_ov = !(a_hi.z < b_lo.z || b_hi.z < a_lo.z);
+
+    let mut out1 = [127i8; 3];
+    let mut out2 = [127i8; 3];
+
+    // Z axis (index 2)
+    if x_ov && y_ov {
+        let (mut d1, mut d2) = (127i8, 127i8);
+        let x0 = a_lo.x.max(b_lo.x);
+        let x1 = a_hi.x.min(b_hi.x);
+        let y0 = a_lo.y.max(b_lo.y);
+        let y1 = a_hi.y.min(b_hi.y);
+        let base = a_lo.z.min(b_lo.z);
+        let span = a_hi.z.max(b_hi.z) - base;
+        if span < 64 {
+            let sh1 = (a_lo.z - base) as u32;
+            let sh2 = (b_lo.z - base) as u32;
+            let mx1 = ro1.max.x;
+            let mx2 = ro2.max.x;
+            'zbit: for y in y0..=y1 {
+                let row1 = ((y - a_lo.y) * mx1) as usize;
+                let row2 = ((y - b_lo.y) * mx2) as usize;
+                for x in x0..=x1 {
+                    let m1 = (ro1.ray_masks[2][row1 + (x - a_lo.x) as usize] as u64) << sh1;
+                    let m2 = (ro2.ray_masks[2][row2 + (x - b_lo.x) as usize] as u64) << sh2;
+                    if m1 == 0 || m2 == 0 {
+                        continue;
+                    }
+                    update_ray_distances(m1, m2, &mut d1, &mut d2);
+                    if d1 == 0 && d2 == 0 {
+                        break 'zbit;
+                    }
+                }
+            }
+        } else {
+            scan_axis_fallback(
+                ro1,
+                a_lo,
+                ro2,
+                b_lo,
+                x0,
+                x1,
+                y0,
+                y1,
+                a_lo.z.min(b_lo.z),
+                a_hi.z.max(b_hi.z),
+                2,
+                &mut d1,
+                &mut d2,
+            );
+        }
+        out1[2] = d1;
+        out2[2] = d2;
+    }
+
+    // Y axis (index 1)
+    if x_ov && z_ov {
+        let (mut d1, mut d2) = (127i8, 127i8);
+        let x0 = a_lo.x.max(b_lo.x);
+        let x1 = a_hi.x.min(b_hi.x);
+        let z0 = a_lo.z.max(b_lo.z);
+        let z1 = a_hi.z.min(b_hi.z);
+        let base = a_lo.y.min(b_lo.y);
+        let span = a_hi.y.max(b_hi.y) - base;
+        if span < 64 {
+            let sh1 = (a_lo.y - base) as u32;
+            let sh2 = (b_lo.y - base) as u32;
+            let mx1 = ro1.max.x;
+            let mx2 = ro2.max.x;
+            'ybit: for z in z0..=z1 {
+                let row1 = ((z - a_lo.z) * mx1) as usize;
+                let row2 = ((z - b_lo.z) * mx2) as usize;
+                for x in x0..=x1 {
+                    let m1 = (ro1.ray_masks[1][row1 + (x - a_lo.x) as usize] as u64) << sh1;
+                    let m2 = (ro2.ray_masks[1][row2 + (x - b_lo.x) as usize] as u64) << sh2;
+                    if m1 == 0 || m2 == 0 {
+                        continue;
+                    }
+                    update_ray_distances(m1, m2, &mut d1, &mut d2);
+                    if d1 == 0 && d2 == 0 {
+                        break 'ybit;
+                    }
+                }
+            }
+        } else {
+            scan_axis_fallback(
+                ro1,
+                a_lo,
+                ro2,
+                b_lo,
+                x0,
+                x1,
+                z0,
+                z1,
+                a_lo.y.min(b_lo.y),
+                a_hi.y.max(b_hi.y),
+                1,
+                &mut d1,
+                &mut d2,
+            );
+        }
+        out1[1] = d1;
+        out2[1] = d2;
+    }
+
+    // X axis (index 0)
+    if y_ov && z_ov {
+        let (mut d1, mut d2) = (127i8, 127i8);
+        let y0 = a_lo.y.max(b_lo.y);
+        let y1 = a_hi.y.min(b_hi.y);
+        let z0 = a_lo.z.max(b_lo.z);
+        let z1 = a_hi.z.min(b_hi.z);
+        let base = a_lo.x.min(b_lo.x);
+        let span = a_hi.x.max(b_hi.x) - base;
+        if span < 64 {
+            let sh1 = (a_lo.x - base) as u32;
+            let sh2 = (b_lo.x - base) as u32;
+            let my1 = ro1.max.y;
+            let my2 = ro2.max.y;
+            'xbit: for z in z0..=z1 {
+                let row1 = ((z - a_lo.z) * my1) as usize;
+                let row2 = ((z - b_lo.z) * my2) as usize;
+                for y in y0..=y1 {
+                    let m1 = (ro1.ray_masks[0][row1 + (y - a_lo.y) as usize] as u64) << sh1;
+                    let m2 = (ro2.ray_masks[0][row2 + (y - b_lo.y) as usize] as u64) << sh2;
+                    if m1 == 0 || m2 == 0 {
+                        continue;
+                    }
+                    update_ray_distances(m1, m2, &mut d1, &mut d2);
+                    if d1 == 0 && d2 == 0 {
+                        break 'xbit;
+                    }
+                }
+            }
+        } else {
+            scan_axis_fallback(
+                ro1,
+                a_lo,
+                ro2,
+                b_lo,
+                y0,
+                y1,
+                z0,
+                z1,
+                a_lo.x.min(b_lo.x),
+                a_hi.x.max(b_hi.x),
+                0,
+                &mut d1,
+                &mut d2,
+            );
+        }
+        out1[0] = d1;
+        out2[0] = d2;
+    }
+
+    (out1, out2)
 }
 
 /// Update directional minimum free-slide distances along a single bit-packed ray (`u64`).
@@ -2278,6 +2639,7 @@ mod tests {
             sorted_indices: (0..5).collect(),
             result_offsets: Vec::new(),
             edge_offsets: Vec::new(),
+            cage_ro: None,
             result_symmetry: [false; 24],
             result_max: max,
             empty_room: 0,
@@ -2375,6 +2737,7 @@ mod tests {
             sorted_indices: (0..4).collect(),
             result_offsets: Vec::new(),
             edge_offsets: Vec::new(),
+            cage_ro: None,
             result_symmetry: [false; 24],
             result_max: max,
             empty_room: 0,
@@ -2394,5 +2757,211 @@ mod tests {
         assert_eq!(shifts[1].delta, Int3D::new(-1, 0, 0));
         assert_eq!(shifts[1].pieces, vec![2, 3]);
         assert_eq!(shifts[2].pieces, vec![4]);
+    }
+
+    #[test]
+    fn cage_requires_multi_move_exit_even_for_single_piece_and_blocks_sealed_box() {
+        // 5x5x3 box: outer shell is an immovable cage, interior (1..=3, 1..=3, 1) is empty except
+        // for a single 1x1x1 piece constrained to sit at (1, 1, 1).
+        let max = Int3D::new(5, 5, 3);
+        let mut cage = VoxelGrid::new(max);
+        for z in 0..3 {
+            for y in 0..5 {
+                for x in 0..5 {
+                    let is_interior = z == 1 && (1..=3).contains(&x) && (1..=3).contains(&y);
+                    if !is_interior {
+                        cage.set(x, y, z, 1);
+                    }
+                }
+            }
+        }
+        // Only allow the piece to assemble at (1, 1, 1).
+        let mut result = VoxelGrid::new(max);
+        result.set(1, 1, 1, 1);
+
+        let mut piece = VoxelGrid::new(Int3D::new(1, 1, 1));
+        piece.set(0, 0, 0, 1);
+
+        let mut sealed = Puzzle::new();
+        sealed.pieces.push(piece.clone());
+        sealed.result = result.clone();
+        sealed.cage = cage.clone();
+        sealed.options = SolveOptions {
+            outer_limits: false,
+            disassemble: true,
+            allow_doubles: false,
+            save_solutions: true,
+            scan_for_placement: false,
+        };
+
+        let rep_sealed = solve_puzzle(&sealed).expect("sealed cage must analyze");
+        assert_eq!(rep_sealed.stats.solutions_assembled, 1);
+        assert_eq!(
+            rep_sealed.stats.solutions_disassembled, 0,
+            "completely sealed cage must not allow disassembly"
+        );
+
+        // Open a single exit hole on the +X wall at (4, 3, 1):
+        // Piece starts at (1, 1, 1) -> must slide +2 in Y to (1, 3, 1), then exit +X through (4, 3, 1) -> Level 2!
+        let mut open_cage = cage;
+        open_cage.set(4, 3, 1, 0);
+        let mut open_puz = sealed;
+        open_puz.cage = open_cage;
+
+        let rep_open = solve_puzzle(&open_puz).expect("open cage must solve");
+        assert_eq!(rep_open.stats.solutions_disassembled, 1);
+        assert_eq!(rep_open.solutions.len(), 1);
+        let dl = disassembly_level_of_shifts(&rep_open.solutions[0].shifts, max);
+        assert_eq!(
+            dl.first_separation, 2,
+            "expected 2-move L-shaped escape out of cage, got shifts: {:?}",
+            rep_open.solutions[0].shifts
+        );
+    }
+
+    #[test]
+    fn cage_asymmetry_preserves_valid_orientation_under_rule4() {
+        // 3x3x3 cube where the interior "Can contain" is a symmetric 1x3x1 + 3x1x1 cross?
+        // Even simpler: 4x3x3 box with a symmetric 2x1x1 interior at (1..=2, 1, 1) and an
+        // asymmetric 1x1x1 cage opening ONLY on the +X face (3, 1, 1).
+        // Put a 2x1x1 L-bar? Wait: test a 2x2x1 interior square at (1..=2, 1..=2, 1) inside a
+        // 4x4x3 cage with a 1-wide slot at (3, 1, 1) and a 1x2x1 bar + 1x1x1 plug:
+        // Only when the 1x2x1 bar is oriented along X at y=1 (or parallel) can it slide out!
+        let max = Int3D::new(4, 4, 3);
+        let mut cage = VoxelGrid::new(max);
+        for z in 0..3 {
+            for y in 0..4 {
+                for x in 0..4 {
+                    let interior = z == 1 && (1..=2).contains(&x) && (1..=2).contains(&y);
+                    if !interior {
+                        cage.set(x, y, z, 1);
+                    }
+                }
+            }
+        }
+        // Single 1x1x1 exit hole on +X at y=1 -> only X-oriented bar at y=1 can exit!
+        cage.set(3, 1, 1, 0);
+
+        let mut result = VoxelGrid::new(max);
+        for y in 1..=2 {
+            for x in 1..=2 {
+                result.set(x, y, 1, 1);
+            }
+        }
+
+        // Piece 1: 2x1x1 bar; Piece 2: 2x1x1 bar (identical).
+        let mut bar = VoxelGrid::new(Int3D::new(2, 1, 1));
+        bar.set(0, 0, 0, 1);
+        bar.set(1, 0, 0, 1);
+
+        let mut puz = Puzzle::new();
+        puz.pieces = vec![bar.clone(), bar];
+        puz.result = result;
+        puz.cage = cage;
+        puz.options = SolveOptions {
+            outer_limits: false,
+            disassemble: true,
+            allow_doubles: false,
+            save_solutions: true,
+            scan_for_placement: false,
+        };
+
+        // Without cage-aware Rule 4, the 2x2x1 square's 90-degree symmetry could strip the
+        // X-oriented placement and wrongly yield 0 solutions (only the Y-oriented blocked bars).
+        let rep = solve_puzzle(&puz).expect("asymmetric cage puzzle must solve");
+        assert_eq!(
+            rep.stats.solutions_disassembled, 1,
+            "expected exactly 1 disassemblable orientation aligned with the +X cage keyhole"
+        );
+    }
+
+    #[test]
+    fn cage_stays_active_for_remaining_piece_after_multi_piece_exit() {
+        // 5x5x3 box with a cage that has:
+        // - a wide 2-voxel +X exit at (4, 1..=2, 1) where Pieces 1 & 2 (interlocked L-pair or
+        //   side-by-side pair) exit together, while
+        // - Piece 3 sits at (1, 3, 1) behind an internal cage wall at (2, 3, 1) so after
+        //   Pieces 1 & 2 leave, Piece 3 is STILL trapped by the cage unless it navigates around
+        //   or is completely blocked when sealed!
+        let max = Int3D::new(5, 5, 3);
+        let mut cage = VoxelGrid::new(max);
+        for z in 0..3 {
+            for y in 0..5 {
+                for x in 0..5 {
+                    let interior = z == 1 && (1..=3).contains(&x) && (1..=3).contains(&y);
+                    if !interior {
+                        cage.set(x, y, z, 1);
+                    }
+                }
+            }
+        }
+        // Open +X exit for y=1..=2 at x=4, z=1.
+        cage.set(4, 1, 1, 0);
+        cage.set(4, 2, 1, 0);
+        // Seal Piece 3 in its own sub-cell at (1, 3, 1) with cage walls at (2, 3, 1) and (1, 2, 1).
+        cage.set(2, 3, 1, 1);
+        cage.set(1, 2, 1, 1);
+
+        let mut g1 = VoxelGrid::new(max);
+        g1.set(2, 1, 1, 1);
+        g1.set(3, 1, 1, 1);
+        let mut g2 = VoxelGrid::new(max);
+        g2.set(2, 2, 1, 2);
+        g2.set(3, 2, 1, 2);
+        let mut g3 = VoxelGrid::new(max);
+        g3.set(1, 3, 1, 3);
+
+        let make_analysis = |cg: &VoxelGrid| {
+            let mut analyzed = Vec::new();
+            let mut placements = Vec::new();
+            for (i, g) in [&g1, &g2, &g3].iter().enumerate() {
+                let ro = RotationOffsets::new(g, max, 0, 0);
+                let bc = ro.offsets.len();
+                let mut rotations: [Option<RotationOffsets>; 24] = std::array::from_fn(|_| None);
+                rotations[0] = Some(ro);
+                analyzed.push(crate::analysis::AnalyzedPiece {
+                    rotations,
+                    placements: Vec::new(),
+                    block_count: bc,
+                    color: (i + 1) as u8,
+                    canonical_index: i + 1,
+                    group_count: 1,
+                });
+                placements.push(PiecePlacement {
+                    offset: 0,
+                    rotation: 0,
+                });
+            }
+            (
+                AnalysisResult {
+                    result_max: max,
+                    result_offsets: Vec::new(),
+                    edge_offsets: Vec::new(),
+                    empty_room: 0,
+                    cage_ro: Some(RotationOffsets::new(cg, max, 0, 0)),
+                    pieces: analyzed,
+                    sorted_indices: vec![0, 1, 2],
+                    result_symmetry: [false; 24],
+                },
+                placements,
+            )
+        };
+
+        let mut disasm = Disassembler::new();
+        let mut stats = PuzzleStats::default();
+        let (a_sealed, pl) = make_analysis(&cage);
+        assert!(
+            disasm.disassemble(&a_sealed, &pl, 3, &mut stats).is_none(),
+            "Piece 3 is sealed inside the cage and must fail disassembly even after Pieces 1 & 2 leave"
+        );
+
+        // Now open an escape for Piece 3 through (2, 3, 1) -> Piece 3 can navigate out after 1 & 2 leave!
+        let mut open_cage = cage;
+        open_cage.set(2, 3, 1, 0);
+        let (a_open, pl_open) = make_analysis(&open_cage);
+        let shifts = disasm
+            .disassemble(&a_open, &pl_open, 3, &mut stats)
+            .expect("all 3 pieces must now escape the cage");
+        assert!(shifts.len() >= 4);
     }
 }

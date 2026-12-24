@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
 use crate::types::{
     offset_for_max, xyz_from_offset, Int3D, PiecePlacement, Puzzle, VoxelGrid, MAX_PIECES,
@@ -15,6 +16,7 @@ pub enum AnalysisError {
     TooManyPlacements(usize),
     MoreBlocksThanResult { piece_blocks: usize, result_blocks: usize },
     NoValidConfiguration,
+    Cancelled,
 }
 
 impl fmt::Display for AnalysisError {
@@ -37,6 +39,7 @@ impl fmt::Display for AnalysisError {
             AnalysisError::NoValidConfiguration => {
                 write!(f, "pieces cannot fit together or fill required edges")
             }
+            AnalysisError::Cancelled => write!(f, "analysis cancelled"),
         }
     }
 }
@@ -153,6 +156,8 @@ pub struct AnalysisResult {
     pub result_offsets: Vec<u16>,
     pub edge_offsets: Vec<u16>,
     pub empty_room: usize,
+    /// Optional immovable cage (`max == result_max`, anchored at `(0, 0, 0)`).
+    pub cage_ro: Option<RotationOffsets>,
     /// Indexed by 0-based original piece index (`0..piece_count`).
     pub pieces: Vec<AnalyzedPiece>,
     /// Piece indices (0-based into `pieces`) sorted as in `SortPieces` (ascending placement count,
@@ -175,7 +180,15 @@ impl AnalysisResult {
 
 /// Analyze a puzzle with all symmetry/duplicate pruning rules (Section 4.3, rules 1–4).
 pub fn analyze_puzzle(puzzle: &Puzzle) -> Result<AnalysisResult, AnalysisError> {
-    analyze_puzzle_inner(puzzle, true)
+    analyze_puzzle_inner(puzzle, true, None)
+}
+
+/// Analyze a puzzle with cooperative cancellation checked during placement reachability pruning.
+pub fn analyze_puzzle_cancellable(
+    puzzle: &Puzzle,
+    cancel: Option<&AtomicBool>,
+) -> Result<AnalysisResult, AnalysisError> {
+    analyze_puzzle_inner(puzzle, true, cancel)
 }
 
 /// Generate placement volumes by computing all legal piece placements (ignoring existing
@@ -184,7 +197,7 @@ pub fn analyze_puzzle(puzzle: &Puzzle) -> Result<AnalysisResult, AnalysisError> 
 pub fn generate_placements_from_pieces(puzzle: &Puzzle) -> Result<Vec<VoxelGrid>, AnalysisError> {
     let mut unrestricted = puzzle.clone();
     unrestricted.placement_volumes.clear();
-    let res = analyze_puzzle_inner(&unrestricted, false)?;
+    let res = analyze_puzzle_inner(&unrestricted, false, None)?;
     let max = res.result_max;
 
     let mut groups: Vec<((i16, i16, i16, i16, i16, i16), Vec<usize>)> = Vec::new();
@@ -238,6 +251,7 @@ pub fn generate_placements_from_pieces(puzzle: &Puzzle) -> Result<Vec<VoxelGrid>
 fn analyze_puzzle_inner(
     puzzle: &Puzzle,
     apply_result_symmetry: bool,
+    cancel: Option<&AtomicBool>,
 ) -> Result<AnalysisResult, AnalysisError> {
     if puzzle.pieces.is_empty() {
         return Err(AnalysisError::NoPieces);
@@ -246,14 +260,35 @@ fn analyze_puzzle_inner(
         return Err(AnalysisError::EmptyResult);
     }
 
-    let edge_grid = if puzzle.edge_edited {
-        puzzle.edge.clone()
-    } else {
-        puzzle.result.default_edge_grid(false)
-    };
-
     let result_max = puzzle.result.max;
-    let result_rot = RotationOffsets::new(&puzzle.result, result_max, 0, 0);
+    let aligned_cage = puzzle.aligned_cage(result_max);
+    let cage_ro = aligned_cage
+        .as_ref()
+        .map(|cg| RotationOffsets::new(cg, result_max, 0, 0));
+
+    let effective_result = puzzle.effective_result_without_cage();
+    if effective_result.count_nonzero() == 0 {
+        return Err(AnalysisError::EmptyResult);
+    }
+
+    let mut edge_grid = if puzzle.edge_edited {
+        if puzzle.edge.max == result_max {
+            puzzle.edge.clone()
+        } else {
+            puzzle.edge.resized(result_max)
+        }
+    } else {
+        effective_result.default_edge_grid(false)
+    };
+    if let Some(ref cg) = aligned_cage {
+        for (e, &c) in edge_grid.data.iter_mut().zip(cg.data.iter()) {
+            if c != 0 {
+                *e = 0;
+            }
+        }
+    }
+
+    let result_rot = RotationOffsets::new(&effective_result, result_max, 0, 0);
     let result_offsets = result_rot.offsets;
     let edge_rot = RotationOffsets::new(&edge_grid, result_max, 0, 0);
     let edge_offsets = edge_rot.offsets;
@@ -395,7 +430,10 @@ fn analyze_puzzle_inner(
         }
         let mut kept = Vec::with_capacity(analyzed[cur].placements.len());
         let candidates = analyzed[cur].placements.clone();
-        for pl in candidates {
+        for (ci, pl) in candidates.into_iter().enumerate() {
+            if (ci & 15) == 0 && cancel.is_some_and(|c| c.load(AtomicOrdering::Relaxed)) {
+                return Err(AnalysisError::Cancelled);
+            }
             board.data.fill(255);
             for &o in &result_offsets {
                 board.data[o as usize] = 0;
@@ -438,6 +476,13 @@ fn analyze_puzzle_inner(
         board.data[o as usize] = 0;
     }
     let mut result_symmetry = compute_result_symmetry(&board);
+    if let Some(ref cg) = aligned_cage {
+        for rot in 1..24u8 {
+            if result_symmetry[rot as usize] && !grid_invariant_under_rot(cg, result_max, rot) {
+                result_symmetry[rot as usize] = false;
+            }
+        }
+    }
     if !active_placements.is_empty() {
         for rot in 1..24u8 {
             if result_symmetry[rot as usize]
@@ -480,6 +525,7 @@ fn analyze_puzzle_inner(
         result_offsets,
         edge_offsets,
         empty_room,
+        cage_ro,
         pieces: analyzed,
         sorted_indices,
         result_symmetry,
@@ -551,6 +597,28 @@ fn compute_result_symmetry(sym_grid: &VoxelGrid) -> [bool; 24] {
         rots.push(ro);
     }
     sym
+}
+
+/// Returns `true` when `grid` (of dimensions `result_max`) maps identically onto itself under
+/// proper octahedral rotation `rot`.
+pub fn grid_invariant_under_rot(grid: &VoxelGrid, result_max: Int3D, rot: u8) -> bool {
+    let (_, rot_max) = crate::types::do_rot(rot, Int3D::ZERO, result_max);
+    if rot_max != result_max {
+        return false;
+    }
+    for z in 0..result_max.z {
+        for y in 0..result_max.y {
+            for x in 0..result_max.x {
+                let a = grid.get(x, y, z) != 0;
+                let (np, _) = crate::types::do_rot(rot, Int3D::new(x, y, z), result_max);
+                let b = grid.get(np.x, np.y, np.z) != 0;
+                if a != b {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 /// Returns `true` when the set of placement volumes is invariant under rotation `rot`

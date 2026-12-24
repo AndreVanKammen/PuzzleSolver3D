@@ -3,7 +3,7 @@
 Location: `crates/puzzlesolver-core/src/{types.rs, analysis.rs, solver.rs}`, driven asynchronously by `crates/puzzlesolver-ui/src/solver_runner.rs`.
 
 ## Architecture & Delphi 5 Mapping
-- `VoxelGrid` / `Int3D` (`types.rs`): replaces legacy fixed-size byte arrays. Linear X-fastest layout: `offset(x, y, z) = max.x * (max.y * z + y) + x`.
+- `VoxelGrid` / `Int3D` (`types.rs`): replaces legacy fixed-size byte arrays. Linear X-fastest layout: `offset(x, y, z) = max.x * (max.y * z + y) + x`. `Puzzle.cage: VoxelGrid` stores an optional immovable cage (serialized as `CAGE` in `.puz`) in the same `result.max` frame.
 - `RotationOffsets` (`analysis.rs`): port of `TRotationOffsets`; stores sorted `u16` destination-stride voxel offsets, `rot_grid`, and precomputed `u32` `ray_masks: [Vec<u32>; 3]` (X/Y/Z axis lines, bit = coordinate `< 32`).
 - `AnalyzedPiece` / `AnalysisResult` (`analysis.rs`): precomputes valid rotations/placements per piece, canonical identical-piece grouping (`canonical_index`, `group_count`), `sorted_indices`, `result_offsets`, `edge_offsets`, and `result_symmetry: [bool; 24]`.
 - `IncrementalSolver` (`solver.rs`): non-blocking, step-budgeted assembly solver (`step_budget(max_steps) -> StepStatus`).
@@ -20,6 +20,7 @@ Location: `crates/puzzlesolver-core/src/{types.rs, analysis.rs, solver.rs}`, dri
    - Generates up to 24 unique rotations per piece (deduplicated by `RotationOffsets::check_equal`).
    - Scans legal grid translations against `result` and optional `placement_volumes` restriction (`puzzle.placement_volumes`).
    - Enforces `outer_limits` (populates `edge_offsets` for voxels that must be covered) and tracks `empty_room = result_blocks - piece_blocks`.
+   - When `puzzle.has_cage()` is true, masks cage voxels out of `result_offsets` and `edge_offsets`, stores `cage_ro: Option<RotationOffsets>` on `AnalysisResult`, and restricts `result_symmetry` (Rule 4) to rotations that also preserve `puzzle.cage`.
    - Groups identical pieces and sorts by ascending placement count (most-constrained first).
 2. **Assembly Search (`IncrementalSolver`):**
    - Iterative DFS backtracking over packed `u64` bitboards (`PieceBitInfo.bits`).
@@ -31,7 +32,7 @@ Location: `crates/puzzlesolver-core/src/{types.rs, analysis.rs, solver.rs}`, dri
    - **Exact closed-subset move enumeration (BurrTools-compatible):** for each of the 6 axis directions, runs a backward 0-gap BFS from `piece1_index` to eliminate anchor-blocked pieces immediately, compresses the remaining unconstrained pieces into strongly connected components (`u32` bitmask transitive closure), and enumerates **all** non-empty 0-closed subsets (single-SCC closures first, then multi-SCC unions via fixed-stack DFS, capped only for pathological `>12`-SCC loose states). This finds simultaneous same-direction moves of non-touching pieces (e.g. `burr_L12_1.puz` solving at its true BurrTools Level 10 instead of L11.2/L12), fixes the legacy `collect_move_group` mid-DFS `max_move_len` corruption bug, deduplicates complementary partitions `(S, dir)` vs `(A\S, -dir)` canonically (flipping to the smaller half `move_count <= pieces_remaining / 2` for animation and splits), and prefers smaller-`move_count` exits (e.g. 1-piece exits over multi-piece splits) at the same BFS depth.
    - Uses `ray_masks` for fast directional shift-distance checks (`update_distance_array`, with the legacy Delphi X/Y axis bug and sub-assembly anchor/collision bugs fixed). Inactive pieces (`out_of_puzzle[i] || sub_move_level[i] != 0`) are excluded from relative keys, distance checks, and move groups so detached sub-assemblies cannot inchworm past a frozen anchor or collide with already-separated halves (and removes the legacy `pos.abs() >= 100` collision cutoff).
    - Uses `HashSet` with `FxBuildHasher` for visited BFS states (`make_key` over relative offsets of active pieces).
-   - Greedily separates the first removable piece or split sub-assembly (`out_of_puzzle = true`, exit delta `OUT_OF_PUZ_POS = 41`), then repeats for remaining pieces.
+   - **Immovable Cage support:** When `analysis.cage_ro` is `Some`, the cage acts as the permanent fixed anchor at `(0, 0, 0)` for every wave where `cage_active = cage_present && cage_sub_level == 0`. Directional distances to the cage (`cage_dist_pos`, `cage_dist_neg`) are computed with the same `u64` ray-mask `compute_pair_distances` routine; single remaining pieces still run BFS to navigate out of the cage; subsets are never flipped against the cage (allowing all active pieces to slide inside or exit the cage together); multi-piece sub-assemblies escaping the cage detach with `cage_sub_level += 1` so the cage stays paired with the deferred pieces remaining inside it; and `SolutionCollector` restricts symmetry deduplication to cage-preserving octahedral symmetries.
 
 ## Symmetry-Breaking & Pruning Rules
 - **Rule 1–3:** Deduplicate identical rotations per piece; group identical pieces into ordered canonical chains (prevents permuting identical pieces).

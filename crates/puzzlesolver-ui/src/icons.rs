@@ -204,12 +204,15 @@ pub enum ToolbarIcon {
     Undo,
     Redo,
     Info,
+    #[allow(dead_code)]
+    Download,
 }
 
 impl ToolbarIcon {
     fn logical_width(self, height: f32) -> f32 {
         match self {
             ToolbarIcon::Undo | ToolbarIcon::Redo => height * 1.05,
+            ToolbarIcon::Download => height * 1.15,
             ToolbarIcon::Info => height * 1.25,
             ToolbarIcon::Pieces => height * 1.48,
             _ => height * 1.38,
@@ -627,6 +630,46 @@ pub fn paint_toolbar_icon(
                 [Pos2::new(c.x, c.y - rad * 0.08), Pos2::new(c.x, c.y + rad * 0.48)],
                 Stroke::new((rad * 0.27).max(1.5), white),
             );
+        }
+        ToolbarIcon::Download => {
+            // Crisp green downward arrow over a dark-slate tray bar (matches low-block style).
+            let c = rect.center();
+            let s = rect.height().min(rect.width()) * 0.46;
+            let arrow_fill = with_alpha(Color32::from_rgb(56, 178, 78), enabled);
+            let arrow_border = with_alpha(Color32::from_rgb(20, 74, 30), enabled);
+            let tray_fill = with_alpha(Color32::from_rgb(92, 108, 132), enabled);
+            let tray_border = with_alpha(Color32::from_rgb(28, 34, 44), enabled);
+
+            let shaft = Rect::from_min_max(
+                Pos2::new(c.x - s * 0.28, c.y - s * 0.90),
+                Pos2::new(c.x + s * 0.28, c.y - s * 0.05),
+            );
+            let head = vec![
+                Pos2::new(c.x - s * 0.68, c.y - s * 0.12),
+                Pos2::new(c.x + s * 0.68, c.y - s * 0.12),
+                Pos2::new(c.x, c.y + s * 0.48),
+            ];
+            let tray = Rect::from_min_max(
+                Pos2::new(c.x - s * 0.85, c.y + s * 0.58),
+                Pos2::new(c.x + s * 0.85, c.y + s * 0.94),
+            );
+
+            if show_glow {
+                p.rect_filled(shaft.expand(1.4), 1.0, glow);
+                let ghead = vec![
+                    Pos2::new(c.x - s * 0.68 - 1.5, c.y - s * 0.12 - 1.1),
+                    Pos2::new(c.x + s * 0.68 + 1.5, c.y - s * 0.12 - 1.1),
+                    Pos2::new(c.x, c.y + s * 0.48 + 1.6),
+                ];
+                p.add(egui::Shape::convex_polygon(ghead, glow, Stroke::NONE));
+                p.rect_filled(tray.expand(1.4), 1.2, glow);
+            }
+
+            p.rect_filled(shaft, 0.5, arrow_fill);
+            p.rect_stroke(shaft, 0.5, Stroke::new(0.8, arrow_border), StrokeKind::Inside);
+            p.add(egui::Shape::convex_polygon(head, arrow_fill, Stroke::new(0.85, arrow_border)));
+            p.rect_filled(tray, 0.8, tray_fill);
+            p.rect_stroke(tray, 0.8, Stroke::new(0.8, tray_border), StrokeKind::Inside);
         }
     }
 }

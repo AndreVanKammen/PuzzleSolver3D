@@ -6,12 +6,13 @@
   <title>PuzzleSolver 3D</title>
   <link rel="icon" href="./app_icon-5981e9349e2ffa71.png" integrity="sha384-pN4sqlYFQJfhLcvYXKdFCSXW65cZLm4aQI22uQQ/u7fiWt8HZCNMQ8uyUoSv96nR"/>
   
+  
   <link rel="apple-touch-icon" href="./app_icon.png" />
   
 <script type="module">
-import init, * as bindings from './puzzlesolver-ui-859df6d1d6c757f6.js';
+import init, * as bindings from './puzzlesolver-ui-5345c44c445195a6.js';
 
-const wasm = await init({ module_or_path: './puzzlesolver-ui-7592b58540087cf2_bg.wasm' });
+const wasm = await init({ module_or_path: './puzzlesolver-ui-49a2f8e161d2319f_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -33,6 +34,12 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       color: #d8dce6;
       font-family: system-ui, -apple-system, sans-serif;
     }
+    @media (prefers-color-scheme: light) {
+      html, body {
+        background: #f2f4f8;
+        color: #1e2430;
+      }
+    }
     canvas {
       position: absolute;
       inset: 0;
@@ -52,7 +59,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       pointer-events: none;
     }
   </style>
-<link rel="modulepreload" href="./puzzlesolver-ui-859df6d1d6c757f6.js" crossorigin="anonymous" integrity="sha384-psjFsi75J6QrUuIBTPg38uxPDtbgfqsoN4g4bZqxj/EzKAK9W5BGhFm68yhCfGUr"><link rel="preload" href="./puzzlesolver-ui-7592b58540087cf2_bg.wasm" crossorigin="anonymous" integrity="sha384-U7rOmXNjvCgrmav3XiQm5uWs/TeVo/YxL21Y4J96oOjHwLwbgQRjU3Vrhldgs/a5" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="./puzzlesolver-ui-5345c44c445195a6.js" crossorigin="anonymous" integrity="sha384-pbdTab/y5gRcM79kOMlOf0PKSQlpMkM4p6HEh3evPMIe1TvoPVk6U/ha25qcA+xJ"><link rel="preload" href="./puzzlesolver-ui-49a2f8e161d2319f_bg.wasm" crossorigin="anonymous" integrity="sha384-ppZyGnQz3u5Qvfxzt2IQs87McgGwpGdQPWZpkRmGrs2UhcZZK76bpwssut5FPpDL" as="fetch" type="application/wasm"></head>
 <body>
   <canvas id="the_canvas_id"></canvas>
   <div id="loading">

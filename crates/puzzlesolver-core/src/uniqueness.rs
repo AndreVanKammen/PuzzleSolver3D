@@ -417,7 +417,7 @@ fn piece_is_connected_and_nonempty(grid: &VoxelGrid, piece_val: u8) -> bool {
 /// Check whether piece `piece_val` inside its allowed slot/bounding box is saw-cuttable
 /// (notchable): along its longest axis, no empty voxel inside a cross-section slice is enclosed on
 /// both sides of BOTH transverse axes (no blind internal pockets).
-fn piece_is_notchable(
+pub fn piece_is_notchable(
     grid: &VoxelGrid,
     piece_val: u8,
     slot_volume: Option<&VoxelGrid>,
@@ -511,6 +511,23 @@ fn piece_is_notchable(
         }
     }
     true
+}
+
+/// Check whether an individual piece `VoxelGrid` is saw-cuttable (notchable),
+/// treating any non-zero voxel as part of the piece. Returns `false` for empty grids.
+pub fn grid_is_notchable(grid: &VoxelGrid) -> bool {
+    let mut norm = VoxelGrid::new(grid.max);
+    let mut any = false;
+    for (dst, &src) in norm.data.iter_mut().zip(grid.data.iter()) {
+        if src != 0 {
+            *dst = 1;
+            any = true;
+        }
+    }
+    if !any {
+        return false;
+    }
+    piece_is_notchable(&norm, 1, None)
 }
 
 /// Analyze which voxels in `solution` are critical to maintaining its high-level disassembly path

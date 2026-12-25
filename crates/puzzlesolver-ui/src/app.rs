@@ -2541,6 +2541,11 @@ impl PuzzleSolverApp {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn open_download_page(&self, ctx: &egui::Context) {
+        ctx.open_url(egui::OpenUrl::new_tab("./download.html"));
+    }
+
     fn show_top_bars(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         egui::Panel::top("menu_bar").show(ui, |ui| {
@@ -2590,6 +2595,14 @@ impl PuzzleSolverApp {
                             }
                         }
                     });
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        ui.separator();
+                        if ui.button("Download Desktop App…").clicked() {
+                            self.open_download_page(&ctx);
+                            ui.close();
+                        }
+                    }
                 });
 
                 ui.menu_button("Edit", |ui| {
@@ -2644,6 +2657,14 @@ impl PuzzleSolverApp {
                 });
 
                 ui.menu_button("Help", |ui| {
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        if ui.button("Download Desktop App…").clicked() {
+                            self.open_download_page(&ctx);
+                            ui.close();
+                        }
+                        ui.separator();
+                    }
                     if ui.button("About PuzzleSolver 3D…").clicked() {
                         self.show_about_window = true;
                         ui.close();
@@ -2741,6 +2762,13 @@ impl PuzzleSolverApp {
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    #[cfg(target_arch = "wasm32")]
+                    if toolbar_icon_button(ui, ToolbarIcon::Download, "Download", false, true)
+                        .on_hover_text("Download the native desktop app for Windows, macOS (Apple Silicon / Intel), or Linux")
+                        .clicked()
+                    {
+                        self.open_download_page(&ctx);
+                    }
                     if toolbar_icon_button(ui, ToolbarIcon::Info, "Info", false, true)
                         .on_hover_text("View or edit puzzle notes and description")
                         .clicked()
@@ -6111,6 +6139,14 @@ impl PuzzleSolverApp {
                                 if ui.button("About…").clicked() {
                                     self.show_about_window = true;
                                     ui.close();
+                                }
+                                #[cfg(target_arch = "wasm32")]
+                                {
+                                    ui.separator();
+                                    if ui.button("Download Desktop App…").clicked() {
+                                        self.open_download_page(ctx);
+                                        ui.close();
+                                    }
                                 }
                             });
 

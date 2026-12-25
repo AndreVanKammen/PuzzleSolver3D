@@ -33,8 +33,8 @@ pub struct VoxelRenderOptions {
     pub show_edges: bool,
     /// When `true`, adjacent blocks of each piece are merged into solid pieces with chamfers and edges only on outer boundaries.
     pub solid_pieces: bool,
-    /// Cast real-time directional shadows from the viewer-fixed key light.
-    pub shadows: bool,
+    /// Directional shadow strength: `0.0` (no shadow), `1.0` (default), up to `1.35` (stronger).
+    pub shadow_amount: f32,
     pub show_result_overlay: bool,
     /// When `true` and the puzzle defines an immovable cage, render the cage solidly;
     /// when `false`, render the cage as a subtle translucent wireframe ghost.
@@ -56,7 +56,7 @@ impl Default for VoxelRenderOptions {
             wood_tint_amount: 0.0,
             show_edges: false,
             solid_pieces: true,
-            shadows: true,
+            shadow_amount: 1.0,
             show_result_overlay: false,
             show_cage: true,
             open_amount: 0.03,
@@ -87,6 +87,8 @@ pub struct RenderSceneData {
     pub hover_layer: Option<i16>,
     /// True when hovering in erase/clear mode (renders red preview instead of gold).
     pub hover_is_erase: bool,
+    /// Optional list of individual pieces to render in a shared-camera grid of sub-viewports.
+    pub piece_grid: Option<Vec<VoxelGrid>>,
     pub options: VoxelRenderOptions,
 }
 
@@ -101,9 +103,32 @@ impl Default for RenderSceneData {
             hover_cells: Vec::new(),
             hover_layer: None,
             hover_is_erase: false,
+            piece_grid: None,
             options: VoxelRenderOptions::default(),
         }
     }
+}
+
+/// Compute an optimal `(cols, rows)` grid for `count` cells in a viewport with `aspect = width / height`.
+/// Chooses the layout that keeps each cell closest to square while minimizing empty slots.
+pub fn compute_grid_dims(count: usize, aspect: f32) -> (usize, usize) {
+    if count <= 1 {
+        return (1, 1);
+    }
+    let aspect = aspect.clamp(0.2, 5.0);
+    let mut best = (count, 1usize);
+    let mut best_score = f32::INFINITY;
+    for cols in 1..=count {
+        let rows = count.div_ceil(cols);
+        let cell_aspect = (aspect / cols as f32) * rows as f32;
+        let empty = (cols * rows - count) as f32;
+        let score = cell_aspect.ln().abs() + 0.12 * (empty / count as f32);
+        if score < best_score {
+            best_score = score;
+            best = (cols, rows);
+        }
+    }
+    best
 }
 
 const CAMERA_FOV_DEG: f32 = 42.0;
@@ -309,12 +334,14 @@ pub struct ThreeDRenderer {
     context: Context,
     wood_textures: Vec<Texture2DRef>,
     cache: Option<PieceMeshCache>,
+    piece_grid_cache: Vec<Option<PieceMeshCache>>,
     cage_cache: Option<CachedCageMesh>,
     result_raster: Option<CachedResultRaster>,
     hover_cache: Option<CachedHoverMeshes>,
     // Viewer-fixed three-point lighting rig (directions updated from camera view each frame).
     ambient_light: AmbientLight,
     key_light: DirectionalLight,
+    key_light_unshadowed: DirectionalLight,
     fill_light: DirectionalLight,
     rim_light: DirectionalLight,
     shadow_key: Option<ShadowCacheKey>,
@@ -341,6 +368,12 @@ impl ThreeDRenderer {
             Srgba::new(255, 248, 232, 255),
             vec3(0.35, -0.90, -0.65),
         );
+        let key_light_unshadowed = DirectionalLight::new(
+            &context,
+            0.0,
+            Srgba::new(255, 248, 232, 255),
+            vec3(0.35, -0.90, -0.65),
+        );
         let fill_light = DirectionalLight::new(
             &context,
             0.36,
@@ -358,11 +391,13 @@ impl ThreeDRenderer {
             context,
             wood_textures,
             cache: None,
+            piece_grid_cache: Vec::new(),
             cage_cache: None,
             result_raster: None,
             hover_cache: None,
             ambient_light,
             key_light,
+            key_light_unshadowed,
             fill_light,
             rim_light,
             shadow_key: None,
@@ -413,7 +448,11 @@ impl ThreeDRenderer {
         let clear = ClearState::color_and_depth(0.075, 0.082, 0.105, 1.0, 1.0);
         target.clear_partially(scissor, clear);
 
-        if scene.grid.max.x > 0 && scene.grid.max.y > 0 && scene.grid.max.z > 0 {
+        if let Some(ref pieces) = scene.piece_grid {
+            if !pieces.is_empty() {
+                self.render_piece_grid(&target, viewport, scissor, cam_state, scene, pieces);
+            }
+        } else if scene.grid.max.x > 0 && scene.grid.max.y > 0 && scene.grid.max.z > 0 {
             self.render_scene(&target, scissor, &camera, scene);
         }
 
@@ -441,6 +480,220 @@ impl ThreeDRenderer {
                 gl.enable(glow::SCISSOR_TEST);
             } else {
                 gl.disable(glow::SCISSOR_TEST);
+            }
+        }
+    }
+
+    fn render_piece_grid(
+        &mut self,
+        target: &RenderTarget<'_>,
+        viewport: Viewport,
+        scissor: ScissorBox,
+        cam_state: &OrbitCamera,
+        scene: &RenderSceneData,
+        pieces: &[VoxelGrid],
+    ) {
+        let count = pieces.len();
+        if count == 0 {
+            return;
+        }
+        let aspect = viewport.width as f32 / viewport.height.max(1) as f32;
+        let (cols, rows) = compute_grid_dims(count, aspect);
+        let cell_w = viewport.width as f32 / cols as f32;
+        let cell_h = viewport.height as f32 / rows as f32;
+
+        // Update viewer-fixed lighting without shadows so every piece cell renders crisply.
+        let cam_offset = cam_state.position() - cam_state.target;
+        let cam_pos = if cam_offset.magnitude2() > 1e-6 {
+            cam_offset
+        } else {
+            vec3(0.0, 0.0, cam_state.distance.max(1.5))
+        };
+        let view_fwd = (-cam_pos).normalize();
+        let cam_up = cam_state.up().normalize();
+        let right_raw = view_fwd.cross(cam_up);
+        let view_right = if right_raw.magnitude2() > 1e-6 {
+            right_raw.normalize()
+        } else {
+            vec3(1.0, 0.0, 0.0)
+        };
+        let view_up = view_right.cross(view_fwd).normalize();
+        let key_dir = (view_fwd * 0.62 + view_right * 0.50 - view_up * 0.68).normalize();
+        let fill_dir = (view_fwd * 0.35 - view_right * 0.85 + view_up * 0.25).normalize();
+        let rim_dir = (-view_fwd * 0.75 + view_right * 0.25 - view_up * 0.45).normalize();
+        self.key_light.direction = key_dir;
+        self.key_light_unshadowed.direction = key_dir;
+        self.fill_light.direction = fill_dir;
+        self.rim_light.direction = rim_dir;
+        self.ambient_light.intensity = 0.22;
+        self.fill_light.intensity = 0.40;
+        self.rim_light.intensity = 0.50;
+        self.key_light.intensity = 0.0;
+        self.key_light_unshadowed.intensity = 2.05;
+
+        let is_wood = !matches!(scene.options.material, MaterialMode::SolidColors);
+        let wood_tint_pct = (scene.options.wood_tint_amount.clamp(0.0, 1.0) * 100.0).round() as u8;
+        let open_pct = (scene.options.open_amount.clamp(0.0, 1.0) * 100.0).round() as u8;
+        let chamfer_mm = (scene.options.chamfer_amount.clamp(0.0, 0.25) * 1000.0).round() as u16;
+
+        let mut grid_opts = scene.options.clone();
+        grid_opts.piece_visible = [true; MAX_PIECES];
+        grid_opts.exploded = 0.0;
+        grid_opts.highlight_piece = None;
+
+        if self.piece_grid_cache.len() < count {
+            self.piece_grid_cache.resize_with(count, || None);
+        }
+
+        let opaque_states = RenderStates {
+            write_mask: WriteMask::COLOR_AND_DEPTH,
+            depth_test: DepthTest::Less,
+            cull: Cull::Back,
+            blend: Blend::Disabled,
+        };
+        let mat = CpuMaterial {
+            albedo: Srgba::WHITE,
+            roughness: 0.44,
+            metallic: 0.06,
+            ..Default::default()
+        };
+        let mut phys = PhysicalMaterial::new_opaque(&self.context, &mat);
+        phys.render_states = opaque_states;
+
+        let sx0 = scissor.x;
+        let sy0 = scissor.y;
+        let sx1 = scissor.x + scissor.width as i32;
+        let sy1 = scissor.y + scissor.height as i32;
+
+        for (idx, piece) in pieces.iter().enumerate() {
+            if piece.max.x <= 0 || piece.max.y <= 0 || piece.max.z <= 0 {
+                continue;
+            }
+            let col = idx % cols;
+            let row = idx / cols;
+            let x0 = viewport.x + (col as f32 * cell_w).round() as i32;
+            let x1 = viewport.x + ((col + 1) as f32 * cell_w).round() as i32;
+            let y_top = (rows - 1 - row) as f32 * cell_h;
+            let y0 = viewport.y + y_top.round() as i32;
+            let y1 = viewport.y + (y_top + cell_h).round() as i32;
+
+            let sub_vp = Viewport {
+                x: x0,
+                y: y0,
+                width: (x1 - x0).max(1) as u32,
+                height: (y1 - y0).max(1) as u32,
+            };
+            let cx0 = x0.max(sx0);
+            let cy0 = y0.max(sy0);
+            let cx1 = x1.min(sx1);
+            let cy1 = y1.min(sy1);
+            if cx1 <= cx0 || cy1 <= cy0 {
+                continue;
+            }
+            let sub_scissor = ScissorBox {
+                x: cx0,
+                y: cy0,
+                width: (cx1 - cx0) as u32,
+                height: (cy1 - cy0) as u32,
+            };
+
+            let cache_key = PieceCacheKey {
+                grid_max: piece.max,
+                center_max: piece.max,
+                grid_data: piece.data.clone(),
+                solid_pieces: grid_opts.solid_pieces,
+                show_edges: grid_opts.show_edges,
+                open_pct,
+                chamfer_mm,
+                checkered: grid_opts.checkered,
+                highlight_piece: None,
+                is_wood,
+                wood_tint_pct,
+                contact_ao: false,
+                contact_ao_visible: [true; MAX_PIECES],
+            };
+            let needs_rebuild = self.piece_grid_cache[idx]
+                .as_ref()
+                .is_none_or(|c| c.key != cache_key);
+            if needs_rebuild {
+                let built = build_all_piece_meshes(
+                    &self.context,
+                    piece,
+                    piece.max,
+                    &grid_opts,
+                    is_wood,
+                    false,
+                    None,
+                );
+                self.piece_grid_cache[idx] = Some(PieceMeshCache {
+                    key: cache_key,
+                    pieces: built,
+                });
+            }
+
+            let cell_cam = Camera::new_perspective(
+                sub_vp,
+                cam_pos,
+                vec3(0.0, 0.0, 0.0),
+                cam_up,
+                degrees(CAMERA_FOV_DEG),
+                0.1,
+                500.0,
+            );
+
+            if let Some(ref cache) = self.piece_grid_cache[idx] {
+                for cp in &cache.pieces {
+                    phys.albedo_texture = match grid_opts.material {
+                        MaterialMode::SolidColors => None,
+                        MaterialMode::Wood(widx) => self.wood_textures.get(widx).cloned(),
+                        MaterialMode::WoodPerPiece => {
+                            if self.wood_textures.is_empty() {
+                                None
+                            } else {
+                                Some(self.wood_textures[idx % self.wood_textures.len()].clone())
+                            }
+                        }
+                    };
+                    target.render_partially_with_material(
+                        sub_scissor,
+                        &phys,
+                        &cell_cam,
+                        [&cp.solid_mesh],
+                        &[
+                            &self.ambient_light,
+                            &self.key_light_unshadowed,
+                            &self.fill_light,
+                            &self.rim_light,
+                        ],
+                    );
+                }
+
+                if grid_opts.show_edges {
+                    let mut cmat = ColorMaterial::new_opaque(
+                        &self.context,
+                        &CpuMaterial {
+                            albedo: Srgba::new(15, 16, 20, 255),
+                            ..Default::default()
+                        },
+                    );
+                    cmat.render_states = RenderStates {
+                        write_mask: WriteMask::COLOR_AND_DEPTH,
+                        depth_test: DepthTest::LessOrEqual,
+                        cull: Cull::Back,
+                        blend: Blend::Disabled,
+                    };
+                    for cp in &cache.pieces {
+                        if let Some(ref edge_gpu) = cp.edge_mesh {
+                            target.render_partially_with_material(
+                                sub_scissor,
+                                &cmat,
+                                &cell_cam,
+                                [edge_gpu],
+                                &[],
+                            );
+                        }
+                    }
+                }
             }
         }
     }
@@ -612,15 +865,33 @@ impl ThreeDRenderer {
         let fill_dir = (view_fwd * 0.35 - view_right * 0.85 + view_up * 0.25).normalize();
         let rim_dir = (-view_fwd * 0.75 + view_right * 0.25 - view_up * 0.45).normalize();
         self.key_light.direction = key_dir;
+        self.key_light_unshadowed.direction = key_dir;
         self.fill_light.direction = fill_dir;
         self.rim_light.direction = rim_dir;
+
+        // Smoothly adjust lighting contrast according to shadow_amount (0.0 = none, 1.0 = default, 1.35 = stronger).
+        let s = scene.options.shadow_amount.clamp(0.0, 1.35);
+        if s <= 1.0 {
+            self.ambient_light.intensity = 0.18;
+            self.fill_light.intensity = 0.36;
+            self.rim_light.intensity = 0.50;
+            self.key_light.intensity = 2.10 * s;
+            self.key_light_unshadowed.intensity = 2.10 * (1.0 - s);
+        } else {
+            let u = (s - 1.0) / 0.35;
+            self.ambient_light.intensity = 0.18 * (1.0 - 0.55 * u);
+            self.fill_light.intensity = 0.36 * (1.0 - 0.50 * u);
+            self.rim_light.intensity = 0.50 * (1.0 - 0.30 * u);
+            self.key_light.intensity = 2.10 * (1.0 + 0.18 * u);
+            self.key_light_unshadowed.intensity = 0.0;
+        }
 
         // Update directional shadow map when geometry, visibility, positions, or light direction change.
         let mut shadow_casters = [false; MAX_PIECES];
         for i in 0..MAX_PIECES {
             shadow_casters[i] = scene.options.piece_visible[i] && scene.piece_opacity[i] >= 0.5;
         }
-        if scene.options.shadows {
+        if s > 0.01 {
             let key_dir_mm = [
                 (key_dir.x * 1000.0).round() as i32,
                 (key_dir.y * 1000.0).round() as i32,
@@ -711,6 +982,7 @@ impl ThreeDRenderer {
                 &[
                     &self.ambient_light,
                     &self.key_light,
+                    &self.key_light_unshadowed,
                     &self.fill_light,
                     &self.rim_light,
                 ],
@@ -738,6 +1010,7 @@ impl ThreeDRenderer {
                     &[
                         &self.ambient_light,
                         &self.key_light,
+                        &self.key_light_unshadowed,
                         &self.fill_light,
                         &self.rim_light,
                     ],
@@ -829,6 +1102,7 @@ impl ThreeDRenderer {
                     &[
                         &self.ambient_light,
                         &self.key_light,
+                        &self.key_light_unshadowed,
                         &self.fill_light,
                         &self.rim_light,
                     ],
@@ -1203,12 +1477,55 @@ pub fn show_3d_viewport(
         camera.reset_for_grid(&scene.grid);
     }
 
+    let grid_count = scene
+        .piece_grid
+        .as_ref()
+        .map(Vec::len)
+        .filter(|&n| n > 0);
     let callback = renderer.make_callback(scene, camera.clone());
 
     ui.painter().add(egui::PaintCallback {
         rect,
         callback: Arc::new(callback),
     });
+
+    if let Some(count) = grid_count {
+        let aspect = rect.width() / rect.height().max(1.0);
+        let (cols, rows) = compute_grid_dims(count, aspect);
+        let cell_w = rect.width() / cols as f32;
+        let cell_h = rect.height() / rows as f32;
+        let painter = ui.painter_at(rect);
+        let border = egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28));
+        for c in 1..cols {
+            let x = rect.left() + c as f32 * cell_w;
+            painter.line_segment(
+                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                border,
+            );
+        }
+        for r in 1..rows {
+            let y = rect.top() + r as f32 * cell_h;
+            painter.line_segment(
+                [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+                border,
+            );
+        }
+        let font = egui::FontId::proportional(13.0);
+        for idx in 0..count {
+            let col = idx % cols;
+            let row = idx / cols;
+            let x = rect.left() + col as f32 * cell_w + 8.0;
+            let y = rect.top() + row as f32 * cell_h + 6.0;
+            let color = piece_color((idx + 1) as u8);
+            painter.text(
+                egui::pos2(x, y),
+                egui::Align2::LEFT_TOP,
+                format!("#{}", idx + 1),
+                font.clone(),
+                color,
+            );
+        }
+    }
 
     user_interacted
 }

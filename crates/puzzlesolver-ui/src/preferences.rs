@@ -14,6 +14,7 @@ pub const MAX_NOTCHABLE_LIMIT: usize = 10_000_000;
 pub const MAX_NON_NOTCHABLE_VOXELS_LIMIT: usize = 256;
 pub const MAX_VERIFY_MIN_LEVEL_LIMIT: usize = 500;
 pub const MAX_EXPLODED_LIMIT: f32 = 20.0;
+pub const MAX_SHADOW_AMOUNT: f32 = 1.35;
 pub const DEFAULT_MAX_THREADS: usize = 32;
 pub const MAX_THREADS_LIMIT: usize = 256;
 
@@ -136,7 +137,7 @@ pub struct ViewPreferences {
     pub open_amount: f32,
     pub chamfer_amount: f32,
     pub checkered: bool,
-    pub shadows: bool,
+    pub shadow_amount: f32,
     pub show_result_overlay: bool,
     pub exploded: f32,
 }
@@ -157,7 +158,7 @@ impl ViewPreferences {
             open_amount: opts.open_amount,
             chamfer_amount: opts.chamfer_amount,
             checkered: opts.checkered,
-            shadows: opts.shadows,
+            shadow_amount: opts.shadow_amount,
             show_result_overlay: opts.show_result_overlay,
             exploded: opts.exploded,
         }
@@ -171,7 +172,7 @@ impl ViewPreferences {
         opts.open_amount = self.open_amount.clamp(0.0, 1.0);
         opts.chamfer_amount = self.chamfer_amount.clamp(0.0, 0.16);
         opts.checkered = self.checkered;
-        opts.shadows = self.shadows;
+        opts.shadow_amount = self.shadow_amount.clamp(0.0, MAX_SHADOW_AMOUNT);
         opts.show_result_overlay = self.show_result_overlay;
         opts.exploded = self.exploded.clamp(0.0, MAX_EXPLODED_LIMIT);
     }
@@ -218,6 +219,8 @@ impl AppPreferences {
         self.view.wood_tint_amount = sanitize_f32(self.view.wood_tint_amount, 0.0, 0.0, 1.0);
         self.view.open_amount = sanitize_f32(self.view.open_amount, 0.03, 0.0, 1.0);
         self.view.chamfer_amount = sanitize_f32(self.view.chamfer_amount, 0.03, 0.0, 0.16);
+        self.view.shadow_amount =
+            sanitize_f32(self.view.shadow_amount, 1.0, 0.0, MAX_SHADOW_AMOUNT);
         self.view.exploded = sanitize_f32(self.view.exploded, 0.0, 0.0, MAX_EXPLODED_LIMIT);
     }
 
@@ -332,7 +335,7 @@ impl AppPreferences {
             self.view.chamfer_amount
         ));
         out.push_str(&format!("checkered = {}\n", self.view.checkered));
-        out.push_str(&format!("shadows = {}\n", self.view.shadows));
+        out.push_str(&format!("shadow_amount = {:.4}\n", self.view.shadow_amount));
         out.push_str(&format!(
             "show_result_overlay = {}\n",
             self.view.show_result_overlay
@@ -535,7 +538,12 @@ impl AppPreferences {
                     }
                     "shadows" => {
                         if let Some(b) = parse_bool(val) {
-                            prefs.view.shadows = b;
+                            prefs.view.shadow_amount = if b { 1.0 } else { 0.0 };
+                        }
+                    }
+                    "shadow_amount" => {
+                        if let Ok(f) = val.parse::<f32>() {
+                            prefs.view.shadow_amount = f;
                         }
                     }
                     "show_result_overlay" => {
@@ -735,7 +743,7 @@ mod tests {
         prefs.view.open_amount = 0.25;
         prefs.view.chamfer_amount = 0.08;
         prefs.view.checkered = true;
-        prefs.view.shadows = false;
+        prefs.view.shadow_amount = 0.65;
         prefs.view.show_result_overlay = true;
         prefs.view.exploded = 8.5;
 
@@ -760,7 +768,7 @@ mod tests {
         assert!((decoded.view.open_amount - prefs.view.open_amount).abs() < 1e-3);
         assert!((decoded.view.chamfer_amount - prefs.view.chamfer_amount).abs() < 1e-3);
         assert_eq!(decoded.view.checkered, prefs.view.checkered);
-        assert_eq!(decoded.view.shadows, prefs.view.shadows);
+        assert!((decoded.view.shadow_amount - prefs.view.shadow_amount).abs() < 1e-3);
         assert_eq!(decoded.view.show_result_overlay, prefs.view.show_result_overlay);
         assert!((decoded.view.exploded - prefs.view.exploded).abs() < 1e-3);
     }

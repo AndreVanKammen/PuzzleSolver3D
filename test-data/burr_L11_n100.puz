@@ -1,0 +1,94 @@
+PIECE 2,2,8
+AA,AA, A, A,AA, A,AA,AA
+AA,AA, A, A,  , A,AA,AA
+PIECE 2,8,2
+BB,BB
+BB,BB
+BB,  
+BB, B
+ B, B
+BB,  
+BB,BB
+BB,BB
+PIECE 8,2,2
+CCCCCCCC,CCC  CCC
+CC C  CC,CC C  CC
+PIECE 2,2,8
+DD,DD,D ,D ,D ,DD,DD,DD
+DD,DD,DD, D,  ,DD,DD,DD
+PIECE 2,8,2
+EE,EE
+EE,EE
+E ,EE
+  , E
+  , E
+  ,EE
+EE,EE
+EE,EE
+PIECE 8,2,2
+FF    FF,FFFFFFFF
+FFF  FFF,FFF  FFF
+RESULT 8,8,8
+        ,        ,   AA   ,   AA   ,   AA   ,   AA   ,        ,        
+        ,        ,   AA   ,   AA   ,   AA   ,   AA   ,        ,        
+        ,        ,   AA   ,AAAAAAAA,AAAAAAAA,   AA   ,        ,        
+  AAAA  ,  AAAA  ,  AAAA  ,AAAAAAAA,AAAAAAAA,  AAAA  ,  AAAA  ,  AAAA  
+  AAAA  ,  AAAA  ,  AAAA  ,AAAAAAAA,AAAAAAAA,  AAAA  ,  AAAA  ,  AAAA  
+        ,        ,   AA   ,AAAAAAAA,AAAAAAAA,   AA   ,        ,        
+        ,        ,   AA   ,   AA   ,   AA   ,   AA   ,        ,        
+        ,        ,   AA   ,   AA   ,   AA   ,   AA   ,        ,        
+PLACEMENT 8,8,8
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+    AA  ,    AA  ,    AA  ,    AA  ,    AA  ,    AA  ,    AA  ,    AA  
+    AA  ,    AA  ,    AA  ,    AA  ,    AA  ,    AA  ,    AA  ,    AA  
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+PLACEMENT 8,8,8
+        ,        ,   BB   ,   BB   ,        ,        ,        ,        
+        ,        ,   BB   ,   BB   ,        ,        ,        ,        
+        ,        ,   BB   ,   BB   ,        ,        ,        ,        
+        ,        ,   BB   ,   BB   ,        ,        ,        ,        
+        ,        ,   BB   ,   BB   ,        ,        ,        ,        
+        ,        ,   BB   ,   BB   ,        ,        ,        ,        
+        ,        ,   BB   ,   BB   ,        ,        ,        ,        
+        ,        ,   BB   ,   BB   ,        ,        ,        ,        
+PLACEMENT 8,8,8
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,CCCCCCCC,CCCCCCCC,        ,        ,        
+        ,        ,        ,CCCCCCCC,CCCCCCCC,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+PLACEMENT 8,8,8
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+  DD    ,  DD    ,  DD    ,  DD    ,  DD    ,  DD    ,  DD    ,  DD    
+  DD    ,  DD    ,  DD    ,  DD    ,  DD    ,  DD    ,  DD    ,  DD    
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+PLACEMENT 8,8,8
+        ,        ,        ,        ,   EE   ,   EE   ,        ,        
+        ,        ,        ,        ,   EE   ,   EE   ,        ,        
+        ,        ,        ,        ,   EE   ,   EE   ,        ,        
+        ,        ,        ,        ,   EE   ,   EE   ,        ,        
+        ,        ,        ,        ,   EE   ,   EE   ,        ,        
+        ,        ,        ,        ,   EE   ,   EE   ,        ,        
+        ,        ,        ,        ,   EE   ,   EE   ,        ,        
+        ,        ,        ,        ,   EE   ,   EE   ,        ,        
+PLACEMENT 8,8,8
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,FFFFFFFF,FFFFFFFF,        ,        ,        
+        ,        ,        ,FFFFFFFF,FFFFFFFF,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+OPTIONS 1,1,1,0

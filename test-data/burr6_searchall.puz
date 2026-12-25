@@ -1,0 +1,2456 @@
+PIECE 6,2,2
+AAAAAA,A A  A
+AAA AA,A    A
+PIECE 6,2,2
+B    B,BBBBBB
+B   BB,BB  BB
+PIECE 2,6,2
+CC,CC
+C ,C 
+C ,  
+CC, C
+C ,C 
+CC,CC
+PIECE 2,6,2
+DD,DD
+ D,DD
+D ,D 
+D ,  
+DD, D
+DD,DD
+PIECE 2,2,6
+EE,EE,EE,E ,EE,EE
+EE,  ,  ,E ,  ,EE
+PIECE 2,2,6
+FF, F,  , F, F,FF
+FF,FF,F ,F ,FF,FF
+RESULT 6,6,6
+      ,      , AAAA , AAAA ,      ,      
+  AA  ,  AA  , AAAA , AAAA ,  AA  ,  AA  
+  AA  ,AAAAAA,AAAAAA,AAAAAA,AAAAAA,  AA  
+  AA  ,AAAAAA,AAAAAA,AAAAAA,AAAAAA,  AA  
+  AA  ,  AA  , AAAA , AAAA ,  AA  ,  AA  
+      ,      , AAAA , AAAA ,      ,      
+PLACEMENT 6,6,6
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,AAAAAA,AAAAAA,      ,      ,      
+      ,AAAAAA,AAAAAA,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+PLACEMENT 6,6,6
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,BBBBBB,BBBBBB,      
+      ,      ,      ,BBBBBB,BBBBBB,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+PLACEMENT 6,6,6
+      ,      , CC   , CC   ,      ,      
+      ,      , CC   , CC   ,      ,      
+      ,      , CC   , CC   ,      ,      
+      ,      , CC   , CC   ,      ,      
+      ,      , CC   , CC   ,      ,      
+      ,      , CC   , CC   ,      ,      
+PLACEMENT 6,6,6
+      ,      ,   DD ,   DD ,      ,      
+      ,      ,   DD ,   DD ,      ,      
+      ,      ,   DD ,   DD ,      ,      
+      ,      ,   DD ,   DD ,      ,      
+      ,      ,   DD ,   DD ,      ,      
+      ,      ,   DD ,   DD ,      ,      
+PLACEMENT 6,6,6
+      ,      ,      ,      ,      ,      
+  EE  ,  EE  ,  EE  ,  EE  ,  EE  ,  EE  
+  EE  ,  EE  ,  EE  ,  EE  ,  EE  ,  EE  
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+PLACEMENT 6,6,6
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+  FF  ,  FF  ,  FF  ,  FF  ,  FF  ,  FF  
+  FF  ,  FF  ,  FF  ,  FF  ,  FF  ,  FF  
+      ,      ,      ,      ,      ,      
+OPTIONS 1,1,1,0
+GENOPTIONS search_mode=hill_climb,outer_limits=1,require_connected=1,disassemble_only=1,notchable_only=0,max_notchable_combinations=262144,max_non_notchable_voxels=256,allow_empty=1,max_empty_voxels=32,min_piece_voxels=1,min_move_level=1,max_saved=100,max_sample_attempts=4000000,verify_unique=1,verify_unique_min_level=4,reject_easier_solutions=1,auto_refine_unique=1,deduplicate=1,randomized=0,seed=791627885
+GENSTATS checked=3903181,pruned=96819,valid_connected=3903181,valid_disassemblable=1789504,unique_disassemblable=14868,duplicates_skipped=10502,uniqueness_checked=9905,uniqueness_rejected=4087,unique_verified=5818,uniqueness_refined=3694,best_level=12,best_split_pieces=1,best_moves=19,progress=100000,elapsed_ms=82960,is_sampled=1,is_hill_climb=1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AA  AA,AAAAAA,BCE DB,BB BBB,  EE  
+  FF  ,AA  AA,ACC DA,BCBBDB,BBBBBB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,-1,2,1,3
+1,0,0,2,2,4
+0,2,0,1,4
+-1,0,0,2,2,4
+0,0,1,1,3
+0,1,0,1,1
+1,0,0,2,1,6
+0,1,0,3,2,4,6
+0,0,12,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,0,42,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AA  AA,AAAAAA,BCE DB,BBBBBB,  EE  
+  FF  ,AA  AA,ACC DA,BCBBDB,BB BBB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,-1,2,1,3
+1,0,0,2,2,4
+0,2,0,1,4
+-1,0,0,2,2,4
+0,0,1,1,3
+0,1,0,1,1
+1,0,0,2,1,6
+0,1,0,3,2,4,6
+0,0,12,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,0,42,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AA  AA,AAAAAA,BCE DB,BBBBBB,  EE  
+  FF  ,AA  AA,ACC DA,BCBBDB,BBBBBB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,-1,2,1,3
+1,0,0,2,2,4
+0,2,0,1,4
+-1,0,0,2,2,4
+0,0,1,1,3
+0,1,0,1,1
+1,0,0,2,1,6
+0,1,0,3,2,4,6
+0,0,12,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,0,42,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CE D ,  EE  ,  EE  
+  EE  ,AA  AA,AAAAAA,BCE DB,BBB BB,  EE  
+  FF  ,AA  AA,ACCDDA,BCBBDB,BBBBBB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,-1,2,1,3
+1,0,0,2,2,4
+0,2,0,1,4
+-1,0,0,2,2,4
+0,0,1,1,3
+0,1,0,1,1
+1,0,0,2,1,6
+0,1,0,3,2,4,6
+0,0,12,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,0,42,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CE D ,  EE  ,  EE  
+  EE  ,AA  AA,AAAAAA,BCE DB,BBBBBB,  EE  
+  FF  ,AA  AA,ACCDDA,BCBBDB,BB BBB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,-1,2,1,3
+1,0,0,2,2,4
+0,2,0,1,4
+-1,0,0,2,2,4
+0,0,1,1,3
+0,1,0,1,1
+1,0,0,2,1,6
+0,1,0,3,2,4,6
+0,0,12,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,0,42,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CE D ,  EE  ,  EE  
+  EE  ,AA  AA,AAAAAA,BCE DB,BBBBBB,  EE  
+  FF  ,AA  AA,ACCDDA,BCBBDB,BBB BB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,-1,2,1,3
+1,0,0,2,2,4
+0,2,0,1,4
+-1,0,0,2,2,4
+0,0,1,1,3
+0,1,0,1,1
+1,0,0,2,1,6
+0,1,0,3,2,4,6
+0,0,12,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,0,42,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CE D ,  EE  ,  EE  
+  EE  ,AA  AA,AAAAAA,BCE DB,BBBBBB,  EE  
+  FF  ,AA  AA,ACCDDA,BCBBDB,BBBBBB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,-1,2,1,3
+1,0,0,2,2,4
+0,2,0,1,4
+-1,0,0,2,2,4
+0,0,1,1,3
+0,1,0,1,1
+1,0,0,2,1,6
+0,1,0,3,2,4,6
+0,0,12,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,0,42,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AA  AA,AAAAAA,BCE DB,BB BBB,  EE  
+  FF  ,AA  AA,ACCDDA,BCBBDB,BBBBBB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,-1,2,1,3
+1,0,0,2,2,4
+0,2,0,1,4
+-1,0,0,2,2,4
+0,0,1,1,3
+0,1,0,1,1
+1,0,0,2,1,6
+0,1,0,3,2,4,6
+0,0,12,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,0,42,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AA  AA,AAAAAA,BCE DB,BBB BB,  EE  
+  FF  ,AA  AA,ACCDDA,BCBBDB,BBBBBB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,-1,2,1,3
+1,0,0,2,2,4
+0,2,0,1,4
+-1,0,0,2,2,4
+0,0,1,1,3
+0,1,0,1,1
+1,0,0,2,1,6
+0,1,0,3,2,4,6
+0,0,12,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,0,42,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AA  AA,AAAAAA,BCE DB,BBBBBB,  EE  
+  FF  ,AA  AA,ACCDDA,BCBBDB,BB BBB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,-1,2,1,3
+1,0,0,2,2,4
+0,2,0,1,4
+-1,0,0,2,2,4
+0,0,1,1,3
+0,1,0,1,1
+1,0,0,2,1,6
+0,1,0,3,2,4,6
+0,0,12,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,0,42,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AA  AA,AAAAAA,BCE DB,BBBBBB,  EE  
+  FF  ,AA  AA,ACCDDA,BCBBDB,BBB BB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,-1,2,1,3
+1,0,0,2,2,4
+0,2,0,1,4
+-1,0,0,2,2,4
+0,0,1,1,3
+0,1,0,1,1
+1,0,0,2,1,6
+0,1,0,3,2,4,6
+0,0,12,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,0,42,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AA  AA,AAAAAA,BCE DB,BBBBBB,  EE  
+  FF  ,AA  AA,ACCDDA,BCBBDB,BBBBBB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,-1,2,1,3
+1,0,0,2,2,4
+0,2,0,1,4
+-1,0,0,2,2,4
+0,0,1,1,3
+0,1,0,1,1
+1,0,0,2,1,6
+0,1,0,3,2,4,6
+0,0,12,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,0,42,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CE D , CEDD ,  EE  ,  EE  
+  EE  ,AA  AA,ACCADA,BCBD B,BB EBB,  EE  
+  FF  ,AAAAAA,ACFADA,BBBBBB,BB  BB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,-1,0,1,1
+0,0,1,1,6
+1,0,0,1,6
+0,0,-1,1,3
+0,12,0,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,42,0,1,1
+41,0,0,1,5
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CE D , CEDD ,  EE  ,  EE  
+  EE  ,AA  AA,ACEADA,BCBD B,BB EBB,  EE  
+  FF  ,AAAAAA,ACFADA,BBBBBB,BB  BB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,-1,0,1,1
+0,0,1,1,6
+1,0,0,1,6
+0,0,-1,1,3
+0,12,0,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,42,0,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CE D , CEDD ,  EE  ,  EE  
+  EE  ,AA  AA,ACEDDA,BCBD B,BB EBB,  EE  
+  FF  ,AAAAAA,ACFADA,BBBBBB,BB  BB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,-1,0,1,1
+0,0,1,1,6
+1,0,0,1,6
+0,0,-1,1,3
+0,12,0,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,42,0,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CE D , CEED ,  EE  ,  EE  
+  EE  ,AA  AA,ACEDDA,BCBD B,BB EBB,  EE  
+  FF  ,AAAAAA,ACFADA,BBBBBB,BB  BB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,-1,0,1,1
+0,0,1,1,6
+1,0,0,1,6
+0,0,-1,1,3
+0,12,0,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,42,0,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEDD ,  EE  ,  EE  
+  EE  ,AA  AA,AC ADA,BCBD B,BB EBB,  EE  
+  FF  ,AAAAAA,ACFADA,BBBBBB,BB  BB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,-1,0,1,1
+0,0,1,1,6
+1,0,0,1,6
+0,0,-1,1,3
+0,12,0,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,42,0,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEDD ,  EE  ,  EE  
+  EE  ,AA  AA,ACCADA,BCBD B,BB EBB,  EE  
+  FF  ,AAAAAA,ACFADA,BBBBBB,BB  BB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,-1,0,1,1
+0,0,1,1,6
+1,0,0,1,6
+0,0,-1,1,3
+0,12,0,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,42,0,1,1
+41,0,0,1,5
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEDD ,  EE  ,  EE  
+  EE  ,AA  AA,ACE DA,BCBD B,BB EBB,  EE  
+  FF  ,AAAAAA,ACFADA,BBBBBB,BB  BB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,-1,0,1,1
+0,0,1,1,6
+1,0,0,1,6
+0,0,-1,1,3
+0,12,0,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,42,0,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEDD ,  EE  ,  EE  
+  EE  ,AA  AA,ACEADA,BCBD B,BB EBB,  EE  
+  FF  ,AAAAAA,ACFADA,BBBBBB,BB  BB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,-1,0,1,1
+0,0,1,1,6
+1,0,0,1,6
+0,0,-1,1,3
+0,12,0,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,42,0,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CE D ,  EE  ,  EE  
+  EE  ,AA  AA,ACEDDA,BCBD B,BB EBB,  EE  
+  FF  ,AAAAAA,ACFADA,BBBBBB,BB  BB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,-1,0,1,1
+0,0,1,1,6
+1,0,0,1,6
+0,0,-1,1,3
+0,12,0,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,42,0,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEDD ,  EE  ,  EE  
+  EE  ,AA  AA,ACEDDA,BCBD B,BB EBB,  EE  
+  FF  ,AAAAAA,ACFADA,BBBBBB,BB  BB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,-1,0,1,1
+0,0,1,1,6
+1,0,0,1,6
+0,0,-1,1,3
+0,12,0,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,42,0,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AA  AA,ACEDDA,BCBD B,BB  BB,  EE  
+  FF  ,AAAAAA,ACFADA,BBBBBB,BB  BB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,-1,0,1,1
+0,0,1,1,6
+1,0,0,1,6
+0,0,-1,1,3
+0,12,0,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,42,0,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AA  AA,ACEDDA,BCBD B,BB EBB,  EE  
+  FF  ,AAAAAA,ACFADA,BBBBBB,BB  BB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,-1,0,1,1
+0,0,1,1,6
+1,0,0,1,6
+0,0,-1,1,3
+0,12,0,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,42,0,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEED , CE D ,  EE  ,  EE  
+  EE  ,AA  AA,ACEDDA,BCBD B,BB EBB,  EE  
+  FF  ,AAAAAA,ACFADA,BBBBBB,BB  BB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,-1,0,1,1
+0,0,1,1,6
+1,0,0,1,6
+0,0,-1,1,3
+0,12,0,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,42,0,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEED , CEDD ,  EE  ,  EE  
+  EE  ,AA  AA,ACEDDA,BCBD B,BB EBB,  EE  
+  FF  ,AAAAAA,ACFADA,BBBBBB,BB  BB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,-1,0,1,1
+0,0,1,1,6
+1,0,0,1,6
+0,0,-1,1,3
+0,12,0,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,42,0,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEED , CEED ,  EE  ,  EE  
+  EE  ,AA  AA,ACEDDA,BCBD B,BB EBB,  EE  
+  FF  ,AAAAAA,ACFADA,BBBBBB,BB  BB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,-1,0,1,1
+0,0,1,1,6
+1,0,0,1,6
+0,0,-1,1,3
+0,12,0,3,2,4,6
+-42,0,0,1,6
+0,0,41,1,2
+0,0,41,1,4
+0,0,41,1,3
+0,42,0,1,1
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AA  AA,AACE A,BC DDB,BB  BB,  EE  
+  FF  ,AAFFAA,AAAAAA,BCBFDB,BBBBBB,  FF  
+  FF  ,  FF  , CCFD , C FD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,-1,0,1,2
+0,0,-1,2,1,6
+0,-1,0,1,1
+0,0,1,1,6
+0,-2,0,1,3
+0,0,-1,1,6
+0,1,0,1,1
+0,0,1,3,2,4,5
+-41,0,0,1,3
+0,0,-12,2,1,6
+0,41,0,1,6
+0,0,54,1,1
+0,42,0,1,2
+41,0,0,1,4
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACEADA,BCBBBB,BB  BB,  EE  
+  FF  ,AA  AA,AC ADA,BBBD B,BB FBB,  FF  
+  FF  ,  FF  , CF D , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+1,0,0,1,5
+0,0,-1,1,3
+0,12,0,3,1,3,6
+0,0,41,1,3
+0,41,0,1,6
+0,0,41,1,1
+-42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,4
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACEADA,BCBBBB,BB  BB,  EE  
+  FF  ,AA  AA,ACF DA,BBBD B,BB FBB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+1,0,0,1,5
+0,0,-1,1,3
+0,12,0,3,1,3,6
+0,0,41,1,3
+0,41,0,1,6
+0,0,41,1,1
+-42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,4
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACEADA,BCBBBB,BB  BB,  EE  
+  FF  ,AA  AA,ACFADA,BBBD B,BB FBB,  FF  
+  FF  ,  FF  , CF D , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+1,0,0,1,5
+0,0,-1,1,3
+0,12,0,3,1,3,6
+0,0,41,1,3
+0,41,0,1,6
+0,0,41,1,1
+-42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,4
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACEADA,BCBBBB,BB  BB,  EE  
+  FF  ,AA  AA,ACFADA,BBBD B,BB FBB,  FF  
+  FF  ,  FF  , CFDD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+1,0,0,1,5
+0,0,-1,1,3
+0,12,0,3,1,3,6
+0,0,41,1,3
+0,41,0,1,6
+0,0,41,1,1
+-42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,4
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACEADA,BCBBBB,BB  BB,  EE  
+  FF  ,AA  AA,ACFDDA,BBBD B,BB FBB,  FF  
+  FF  ,  FF  , CF D , CF D ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+1,0,0,1,5
+0,0,-1,1,3
+0,12,0,3,1,3,6
+0,0,41,1,3
+0,41,0,1,6
+0,0,41,1,1
+-42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,4
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACEADA,BCBBBB,BB  BB,  EE  
+  FF  ,AA  AA,ACFDDA,BBBD B,BB FBB,  FF  
+  FF  ,  FF  , CF D , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+1,0,0,1,5
+0,0,-1,1,3
+0,12,0,3,1,3,6
+0,0,41,1,3
+0,41,0,1,6
+0,0,41,1,1
+-42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,4
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACEADA,BCBBBB,BB  BB,  EE  
+  FF  ,AA  AA,ACFDDA,BBBD B,BB FBB,  FF  
+  FF  ,  FF  , CF D , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+1,0,0,1,5
+0,0,-1,1,3
+0,12,0,3,1,3,6
+0,0,41,1,3
+0,41,0,1,6
+0,0,41,1,1
+-42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,4
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACEADA,BCBBBB,BB  BB,  EE  
+  FF  ,AA  AA,ACFDDA,BBBD B,BB FBB,  FF  
+  FF  ,  FF  , CFDD , CF D ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+1,0,0,1,5
+0,0,-1,1,3
+0,12,0,3,1,3,6
+0,0,41,1,3
+0,41,0,1,6
+0,0,41,1,1
+-42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,4
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACEADA,BCBBBB,BB  BB,  EE  
+  FF  ,AA  AA,ACFDDA,BBBD B,BB FBB,  FF  
+  FF  ,  FF  , CFDD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+1,0,0,1,5
+0,0,-1,1,3
+0,12,0,3,1,3,6
+0,0,41,1,3
+0,41,0,1,6
+0,0,41,1,1
+-42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,4
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACEADA,BCBBBB,BB  BB,  EE  
+  FF  ,AA  AA,ACFDDA,BBBD B,BB FBB,  FF  
+  FF  ,  FF  , CFDD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+1,0,0,1,5
+0,0,-1,1,3
+0,12,0,3,1,3,6
+0,0,41,1,3
+0,41,0,1,6
+0,0,41,1,1
+-42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,4
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACEADA,BCBBBB,BB  BB,  EE  
+  FF  ,AA  AA,ACFDDA,BBBD B,BB  BB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+1,0,0,1,5
+0,0,-1,1,3
+0,12,0,3,1,3,6
+0,0,41,1,3
+0,41,0,1,6
+0,0,41,1,1
+-42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,4
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACEADA,BCBBBB,BB  BB,  EE  
+  FF  ,AA  AA,ACFDDA,BBBD B,BB FBB,  FF  
+  FF  ,  FF  , CFFD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+1,0,0,1,5
+0,0,-1,1,3
+0,12,0,3,1,3,6
+0,0,41,1,3
+0,41,0,1,6
+0,0,41,1,1
+-42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,4
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEED , CEDD ,  EE  ,  EE  
+  EE  ,AAAAAA,ACEADA,BCBBBB,BB  BB,  EE  
+  FF  ,AA  AA,ACCADA,BBBD B,BB FBB,  FF  
+  FF  ,  FF  , CF D , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+1,0,0,1,5
+0,0,-1,1,3
+0,12,0,3,1,3,6
+0,-54,0,1,1
+41,0,0,1,6
+0,0,41,1,3
+-42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,4
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEED , CEDD ,  EE  ,  EE  
+  EE  ,AAAAAA,ACEADA,BCBBBB,BB  BB,  EE  
+  FF  ,AA  AA,ACCADA,BBBD B,BB FBB,  FF  
+  FF  ,  FF  , CFDD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,2,2,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+1,0,0,1,5
+0,0,-1,1,3
+0,12,0,3,1,3,6
+0,-54,0,1,1
+41,0,0,1,6
+0,0,41,1,3
+-42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,4
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BBDB,BBBBBB,  EE  
+  FF  ,AA FAA,A CDAA,B FBDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+1,0,0,1,1
+0,0,-1,1,6
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BBDB,BBBBBB,  EE  
+  FF  ,AA FAA,A CDAA,B FBDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+1,0,0,1,1
+0,0,-1,1,6
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CE D ,  EE  ,  EE  
+  EE  ,AAAAAA,ACAD A,B EB B,BBBBBB,  EE  
+  FF  ,AA FAA,ACCDAA,B  F B,BBBFBB,  FF  
+  FF  ,  FF  , CFDD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,1,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,0,2,1,6
+1,0,0,1,1
+0,0,-1,1,4
+1,0,0,3,1,4,6
+0,41,0,1,6
+12,0,0,2,1,4
+0,0,41,1,4
+0,0,41,1,1
+0,0,-42,1,3
+0,41,0,1,2
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACAD A,B BB B,BBBBBB,  EE  
+  FF  ,AA FAA,ACCDAA,B  F B,BBBFBB,  FF  
+  FF  ,  FF  , CFDD , CF D ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,1,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,0,2,1,6
+1,0,0,1,1
+0,0,-1,1,4
+1,0,0,3,1,4,6
+0,41,0,1,6
+12,0,0,2,1,4
+0,0,41,1,4
+0,0,41,1,1
+41,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACAD A,B BB B,BBBBBB,  EE  
+  FF  ,AA FAA,ACCDAA,B  F B,BBBFBB,  FF  
+  FF  ,  FF  , CFDD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,1,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,0,2,1,6
+1,0,0,1,1
+0,0,-1,1,4
+1,0,0,3,1,4,6
+0,41,0,1,6
+12,0,0,2,1,4
+0,0,41,1,4
+0,0,41,1,1
+41,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACAD A,B BB B,BBBBBB,  EE  
+  FF  ,AA FAA,ACCDAA,B  F B,BBBFBB,  FF  
+  FF  ,  FF  , CFDD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,1,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,0,2,1,6
+1,0,0,1,1
+0,0,-1,1,4
+1,0,0,3,1,4,6
+0,41,0,1,6
+12,0,0,2,1,4
+0,0,41,1,4
+0,0,41,1,1
+41,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACAD A,B EB B,BBBBBB,  EE  
+  FF  ,AA FAA,ACCDAA,B  F B,BBBFBB,  FF  
+  FF  ,  FF  , CFDD , CF D ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,1,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,0,2,1,6
+1,0,0,1,1
+0,0,-1,1,4
+1,0,0,3,1,4,6
+0,41,0,1,6
+12,0,0,2,1,4
+0,0,41,1,4
+0,0,41,1,1
+0,0,-42,1,3
+0,41,0,1,2
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACAD A,B EB B,BBBBBB,  EE  
+  FF  ,AA FAA,ACCDAA,B  F B,BBBFBB,  FF  
+  FF  ,  FF  , CFDD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,1,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,0,2,1,6
+1,0,0,1,1
+0,0,-1,1,4
+1,0,0,3,1,4,6
+0,41,0,1,6
+12,0,0,2,1,4
+0,0,41,1,4
+0,0,41,1,1
+0,0,-42,1,3
+0,41,0,1,2
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CE D ,  EE  ,  EE  
+  EE  ,AAAAAA,ACADAA,B EB B,BBBBBB,  EE  
+  FF  ,AA FAA,ACCDAA,B  F B,BBBFBB,  FF  
+  FF  ,  FF  , CFDD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,1,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,0,2,1,6
+1,0,0,1,1
+0,0,-1,1,4
+1,0,0,3,1,4,6
+0,41,0,1,6
+12,0,0,2,1,4
+0,0,41,1,4
+0,0,41,1,1
+0,0,-42,1,3
+0,41,0,1,2
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEDD ,  EE  ,  EE  
+  EE  ,AAAAAA,ACADAA,B EB B,BBBBBB,  EE  
+  FF  ,AA FAA,ACCDAA,B  F B,BBBFBB,  FF  
+  FF  ,  FF  , CFDD , CF D ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,1,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,0,2,1,6
+1,0,0,1,1
+0,0,-1,1,4
+1,0,0,3,1,4,6
+0,41,0,1,6
+12,0,0,2,1,4
+0,0,41,1,4
+0,0,41,1,1
+0,0,-42,1,3
+0,41,0,1,2
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEDD ,  EE  ,  EE  
+  EE  ,AAAAAA,ACADAA,B EB B,BBBBBB,  EE  
+  FF  ,AA FAA,ACCDAA,B  F B,BBBFBB,  FF  
+  FF  ,  FF  , CFDD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,1,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,0,2,1,6
+1,0,0,1,1
+0,0,-1,1,4
+1,0,0,3,1,4,6
+0,41,0,1,6
+12,0,0,2,1,4
+0,0,41,1,4
+0,0,41,1,1
+0,0,-42,1,3
+0,41,0,1,2
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACADAA,B BB B,BBBBBB,  EE  
+  FF  ,AA FAA,ACCDAA,B  F B,BBBFBB,  FF  
+  FF  ,  FF  , CFDD , CF D ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,1,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,0,2,1,6
+1,0,0,1,1
+0,0,-1,1,4
+1,0,0,3,1,4,6
+0,41,0,1,6
+12,0,0,2,1,4
+0,0,41,1,4
+0,0,41,1,1
+41,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACADAA,B BB B,BBBBBB,  EE  
+  FF  ,AA FAA,ACCDAA,B  F B,BBBFBB,  FF  
+  FF  ,  FF  , CFDD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,1,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,0,2,1,6
+1,0,0,1,1
+0,0,-1,1,4
+1,0,0,3,1,4,6
+0,41,0,1,6
+12,0,0,2,1,4
+0,0,41,1,4
+0,0,41,1,1
+41,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACADAA,B BB B,BBBBBB,  EE  
+  FF  ,AA FAA,ACCDAA,B  F B,BBBFBB,  FF  
+  FF  ,  FF  , CFDD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,1,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,0,2,1,6
+1,0,0,1,1
+0,0,-1,1,4
+1,0,0,3,1,4,6
+0,41,0,1,6
+12,0,0,2,1,4
+0,0,41,1,4
+0,0,41,1,1
+41,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACADAA,B EB B,BBBBBB,  EE  
+  FF  ,AA FAA,ACCDAA,B  F B,BBBFBB,  FF  
+  FF  ,  FF  , CFDD , CF D ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,1,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,0,2,1,6
+1,0,0,1,1
+0,0,-1,1,4
+1,0,0,3,1,4,6
+0,41,0,1,6
+12,0,0,2,1,4
+0,0,41,1,4
+0,0,41,1,1
+0,0,-42,1,3
+0,41,0,1,2
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACADAA,B EB B,BBBBBB,  EE  
+  FF  ,AA FAA,ACCDAA,B  F B,BBBFBB,  FF  
+  FF  ,  FF  , CFDD , CFDD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,1,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,0,2,1,6
+1,0,0,1,1
+0,0,-1,1,4
+1,0,0,3,1,4,6
+0,41,0,1,6
+12,0,0,2,1,4
+0,0,41,1,4
+0,0,41,1,1
+0,0,-42,1,3
+0,41,0,1,2
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEDD , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,ACADAA,B EB B,BBBBBB,  EE  
+  FF  ,AA FAA,ACCDAA,B  F B,BBBFBB,  FF  
+  FF  ,  FF  , CFDD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+0,0,1,1,3
+1,0,0,2,1,4
+0,0,1,1,4
+-1,0,0,1,1
+0,0,2,1,6
+1,0,0,1,1
+0,0,-1,1,4
+1,0,0,3,1,4,6
+0,41,0,1,6
+12,0,0,2,1,4
+0,0,41,1,4
+0,0,41,1,1
+0,0,-42,1,3
+0,41,0,1,2
+0,0,41,1,5
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDAA,B BBDB,BBBBBB,  EE  
+  FF  ,AAF AA,A CDDA,B FBDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BBDB,BBBBBB,  EE  
+  FF  ,AAF AA,A CDAA,B FBDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , C FD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BBDB,BBBBBB,  EE  
+  FF  ,AAF AA,A CDAA,B FBDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BBDB,BBBBBB,  EE  
+  FF  ,AAF AA,A CDAA,B FBDB,BB  BB,  FF  
+  FF  ,  FF  , CCFD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BBDB,BBBBBB,  EE  
+  FF  ,AAF AA,A CDAA,B FBDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CD A,B BBDB,BBBBBB,  EE  
+  FF  ,AAFAAA,A CDDA,B FBDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BBDB,BBBBBB,  EE  
+  FF  ,AAFAAA,A CD A,B FBDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BBDB,BBBBBB,  EE  
+  FF  ,AAFAAA,A CD A,B FBDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BBDB,BBBBBB,  EE  
+  FF  ,AAFAAA,A CDAA,B FBDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , C FD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BBDB,BBBBBB,  EE  
+  FF  ,AAFAAA,A CDAA,B FBDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BBDB,BBBBBB,  EE  
+  FF  ,AAFAAA,A CDAA,B FBDB,BB  BB,  FF  
+  FF  ,  FF  , CCFD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BBDB,BBBBBB,  EE  
+  FF  ,AAFAAA,A CDAA,B FBDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BB B,BBBBBB,  EE  
+  FF  ,AAFAAA,A CDDA,B FBDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BBDB,BBBBBB,  EE  
+  FF  ,AAFAAA,A CDDA,B FB B,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BBDB,BBBBBB,  EE  
+  FF  ,AAFAAA,A CDDA,B FBDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BBDB,BBBBBB,  EE  
+  FF  ,AAFFAA,A CDAA,B FBDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , C FD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BBDB,BBBBBB,  EE  
+  FF  ,AAFFAA,A CDAA,B FBDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BBDB,BBBBBB,  EE  
+  FF  ,AAFFAA,A CDAA,B FBDB,BB  BB,  FF  
+  FF  ,  FF  , CCFD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CDDA,B BBDB,BBBBBB,  EE  
+  FF  ,AAFFAA,A CDAA,B FBDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CFFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,1,1,3
+0,0,-1,1,6
+1,0,0,1,1
+0,1,0,1,1
+0,0,1,1,5
+-1,0,0,1,5
+0,1,0,3,1,4,6
+0,0,-12,3,1,4,6
+0,-43,0,1,1
+41,0,0,1,4
+0,0,54,1,6
+42,0,0,1,5
+0,0,41,1,2
+0,0,41,1,3
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AA AAA,A CADA,B BD B,BBBBBB,  EE  
+  FF  ,AAAAAA,A C DA,B FDDB,BBFFBB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AA AAA,A CADA,B BDDB,BBBBBB,  EE  
+  FF  ,AAAAAA,A C DA,B FD B,BBFFBB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AA AAA,A CADA,B BDDB,BBBBBB,  EE  
+  FF  ,AAAAAA,A C DA,B FDDB,BBFFBB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CADA,B BD B,BBBBBB,  EE  
+  FF  ,AA AAA,A C DA,B FDDB,BBFFBB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CADA,B BDDB,BBBBBB,  EE  
+  FF  ,AA AAA,A C DA,B FD B,BBFFBB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CADA,B BDDB,BBBBBB,  EE  
+  FF  ,AA AAA,A C DA,B FDDB,BBFFBB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CADA,B BDDB,BBBBBB,  EE  
+  FF  ,AAAAAA,A C  A,B FDDB,BBFFBB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CADA,B BD B,BBBBBB,  EE  
+  FF  ,AAAAAA,A C DA,B FDDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CADA,B BD B,BBBBBB,  EE  
+  FF  ,AAAAAA,A C DA,B FDDB,BBFFBB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CADA,B BDDB,BBBBBB,  EE  
+  FF  ,AAAAAA,A C DA,B FD B,BBFFBB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CADA,B BDDB,BBBBBB,  EE  
+  FF  ,AAAAAA,A C DA,B FDDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CADA,B BDDB,BBBBBB,  EE  
+  FF  ,AAAAAA,A C DA,B FDDB,BBFFBB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CA A,B EDDB,BBBBBB,  EE  
+  FF  ,AAFAAA,A C DA,B FDDB,BBFFBB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CADA,B  DDB,BBBBBB,  EE  
+  FF  ,AAFAAA,A C  A,B FDDB,BBFFBB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CADA,B EDDB,BBBBBB,  EE  
+  FF  ,AAFAAA,A C  A,B FDDB,BBFFBB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CADA,B  D B,BBBBBB,  EE  
+  FF  ,AAFAAA,A C DA,B FDDB,BBFFBB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CADA,B  DDB,BBBBBB,  EE  
+  FF  ,AAFAAA,A C DA,B FDDB,BBFFBB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CADA,B ED B,BBBBBB,  EE  
+  FF  ,AAFAAA,A C DA,B FDDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CADA,B ED B,BBBBBB,  EE  
+  FF  ,AAFAAA,A C DA,B FDDB,BBFFBB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CADA,B EDDB,BBBBBB,  EE  
+  FF  ,AAFAAA,A C DA,B FDDB,BBF BB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CCED , CEED ,  EE  ,  EE  
+  EE  ,AAAAAA,A CADA,B EDDB,BBBBBB,  EE  
+  FF  ,AAFAAA,A C DA,B FDDB,BBFFBB,  FF  
+  FF  ,  FF  , CCFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,5
+0,1,0,2,4,6
+0,0,2,1,6
+0,-1,0,2,4,6
+1,0,0,1,5
+0,0,1,1,3
+0,1,0,2,2,3
+0,0,1,3,2,4,6
+0,41,0,1,1
+-41,0,0,1,3
+-41,0,0,1,5
+0,-42,0,1,2
+41,0,0,1,4
+0,0,41,1,6
+UNIQUENESS 9,1,0,9,1,1,1
+GENERATED 6,6,6,15,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , CCDD , CCDD ,      ,      
+  EE  ,  EE  , CEED , CCED ,  EE  ,  EE  
+  EE  ,AAAEAA,A  DDA,B C DB,BB BBB,  EE  
+  FF  ,AAAAAA,A AD A,B CBDB,BBBBBB,  FF  
+  FF  ,  FF  , CFFD , CCFD ,  FF  ,  FF  
+      ,      , CCDD , CCDD ,      ,      
+0,0,0,0
+-1,0,0,2,3,6
+0,-1,0,2,4,5
+0,0,-2,1,5
+0,1,0,2,4,5
+1,0,0,1,6
+0,0,-1,1,3
+0,-1,0,2,1,3
+0,0,1,2,2,6
+41,0,0,1,2
+0,0,42,1,3
+-41,0,0,1,6
+0,42,0,1,1
+41,0,0,1,4
+0,0,43,1,5
+UNIQUENESS 9,1,0,9,1,1,1

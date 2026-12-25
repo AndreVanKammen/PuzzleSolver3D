@@ -1,21 +1,33 @@
+PIECE 2,2,8
+AA,AA, A, A, A, A,AA,AA
+AA,AA, A, A,  , A,AA,AA
+PIECE 2,8,2
+BB,BB
+BB,BB
+BB, B
+BB,  
+ B, B
+BB,  
+BB,BB
+BB,BB
 PIECE 8,2,2
-AAAA  AA,AAAA  AA
-AAAAAAAA,AAAAAAAA
+CCCC CCC,CCCCCCCC
+CC C  CC,CC    CC
+PIECE 2,2,8
+DD,DD,D ,D ,D ,D ,DD,DD
+DD,DD,DD, D,  ,DD,DD,DD
+PIECE 2,8,2
+EE,EE
+EE,EE
+  ,EE
+ E, E
+  , E
+  ,EE
+EE,EE
+EE,EE
 PIECE 8,2,2
-BBB   BB,BBBBB BB
-BBB  BBB,BBBBBBBB
-PIECE 8,2,2
-CCC   CC,CCCC  CC
-CCC  CCC,CCCCCCCC
-PIECE 8,2,2
-DD   DDD,DD DDDDD
-DDD  DDD,DDDDDDDD
-PIECE 8,2,2
-EE   EEE,EE  EEEE
-EEE  EEE,EEEEEEEE
-PIECE 8,2,2
-FF    FF,FF    FF
-FFF  FFF,FFFFFFFF
+FF    FF,FFFFFFFF
+FFF  FFF,FFF  FFF
 RESULT 8,8,8
         ,        ,   AA   ,   AA   ,   AA   ,   AA   ,        ,        
         ,        ,   AA   ,   AA   ,   AA   ,   AA   ,        ,        
@@ -25,154 +37,58 @@ RESULT 8,8,8
         ,        ,   AA   ,AAAAAAAA,AAAAAAAA,   AA   ,        ,        
         ,        ,   AA   ,   AA   ,   AA   ,   AA   ,        ,        
         ,        ,   AA   ,   AA   ,   AA   ,   AA   ,        ,        
+PLACEMENT 8,8,8
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+    AA  ,    AA  ,    AA  ,    AA  ,    AA  ,    AA  ,    AA  ,    AA  
+    AA  ,    AA  ,    AA  ,    AA  ,    AA  ,    AA  ,    AA  ,    AA  
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+PLACEMENT 8,8,8
+        ,        ,   BB   ,   BB   ,        ,        ,        ,        
+        ,        ,   BB   ,   BB   ,        ,        ,        ,        
+        ,        ,   BB   ,   BB   ,        ,        ,        ,        
+        ,        ,   BB   ,   BB   ,        ,        ,        ,        
+        ,        ,   BB   ,   BB   ,        ,        ,        ,        
+        ,        ,   BB   ,   BB   ,        ,        ,        ,        
+        ,        ,   BB   ,   BB   ,        ,        ,        ,        
+        ,        ,   BB   ,   BB   ,        ,        ,        ,        
+PLACEMENT 8,8,8
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,CCCCCCCC,CCCCCCCC,        ,        ,        
+        ,        ,        ,CCCCCCCC,CCCCCCCC,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+PLACEMENT 8,8,8
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+  DD    ,  DD    ,  DD    ,  DD    ,  DD    ,  DD    ,  DD    ,  DD    
+  DD    ,  DD    ,  DD    ,  DD    ,  DD    ,  DD    ,  DD    ,  DD    
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+PLACEMENT 8,8,8
+        ,        ,        ,        ,   EE   ,   EE   ,        ,        
+        ,        ,        ,        ,   EE   ,   EE   ,        ,        
+        ,        ,        ,        ,   EE   ,   EE   ,        ,        
+        ,        ,        ,        ,   EE   ,   EE   ,        ,        
+        ,        ,        ,        ,   EE   ,   EE   ,        ,        
+        ,        ,        ,        ,   EE   ,   EE   ,        ,        
+        ,        ,        ,        ,   EE   ,   EE   ,        ,        
+        ,        ,        ,        ,   EE   ,   EE   ,        ,        
+PLACEMENT 8,8,8
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,FFFFFFFF,FFFFFFFF,        ,        ,        
+        ,        ,        ,FFFFFFFF,FFFFFFFF,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
+        ,        ,        ,        ,        ,        ,        ,        
 OPTIONS 1,1,1,0
-PIECEPLACEMENTS 1,12
-224,0
-208,2
-26,5
-28,7
-208,8
-224,10
-26,13
-28,15
-259,17
-131,19
-259,21
-131,23
-PIECEPLACEMENTS 2,12
-224,0
-208,2
-26,5
-28,7
-208,8
-224,10
-26,13
-28,15
-259,17
-131,19
-259,21
-131,23
-PIECEPLACEMENTS 3,12
-224,0
-208,2
-26,5
-28,7
-208,8
-224,10
-26,13
-28,15
-259,17
-131,19
-259,21
-131,23
-PIECEPLACEMENTS 4,12
-224,0
-208,2
-26,5
-28,7
-208,8
-224,10
-26,13
-28,15
-259,17
-131,19
-259,21
-131,23
-PIECEPLACEMENTS 5,12
-224,0
-208,2
-26,5
-28,7
-208,8
-224,10
-26,13
-28,15
-259,17
-131,19
-259,21
-131,23
-PIECEPLACEMENTS 6,12
-224,0
-208,2
-26,5
-28,7
-208,8
-224,10
-26,13
-28,15
-259,17
-131,19
-259,21
-131,23
-ENGINEVERSION 2
-FINISHED
-STATS 3,8,1068,35,73,0,0,0
-SOLUTION 8,8,8,8,7,28,19,131,8,208,13,26,21,259,0,224
-        ,        ,   BB   ,   BB   ,   EE   ,   EE   ,        ,        
-        ,        ,   BB   ,   BB   ,   EE   ,   EE   ,        ,        
-        ,        ,   BB   ,CCCCCCCC,CCCEECCC,   EE   ,        ,        
-  DDAA  ,  DDAA  ,  DDBA  ,CCCCBACC,CCCEAACC,  DEAA  ,  DDAA  ,  DDAA  
-  DDAA  ,  DDAA  ,  DDBA  ,FFDDBAFF,FFDDAAFF,  DEAA  ,  DDAA  ,  DDAA  
-        ,        ,   BB   ,FFFBBFFF,FFFFFFFF,   EE   ,        ,        
-        ,        ,   BB   ,   BB   ,   EE   ,   EE   ,        ,        
-        ,        ,   BB   ,   BB   ,   EE   ,   EE   ,        ,        
-0,0,0,0
-0,0,1,4,6,5,4,3
-0,-41,0,1,3
-0,0,-1,1,6
-0,41,0,1,6
--41,0,0,1,4
-0,0,41,1,5
-0,41,0,1,2
-SOLUTION 8,8,8,7,7,28,8,208,19,131,21,259,13,26,0,224
-        ,        ,   CC   ,   CC   ,   DD   ,   DD   ,        ,        
-        ,        ,   CC   ,   CC   ,   DD   ,   DD   ,        ,        
-        ,        ,   CC   ,BBBBBBBB,BBBDDBBB,   DD   ,        ,        
-  EEAA  ,  EEAA  ,  EECA  ,BBBBBABB,BBBDAABB,  EDAA  ,  EEAA  ,  EEAA  
-  EEAA  ,  EEAA  ,  EECA  ,FFEECAFF,FFEDAAFF,  EDAA  ,  EEAA  ,  EEAA  
-        ,        ,   CC   ,FFFCCFFF,FFFFFFFF,   DD   ,        ,        
-        ,        ,   CC   ,   CC   ,   DD   ,   DD   ,        ,        
-        ,        ,   CC   ,   CC   ,   DD   ,   DD   ,        ,        
-0,0,0,0
-0,1,0,3,6,4,1
--41,0,0,1,5
-0,0,41,1,4
-0,0,41,1,6
--41,0,0,1,3
-0,0,41,1,2
-SOLUTION 8,8,8,8,7,28,19,131,8,208,21,259,13,26,0,224
-        ,        ,   BB   ,   BB   ,   DD   ,   DD   ,        ,        
-        ,        ,   BB   ,   BB   ,   DD   ,   DD   ,        ,        
-        ,        ,   BB   ,CCCCCCCC,CCCDDCCC,   DD   ,        ,        
-  EEAA  ,  EEAA  ,  EEBA  ,CCCCBACC,CCCDAACC,  EDAA  ,  EEAA  ,  EEAA  
-  EEAA  ,  EEAA  ,  EEBA  ,FFEEBAFF,FFEDAAFF,  EDAA  ,  EEAA  ,  EEAA  
-        ,        ,   BB   ,FFFBBFFF,FFFFFFFF,   DD   ,        ,        
-        ,        ,   BB   ,   BB   ,   DD   ,   DD   ,        ,        
-        ,        ,   BB   ,   BB   ,   DD   ,   DD   ,        ,        
-0,0,0,0
-0,0,1,4,6,4,5,3
-0,-41,0,1,3
-0,0,-1,1,6
-0,41,0,1,6
--41,0,0,1,5
-0,0,41,1,4
-0,41,0,1,2
-SOLVELOG 18
-14:54:55.710 ******************************Analyzing************************
-14:54:55.710 Calculating the positions of every piece
-14:54:55.710 Completly filled puzzle
-14:54:55.760 Piece: 1  blocks:28  positions:12 
-14:54:55.760 Piece: 2  blocks:26  positions:12 
-14:54:55.760 Piece: 3  blocks:25  positions:12 
-14:54:55.760 Piece: 4  blocks:26  positions:12 
-14:54:55.760 Piece: 5  blocks:25  positions:12 
-14:54:55.760 Piece: 6  blocks:22  positions:12 
-14:54:55.760 ******************************Start solving************************
-14:54:55.820 Memory used for bit compare 1 712
-14:54:55.930 ***************Solutions found
-14:54:55.930 Fitting: 8
-14:54:55.930 Not locked: 3
-14:54:55.930 After checking 1068 pieces
-14:54:55.930 Backtracking 35 times
-14:54:55.930 And placing 73 pieces
-14:54:55.930 ******************************Finished solving************************

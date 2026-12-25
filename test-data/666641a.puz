@@ -1,33 +1,31 @@
-PIECE 6,4,1
-AA AAA
-A    A
-A    A
-AAAAAA
-PIECE 6,4,1
-BB BBB
-B    B
-B    B
-BBBBBB
-PIECE 6,4,1
-CC CCC
-C  C C
-C    C
-CCCCCC
-PIECE 6,4,1
-DDDDDD
-D    D
-D    D
-DDDDDD
-PIECE 6,4,1
-EE  EE
-EE   E
-E    E
-EEEEEE
-PIECE 6,4,1
-FF FFF
-FF   F
-FF   F
-FFFFFF
+PIECE 1,4,6
+A,A,A,A,A,A
+A, , ,A, ,A
+A, , , , ,A
+A,A, , ,A,A
+PIECE 4,6,1
+BBBB
+B  B
+B  B
+   B
+B  B
+BBBB
+PIECE 6,1,4
+CCCCCC,C    C,C    C,CC CCC
+PIECE 4,6,1
+DDDD
+DD D
+   D
+   D
+D DD
+DDDD
+PIECE 6,1,4
+EEEEEE,EE   E,E    E,EE  EE
+PIECE 1,4,6
+F,F, ,F,F,F
+F, , , , ,F
+F, , , , ,F
+F,F,F,F,F,F
 RESULT 6,6,6
       ,      , AAAA , AAAA ,      ,      
   AA  ,  AA  , AAAA , AAAA ,  AA  ,  AA  
@@ -35,852 +33,2766 @@ RESULT 6,6,6
   AA  ,AAAAAA,AAAAAA,AAAAAA,AAAAAA,  AA  
   AA  ,  AA  , AAAA , AAAA ,  AA  ,  AA  
       ,      , AAAA , AAAA ,      ,      
+PLACEMENT 6,6,6
+      ,      ,      ,      ,      ,      
+   A  ,   A  ,   A  ,   A  ,   A  ,   A  
+   A  ,   A  ,   A  ,   A  ,   A  ,   A  
+   A  ,   A  ,   A  ,   A  ,   A  ,   A  
+   A  ,   A  ,   A  ,   A  ,   A  ,   A  
+      ,      ,      ,      ,      ,      
+PLACEMENT 6,6,6
+      ,      ,      , BBBB ,      ,      
+      ,      ,      , BBBB ,      ,      
+      ,      ,      , BBBB ,      ,      
+      ,      ,      , BBBB ,      ,      
+      ,      ,      , BBBB ,      ,      
+      ,      ,      , BBBB ,      ,      
+PLACEMENT 6,6,6
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,CCCCCC,CCCCCC,CCCCCC,CCCCCC,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+PLACEMENT 6,6,6
+      ,      , DDDD ,      ,      ,      
+      ,      , DDDD ,      ,      ,      
+      ,      , DDDD ,      ,      ,      
+      ,      , DDDD ,      ,      ,      
+      ,      , DDDD ,      ,      ,      
+      ,      , DDDD ,      ,      ,      
+PLACEMENT 6,6,6
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,EEEEEE,EEEEEE,EEEEEE,EEEEEE,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+PLACEMENT 6,6,6
+      ,      ,      ,      ,      ,      
+  F   ,  F   ,  F   ,  F   ,  F   ,  F   
+  F   ,  F   ,  F   ,  F   ,  F   ,  F   
+  F   ,  F   ,  F   ,  F   ,  F   ,  F   
+  F   ,  F   ,  F   ,  F   ,  F   ,  F   
+      ,      ,      ,      ,      ,      
 OPTIONS 1,1,1,0
-PIECEPLACEMENTS 1,24
-73,1
-109,1
-73,3
-109,3
-48,4
-54,4
-48,6
-54,6
-73,9
-109,9
-73,11
-109,11
-48,12
-54,12
-48,14
-54,14
-8,16
-9,16
-8,18
-9,18
-8,20
-9,20
-8,22
-9,22
-PIECEPLACEMENTS 3,24
-73,1
-109,1
-73,3
-109,3
-48,4
-54,4
-48,6
-54,6
-73,9
-109,9
-73,11
-109,11
-48,12
-54,12
-48,14
-54,14
-8,16
-9,16
-8,18
-9,18
-8,20
-9,20
-8,22
-9,22
-PIECEPLACEMENTS 4,6
-73,1
-109,1
-48,4
-54,4
-8,16
-9,16
-PIECEPLACEMENTS 5,24
-73,1
-109,1
-73,3
-109,3
-48,4
-54,4
-48,6
-54,6
-73,9
-109,9
-73,11
-109,11
-48,12
-54,12
-48,14
-54,14
-8,16
-9,16
-8,18
-9,18
-8,20
-9,20
-8,22
-9,22
-PIECEPLACEMENTS 6,24
-73,1
-109,1
-73,3
-109,3
-48,4
-54,4
-48,6
-54,6
-73,9
-109,9
-73,11
-109,11
-48,12
-54,12
-48,14
-54,14
-8,16
-9,16
-8,18
-9,18
-8,20
-9,20
-8,22
-9,22
-ENGINEVERSION 2
-FINISHED
-STATS 5,3168,50169,3364,11550,76444,1845,5990
-SOLUTION 6,6,6,15,22,9,11,109,12,54,1,73,12,48,16,8
+GENOPTIONS search_mode=exhaustive,outer_limits=1,require_connected=1,disassemble_only=1,notchable_only=0,max_notchable_combinations=262144,max_non_notchable_voxels=256,allow_empty=1,max_empty_voxels=32,min_piece_voxels=1,min_move_level=1,max_saved=100,max_sample_attempts=10000000,verify_unique=1,verify_unique_min_level=3,reject_easier_solutions=1,auto_refine_unique=0,deduplicate=1,diverse_moves_only=0,randomized=1,seed=23461555
+GENSTATS checked=13861025743,pruned=214016731,valid_connected=13861025743,valid_disassemblable=35470,unique_disassemblable=35470,duplicates_skipped=5093958964,uniqueness_checked=1406,uniqueness_rejected=797,unique_verified=609,uniqueness_refined=0,best_level=6,best_split_pieces=1,best_moves=31,progress=99146,elapsed_ms=3436378,is_sampled=0,is_hill_climb=0
+GENLEVELS 0,0,0,33408,1848,208,6,0,0,0,0,0,0,0,0,0
+GENHOLES 0,0,0,0,0,0,10,141,919,3419,7765,10793,8318,3327,691,85,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+GENERATED 6,6,6,20,0,0,0,0,0,0,0,0,0,0,0,0
       ,      , DDDD , BBBB ,      ,      
-  FA  ,  FA  , DF D , B AB ,  FA  ,  FA  
-  FA  ,EEEEEE,ED  DE,EE  BE,EEF EE,  FA  
-  FA  ,CCCCCC,CD  DC,CB CBC,CCFCCC,  FA  
-  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,  FA  , DDAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,EE  DE,EB ABE,EE  EE,  FA  
+  FA  ,CCCCCC,C   DC,C   BC,CC CCC,  FA  
+  FA  ,  FA  , DFDD , BF B ,  FA  ,  FA  
       ,      , DDDD , BBBB ,      ,      
 0,0,0,0
+3,0,0,1,3
+0,-1,0,2,2,6
+2,0,0,1,5
+0,1,0,2,2,6
+-1,0,0,1,3
+0,0,41,1,2
+1,0,0,1,3
+0,-1,0,1,6
+-41,0,0,1,6
+-3,0,0,1,3
+0,-1,0,1,4
+1,0,0,2,3,4
+0,0,1,2,3,4
+0,41,0,1,3
+1,0,0,1,4
+0,1,0,1,5
+-41,0,0,1,1
+0,42,0,1,4
+0,0,41,1,5
+UNIQUENESS 6,2,0,6,1,0,1
+GENERATED 6,6,6,20,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DDAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,EE  DE,EB ABE,EE EEE,  FA  
+  FA  ,CCCCCC,C   DC,C   BC,CC CCC,  FA  
+  FA  ,  FA  , DFDD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+3,0,0,1,3
+0,-1,0,2,2,6
+2,0,0,1,5
+0,1,0,2,2,6
+-1,0,0,1,3
+0,0,41,1,2
+1,0,0,1,3
+0,-1,0,1,6
+-41,0,0,1,6
+-3,0,0,1,3
+0,-1,0,1,4
+1,0,0,2,3,4
+0,0,1,2,3,4
+0,41,0,1,3
+1,0,0,1,4
+0,1,0,1,5
+-41,0,0,1,1
+0,42,0,1,4
+0,0,41,1,5
+UNIQUENESS 6,2,0,6,1,0,1
+GENERATED 6,6,6,23,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,E E DE,EB ABE,EE EEE,  FA  
+  FA  ,CCCCCC,C   DC,C   BC,CC CCC,  FA  
+  FA  ,  FA  , DFDD , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,-2,0,1,2
 0,0,-1,1,6
-0,3,0,1,4
-0,0,1,1,5
-0,-41,0,1,5
-0,-1,0,1,3
-0,0,1,2,1,3
-0,3,0,2,2,6
-41,0,0,1,3
-0,0,42,1,6
+0,-2,0,1,4
+0,0,1,1,6
+-41,0,0,1,6
+0,2,0,1,2
+0,2,0,1,4
+2,0,0,1,3
+-1,0,0,1,1
+0,-1,0,1,2
+1,0,0,1,5
+-1,0,0,2,2,3
+0,1,0,1,2
+0,0,41,1,2
+1,0,0,2,1,4
+0,0,1,2,3,4
+0,41,0,1,3
+0,1,0,1,5
+2,0,0,1,5
+0,0,41,1,4
+41,0,0,1,1
+0,0,41,1,5
+UNIQUENESS 5,2,0,5,1,0,1
+GENERATED 6,6,6,22,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,EE  DE,EB ABE,EE  EE,  FA  
+  FA  ,CCCCCC,C  DDC,CC  BC,CC CCC,  FA  
+  FA  ,  FA  , DF D , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+2,0,0,1,3
+0,-1,0,1,2
+2,0,0,1,5
+0,1,0,1,2
+0,0,41,1,2
+-2,0,0,1,3
+0,0,1,1,4
+-2,0,0,1,5
+0,0,-3,1,6
+1,0,0,1,3
+0,0,-1,1,1
+0,0,1,2,3,6
+-1,0,0,1,3
+0,0,1,1,6
+0,41,0,1,3
+0,0,-1,1,6
+0,41,0,1,5
+0,0,43,1,6
+1,0,0,1,4
+0,0,42,1,1
+0,0,41,1,4
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,21,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE AEE,ED ADE,EB EBE,EEEEEE,  FA  
+  FA  ,CC CCC,C   DC,C   BC,CCCCCC,  FA  
+  FA  ,  FA  , D  D , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-2,0,1,2
+0,0,-1,1,6
+0,-2,0,1,4
+-41,0,0,1,6
+-1,0,0,1,1
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,2,2,5
+0,0,-1,1,1
+0,2,0,1,4
+-1,0,0,1,4
+0,0,-41,1,4
+0,0,1,1,1
 0,1,0,1,1
+0,0,-1,1,2
+0,41,0,1,5
+0,0,2,1,2
+41,0,0,1,2
+0,0,41,1,1
+UNIQUENESS 5,4,0,5,1,0,1
+GENERATED 6,6,6,21,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE AEE,ED ADE,EBB EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD   C,CB   C,CCCCCC,  FA  
+  FA  ,  FA  , D  D , BFBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,-1,1,1
+-1,0,0,1,5
+0,0,-41,1,4
+0,0,1,2,1,5
+0,0,-1,1,6
+-2,0,0,1,5
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+1,0,0,1,5
+0,0,41,1,5
+0,0,41,1,2
+UNIQUENESS 5,2,0,5,1,0,1
+GENERATED 6,6,6,21,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,EE  DE,EB ABE,EE  EE,  FA  
+  FA  ,CCCCCC,C  DDC,C   BC,CC CCC,  FA  
+  FA  ,  FA  , DF D , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+2,0,0,1,3
+0,-1,0,1,2
+2,0,0,1,5
+0,1,0,1,2
+0,0,41,1,2
+0,0,1,1,4
+-2,0,0,1,3
+-2,0,0,1,5
+0,0,-2,1,6
+1,0,0,1,3
+0,0,-1,1,1
+0,0,1,2,3,6
+-1,0,0,1,3
+0,41,0,1,3
+0,0,-1,1,6
+0,41,0,1,5
+0,0,43,1,6
+1,0,0,1,4
+0,0,42,1,1
+0,0,41,1,4
+UNIQUENESS 5,7,0,5,1,0,1
+GENERATED 6,6,6,20,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE AEE,E  ADE,EB EBE,EEEEEE,  FA  
+  FA  ,CC CCC,CD CDC,C   BC,CCCCCC,  FA  
+  FA  ,  FA  , D  D , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-2,0,1,2
+0,0,-1,1,6
+0,-1,0,1,4
+-41,0,0,1,6
+0,1,0,1,4
+-1,0,0,1,1
+0,0,1,1,1
+0,1,0,1,3
+0,0,-1,2,1,3
+0,41,0,1,3
+-1,0,0,1,4
+0,0,-41,1,4
+0,0,1,1,1
+0,0,-1,1,2
+0,41,0,1,5
+0,0,2,1,2
+41,0,0,1,2
+0,0,41,1,1
+UNIQUENESS 5,2,0,5,1,0,1
+GENERATED 6,6,6,20,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE AEE,E  ADE,EB EBE,EEEEEE,  FA  
+  FA  ,CC CCC,CDDCDC,C   BC,CCCCCC,  FA  
+  FA  ,  FA  , D  D , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-2,0,1,2
+0,0,-1,1,6
+0,-1,0,1,4
+-41,0,0,1,6
+0,1,0,1,4
+-1,0,0,1,1
+0,0,1,1,1
+0,1,0,1,3
+0,0,-1,2,1,3
+0,41,0,1,3
+-1,0,0,1,4
+0,0,-41,1,4
+0,0,1,1,1
+0,0,-1,1,2
+0,41,0,1,5
+0,0,2,1,2
+41,0,0,1,2
+0,0,41,1,1
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,20,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE AEE,EE ADE,EB EBE,EEEEEE,  FA  
+  FA  ,CC CCC,C   DC,C   BC,CCCCCC,  FA  
+  FA  ,  FA  , D DD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-2,0,1,2
+0,0,-1,1,6
+0,-1,0,1,4
+-41,0,0,1,6
+0,1,0,1,4
+-1,0,0,1,1
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,2
+0,-1,0,2,1,4
+0,0,2,1,1
+-1,0,0,1,4
+0,0,-41,1,4
+0,0,1,1,5
+-1,0,0,1,2
+0,0,-41,1,2
+0,41,0,1,5
+0,0,41,1,1
+UNIQUENESS 5,2,0,5,1,0,1
+GENERATED 6,6,6,20,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,E  ADE,EB  BE,EE EEE,  FA  
+  FA  ,CCCCCC,CC DDC,C   BC,CCC CC,  FA  
+  FA  ,  FA  , DF D , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,-1,0,1,2
+2,0,0,1,5
+0,1,0,1,2
+1,0,0,1,3
+0,0,41,1,2
+0,0,1,1,4
+1,0,0,1,3
+0,-1,0,1,4
+-41,0,0,1,6
+0,1,0,1,4
+-2,0,0,1,3
+0,0,1,2,3,4
+0,41,0,1,3
+0,0,-1,1,4
+0,1,0,1,5
+0,-1,0,1,4
+-41,0,0,1,1
+0,0,41,1,4
+0,0,41,1,5
+UNIQUENESS 5,2,0,5,1,0,1
+GENERATED 6,6,6,19,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE AEE,ED ADE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD   C,CB B C,CCCCCC,  FA  
+  FA  ,  FA  , D  D , BFBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,0,1,1,6
+0,1,0,1,5
+1,0,0,1,4
+0,0,-41,1,4
+0,0,1,2,5,6
+0,1,0,2,1,2
+1,0,0,1,2
+0,0,-41,1,2
+0,0,1,1,1
+0,-42,0,1,1
+0,0,1,1,5
+0,41,0,1,5
+0,0,41,1,6
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,19,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE AEE,ED ADE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD   C,CBB  C,CCCCCC,  FA  
+  FA  ,  FA  , D  D , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,1,1,1
+-1,0,0,1,5
+0,0,-41,1,4
+0,0,1,2,1,5
+1,0,0,1,5
+0,0,1,2,2,5
+0,0,-1,1,1
+0,-1,0,1,2
+41,0,0,1,1
+41,0,0,1,6
+0,42,0,1,2
+0,0,41,1,5
+UNIQUENESS 5,3,0,5,1,0,1
+GENERATED 6,6,6,19,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CC CCC,CD  CC,CB B C,CCCCCC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+1,0,0,1,5
+-2,0,0,1,4
+0,12,0,2,3,4
+0,0,1,1,4
+0,41,0,1,3
+0,0,41,1,4
+0,0,1,1,5
+0,41,0,1,2
+0,0,41,1,5
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,19,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CCC CC,CD  CC,CB B C,CCCCCC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+1,0,0,1,5
+-2,0,0,1,4
+0,12,0,2,3,4
+0,0,1,1,4
+0,41,0,1,3
+0,0,41,1,4
+0,0,1,1,5
+0,41,0,1,2
+0,0,41,1,5
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,19,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,E  ADE,EB  BE,EE EEE,  FA  
+  FA  ,CCCCCC,C  DDC,C   BC,CCC CC,  FA  
+  FA  ,  FA  , DF D , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,-1,0,1,2
+2,0,0,1,5
+0,1,0,1,2
+1,0,0,1,3
+0,0,41,1,2
+0,0,1,1,4
+1,0,0,1,3
+0,-1,0,1,4
+-41,0,0,1,6
+0,1,0,1,4
+2,0,0,2,1,4
+0,0,1,1,3
+0,41,0,1,3
+0,1,0,1,5
+0,-1,0,1,4
+-43,0,0,1,1
+0,42,0,1,4
+0,0,41,1,5
+UNIQUENESS 5,9,0,5,1,0,1
+GENERATED 6,6,6,19,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,E  ADE,EB  BE,EE EEE,  FA  
+  FA  ,CCCCCC,C FDDC,C   BC,CCC CC,  FA  
+  FA  ,  FA  , DF D , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,-1,0,1,2
+2,0,0,1,5
+0,1,0,1,2
+1,0,0,1,3
+0,0,41,1,2
+0,0,1,1,4
+-1,0,0,1,3
+0,-1,0,1,4
+-1,0,0,1,6
+0,1,0,2,4,6
+-41,0,0,1,6
+0,0,1,1,3
+0,41,0,1,3
+0,1,0,1,5
+0,-1,0,1,4
+-41,0,0,1,1
+0,0,41,1,4
+0,0,41,1,5
+UNIQUENESS 5,3,0,5,1,0,1
+GENERATED 6,6,6,19,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CCCCCC,CD  CC,CB B C,CC CCC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+1,0,0,1,5
+-2,0,0,1,4
+0,12,0,2,3,4
+0,0,1,1,4
+0,41,0,1,3
+0,0,41,1,4
+0,0,1,1,5
+0,41,0,1,2
+0,0,41,1,5
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,19,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CCCCCC,CD  CC,CB B C,CCC CC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+1,0,0,1,5
+-2,0,0,1,4
+0,12,0,2,3,4
+0,0,1,1,4
+0,41,0,1,3
+0,0,41,1,4
+0,0,1,1,5
+0,41,0,1,2
+0,0,41,1,5
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,19,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CCCCCC,CD  CC,CB B C,CCCCCC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+1,0,0,1,5
+-2,0,0,1,4
+0,12,0,2,3,4
+0,0,1,1,4
+0,41,0,1,3
+0,0,41,1,4
+0,0,1,1,5
+0,41,0,1,2
+0,0,41,1,5
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,19,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEF EE,ED DDE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD A C,CBB  C,CCCCCC,  FA  
+  FA  ,  FA  , D AD , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,-1,1,1
+-1,0,0,1,5
+0,0,-1,1,4
+1,0,0,1,4
+0,0,-41,1,4
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,0,-41,1,2
+1,0,0,1,5
+0,41,0,1,5
+0,0,41,1,6
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,19,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEF EE,ED DDE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD A C,CBB  C,CCCCCC,  FA  
+  FA  ,  FA  , D AD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,-1,1,1
+-1,0,0,1,5
+0,0,-1,1,4
+1,0,0,1,4
+0,0,-41,1,4
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,0,-41,1,2
+1,0,0,1,5
+0,41,0,1,5
+0,0,41,1,6
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,19,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEFAEE,ED ADE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD   C,CB B C,CCCCCC,  FA  
+  FA  ,  FA  , D  D , B BB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,1,1,6
+1,0,0,1,4
+0,0,-41,1,4
+0,0,1,2,5,6
+0,1,0,2,1,2
+1,0,0,1,2
+0,0,-41,1,2
+0,0,1,1,1
+0,-42,0,1,1
+0,0,1,1,5
+0,41,0,1,5
+0,0,41,1,6
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,19,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEFAEE,ED ADE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD   C,CB B C,CCCCCC,  FA  
+  FA  ,  FA  , D  D , BFBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,1,1,6
+1,0,0,1,4
+0,0,-41,1,4
+0,0,1,2,5,6
+0,1,0,2,1,2
+1,0,0,1,2
+0,0,-41,1,2
+0,0,1,1,1
+0,-42,0,1,1
+0,0,1,1,5
+0,41,0,1,5
+0,0,41,1,6
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,19,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEFAEE,ED ADE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD   C,CBB  C,CCCCCC,  FA  
+  FA  ,  FA  , D  D , B BB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,-1,1,1
+-1,0,0,1,5
+0,0,-41,1,4
+0,0,1,2,1,5
+1,0,0,1,5
+0,1,0,2,1,5
+41,0,0,1,1
+0,41,0,1,5
+0,0,1,1,2
+0,1,0,1,6
+41,0,0,1,6
+0,0,41,1,2
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,19,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEFAEE,ED ADE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD   C,CBB  C,CCCCCC,  FA  
+  FA  ,  FA  , D  D , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,1,1,1
+-1,0,0,1,5
+0,0,-41,1,4
+0,0,1,2,1,5
+1,0,0,1,5
+0,0,1,2,2,5
+0,0,-1,1,1
+0,-1,0,1,2
+41,0,0,1,1
+41,0,0,1,6
+0,42,0,1,2
+0,0,41,1,5
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,18,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE  EE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CCCCCC,CD  CC,CB B C,CCCCCC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+1,0,0,2,2,5
+0,0,41,1,5
+1,0,0,1,3
+0,41,0,1,2
+0,0,1,1,4
+1,0,0,1,3
+0,41,0,1,3
+0,0,41,1,4
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,18,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE AEE,E  ADE,EB EBE,EEEEEE,  FA  
+  FA  ,CC CCC,C   DC,C   BC,CCCCCC,  FA  
+  FA  ,  FA  , D DD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-2,0,1,2
+0,0,-1,1,6
+0,-1,0,1,4
+-41,0,0,1,6
+0,1,0,1,4
+-1,0,0,1,1
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,2
+0,-1,0,2,1,4
+0,0,2,1,1
+0,42,0,1,4
+0,0,1,1,5
+0,41,0,1,5
+0,0,41,1,1
+0,0,41,1,2
+UNIQUENESS 5,3,0,5,1,0,1
+GENERATED 6,6,6,18,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE AEE,E  ADE,EB EBE,EEEEEE,  FA  
+  FA  ,CC CCC,CD  DC,C   BC,CCCCCC,  FA  
+  FA  ,  FA  , D DD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-2,0,1,2
+0,0,-1,1,6
+0,-1,0,1,4
+-41,0,0,1,6
+0,1,0,1,4
+-1,0,0,1,1
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,2
+0,-1,0,2,1,4
+0,0,2,1,1
+0,42,0,1,4
+0,0,1,1,5
+0,41,0,1,5
+0,0,41,1,1
+0,0,41,1,2
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,18,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE AEE,E  ADE,EB EBE,EEEEEE,  FA  
+  FA  ,CC CCC,CD ADC,C   BC,CCCCCC,  FA  
+  FA  ,  FA  , D  D , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-2,0,1,2
+0,0,-1,1,6
+0,-1,0,1,4
+-41,0,0,1,6
+0,1,0,1,2
+0,1,0,1,4
+-1,0,0,1,1
+0,0,1,1,1
+0,41,0,1,3
+-1,0,0,1,4
+0,0,-41,1,4
+0,1,0,1,2
+0,0,-1,1,2
+0,41,0,1,5
+0,0,41,1,1
+0,0,42,1,2
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,18,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE AEE,ED ADE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD   C,CBB  C,CCCCCC,  FA  
+  FA  ,  FA  , D  D , BFBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,-1,1,1
+-1,0,0,1,5
+0,0,-41,1,4
+0,0,1,2,1,5
+1,0,0,1,5
+0,0,-1,1,6
+0,-1,0,1,2
+41,0,0,1,1
+41,0,0,1,6
+0,42,0,1,2
+0,0,41,1,5
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,18,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEE EE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CCC CC,CD  CC,CB B C,CCCCCC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+1,0,0,2,2,5
+0,0,-41,1,4
+1,0,0,1,3
+0,41,0,1,3
+0,0,1,1,5
+1,0,0,1,2
+0,0,41,1,5
+0,0,41,1,2
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,18,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEE EE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CCCCCC,CD  CC,CB B C,CCCCCC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+1,0,0,1,5
+0,0,1,1,5
+0,41,0,1,2
+0,0,41,1,5
+0,0,1,1,4
+2,0,0,1,3
+0,41,0,1,3
+0,0,41,1,4
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,18,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,EDD  E,EB  BE,EEE EE,  FA  
+  FA  ,CCCCCC,CDD  C,CB  CC,CCC CC,  FA  
+  FA  ,  FA  , DFAD , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-2,0,0,1,3
+0,-1,0,1,2
+-2,0,0,1,5
+0,1,0,1,2
+0,0,41,1,2
+1,0,0,1,3
+1,0,0,1,5
+0,0,-2,1,6
+1,0,0,1,3
+1,0,0,1,5
+0,0,-2,1,1
+0,41,0,1,3
+0,41,0,1,5
+0,0,43,1,1
+1,0,0,1,6
+0,0,41,1,4
+0,0,43,1,6
+UNIQUENESS 5,3,0,5,1,0,1
+GENERATED 6,6,6,18,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,EE  DE,EB ABE,EE EEE,  FA  
+  FA  ,CCCCCC,C   DC,C   BC,CC CCC,  FA  
+  FA  ,  FA  , DFDD , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+2,0,0,1,3
+0,-1,0,1,2
+2,0,0,1,5
+0,1,0,1,2
+0,0,41,1,2
+0,0,1,1,4
+0,-1,0,1,4
+-41,0,0,1,6
+0,1,0,1,4
+1,0,0,2,1,4
+0,0,1,1,3
+1,0,0,1,4
+0,41,0,1,3
+0,0,-1,1,1
+0,41,0,1,5
+0,0,42,1,1
+0,0,41,1,4
+UNIQUENESS 5,7,0,5,1,0,1
+GENERATED 6,6,6,18,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,EE  DE,EB ABE,EE EEE,  FA  
+  FA  ,CCCCCC,CC  DC,C   BC,CC CCC,  FA  
+  FA  ,  FA  , DFDD , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+2,0,0,1,3
+0,-1,0,1,2
+2,0,0,1,5
+0,1,0,1,2
+0,0,41,1,2
+0,0,1,1,4
+0,-1,0,1,4
+-41,0,0,1,6
+0,1,0,1,4
+1,0,0,2,1,4
+0,0,1,1,3
+1,0,0,1,4
+0,0,1,2,4,5
+0,41,0,1,3
+0,41,0,1,5
+0,0,41,1,1
+0,0,41,1,4
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,18,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEF EE,ED  DE,EB E E,EEEEEE,  FA  
+  FA  ,CCC CC,CD A C,CBB  C,CCCCCC,  FA  
+  FA  ,  FA  , D AD , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,0,-1,1,1
+0,1,0,1,5
+0,0,-1,1,6
+0,-1,0,1,2
+-1,0,0,2,2,5
+0,0,-41,1,4
+0,1,0,1,1
+41,0,0,1,1
+0,0,1,1,5
+41,0,0,1,6
+0,42,0,1,2
+0,0,41,1,5
+UNIQUENESS 5,2,0,5,1,0,1
+GENERATED 6,6,6,18,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEF EE,ED  DE,EB E E,EEEEEE,  FA  
+  FA  ,CCC CC,CD A C,CBB  C,CCCCCC,  FA  
+  FA  ,  FA  , D AD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,0,-1,1,1
+0,1,0,1,5
+0,0,-1,1,6
+0,-1,0,1,2
+-1,0,0,2,2,5
+0,0,-41,1,4
+0,1,0,1,1
+41,0,0,1,1
+0,0,1,1,5
+41,0,0,1,6
+0,42,0,1,2
+0,0,41,1,5
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,18,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEF EE,ED ADE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD A C,CBB  C,CCCCCC,  FA  
+  FA  ,  FA  , D AD , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,-1,1,1
+-1,0,0,1,5
+0,0,-41,1,4
+0,0,1,2,1,5
+1,0,0,1,5
+0,0,1,1,1
+0,41,0,1,5
+0,0,41,1,1
+1,0,0,1,6
+0,0,41,1,2
+0,0,41,1,6
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,18,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEFAEE,ED  DE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD A C,CBB  C,CCCCCC,  FA  
+  FA  ,  FA  , D AD , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,-1,1,1
+-1,0,0,1,5
+0,0,-41,1,4
+0,0,1,2,1,5
+1,0,0,1,5
+0,0,1,1,1
+0,41,0,1,5
+0,0,41,1,1
+1,0,0,1,6
+0,0,41,1,2
+0,0,41,1,6
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,18,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEFAEE,ED ADE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD   C,CBB  C,CCCCCC,  FA  
+  FA  ,  FA  , D  D , BFBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,-1,1,1
+-1,0,0,1,5
+0,0,-41,1,4
+0,0,1,2,1,5
+1,0,0,1,5
+0,0,-1,1,6
+0,-1,0,1,2
+41,0,0,1,1
+41,0,0,1,6
+0,42,0,1,2
+0,0,41,1,5
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,18,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEFAEE,ED ADE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD A C,CB   C,CCCCCC,  FA  
+  FA  ,  FA  , D  D , BFBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,1,1,6
+1,0,0,1,4
+0,0,-41,1,4
+0,0,1,2,5,6
+1,0,0,1,2
+0,0,-41,1,2
+0,0,1,1,1
+0,-41,0,1,1
+0,0,1,1,5
+0,41,0,1,5
+0,0,41,1,6
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,18,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEFAEE,ED ADE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD A C,CBB  C,CCCCCC,  FA  
+  FA  ,  FA  , D  D , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,-1,1,1
+-1,0,0,1,5
+0,0,-41,1,4
+0,0,1,2,1,5
+1,0,0,1,5
+0,0,1,1,1
+0,41,0,1,5
+0,0,41,1,1
+1,0,0,1,6
+0,0,41,1,2
+0,0,41,1,6
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,18,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEFAEE,ED ADE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD A C,CBB  C,CCCCCC,  FA  
+  FA  ,  FA  , D AD , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,-1,1,1
+-1,0,0,1,5
+0,0,-41,1,4
+0,0,1,2,1,5
+1,0,0,1,5
+0,0,1,1,1
+0,41,0,1,5
+0,0,41,1,1
+1,0,0,1,6
+0,0,41,1,2
+0,0,41,1,6
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,17,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE  EE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CCCCCC,CD  CC,CB B C,CC CCC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+1,0,0,2,2,5
+0,0,41,1,5
+0,1,0,1,2
+0,0,41,1,2
+1,0,0,1,3
+0,0,41,1,4
+0,0,41,1,3
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,17,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE  EE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CCCCCC,CD  CC,CB B C,CCC CC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+1,0,0,2,2,5
+0,0,41,1,5
+1,0,0,1,3
+0,41,0,1,2
+1,0,0,1,4
+0,0,41,1,4
+0,0,41,1,3
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,17,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE AEE,E  ADE,EB EBE,EEEEEE,  FA  
+  FA  ,CC CCC,CD  DC,C   BC,CCCCCC,  FA  
+  FA  ,  FA  , D  D , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-2,0,1,2
+0,0,-1,1,6
+0,-1,0,1,4
+-41,0,0,1,6
+0,1,0,1,4
+-1,0,0,1,1
+0,0,1,1,1
+0,41,0,1,3
+-1,0,0,1,4
+0,0,-41,1,4
+0,0,-1,1,2
+0,41,0,1,5
+0,0,2,1,2
+41,0,0,1,2
+0,0,41,1,1
+UNIQUENESS 5,4,0,5,1,0,1
+GENERATED 6,6,6,17,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE AEE,E  ADE,EB EBE,EEEEEE,  FA  
+  FA  ,CC CCC,CDD DC,C   BC,CCCCCC,  FA  
+  FA  ,  FA  , D  D , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-2,0,1,2
+0,0,-1,1,6
+0,-1,0,1,4
+-41,0,0,1,6
+0,1,0,1,4
+-1,0,0,1,1
+0,0,1,1,1
+0,41,0,1,3
+-1,0,0,1,4
+0,0,-41,1,4
+0,0,-1,1,2
+0,41,0,1,5
+0,0,2,1,2
+41,0,0,1,2
+0,0,41,1,1
+UNIQUENESS 5,2,0,5,1,0,1
+GENERATED 6,6,6,17,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEE EE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CCCCCC,CD  CC,CB B C,CC CCC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+1,0,0,1,5
+0,0,1,1,5
+0,41,0,1,2
+0,0,41,1,5
+1,0,0,1,3
+0,0,41,1,4
+0,0,41,1,3
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,17,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEF EE,ED  DE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD A C,CBB  C,CCCCCC,  FA  
+  FA  ,  FA  , D AD , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,-1,1,1
+-1,0,0,1,5
+0,0,-41,1,4
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,0,-41,1,2
+1,0,0,1,5
+0,41,0,1,5
+0,0,41,1,6
+UNIQUENESS 5,2,0,5,1,0,1
+GENERATED 6,6,6,17,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEF EE,ED  DE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD A C,CBB  C,CCCCCC,  FA  
+  FA  ,  FA  , D AD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,-1,1,1
+-1,0,0,1,5
+0,0,-41,1,4
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,0,-41,1,2
+1,0,0,1,5
+0,41,0,1,5
+0,0,41,1,6
+UNIQUENESS 5,2,0,5,1,0,1
+GENERATED 6,6,6,17,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEFAEE,ED  DE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD   C,CBB  C,CCCCCC,  FA  
+  FA  ,  FA  , D AD , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,0,1,1,1
+0,1,0,1,5
+-1,0,0,1,5
+0,0,-41,1,4
+1,0,0,1,5
+0,0,1,1,5
+0,41,0,1,5
+0,0,41,1,1
+1,0,0,1,6
+0,0,41,1,2
+0,0,41,1,6
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,17,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEFAEE,ED ADE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD   C,CBB  C,CCCCCC,  FA  
+  FA  ,  FA  , D  D , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,1,1,1
+-1,0,0,1,5
+0,0,-41,1,4
+0,0,1,2,1,5
+1,0,0,1,5
+0,41,0,1,5
+0,0,41,1,1
+1,0,0,1,6
+0,0,41,1,2
+0,0,41,1,6
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,17,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEFAEE,ED ADE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD   C,CBB  C,CCCCCC,  FA  
+  FA  ,  FA  , D AD , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,1,1,1
+-1,0,0,1,5
+0,0,-41,1,4
+1,0,0,1,5
+0,0,1,1,5
+0,41,0,1,5
+0,0,41,1,1
+1,0,0,1,6
+0,0,41,1,2
+0,0,41,1,6
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE  EE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CCC CC,CD  CC,CB B C,CCCCCC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+1,0,0,2,2,5
+0,0,41,1,5
+0,0,-41,1,4
+1,0,0,1,3
+0,41,0,1,2
+0,0,41,1,3
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE EEE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CC CCC,CD  CC,CB B C,CCCCCC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+-2,0,0,1,4
+0,0,41,1,5
+0,41,0,1,2
+0,0,1,1,4
+0,41,0,1,3
+0,0,41,1,4
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE EEE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CCC CC,CD  CC,CB B C,CCCCCC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+-2,0,0,1,4
+0,0,41,1,5
+0,41,0,1,2
+0,0,1,1,4
+0,41,0,1,3
+0,0,41,1,4
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE EEE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CCCCCC,CD  CC,CB B C,CC CCC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+-2,0,0,1,4
+0,0,41,1,5
+0,41,0,1,2
+0,0,1,1,4
+0,41,0,1,3
+0,0,41,1,4
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE EEE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CCCCCC,CD  CC,CB B C,CCC CC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+-2,0,0,1,4
+0,0,41,1,5
+0,41,0,1,2
+0,0,1,1,4
+0,41,0,1,3
+0,0,41,1,4
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE EEE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CCCCCC,CD  CC,CB B C,CCCCCC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+-2,0,0,1,4
+0,0,41,1,5
+0,41,0,1,2
+0,0,1,1,4
+0,41,0,1,3
+0,0,41,1,4
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEE EE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CC CCC,CD  CC,CB B C,CCCCCC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+-1,0,0,1,4
+0,0,-41,1,4
+0,41,0,1,3
+0,0,1,1,5
+1,0,0,1,5
+0,42,0,1,2
+0,0,41,1,5
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEE EE,ED   E,EB E E,EEEEEE,  FA  
+  FA  ,CCCCCC,CD  CC,CB B C,CCC CC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+1,0,0,1,5
+0,0,1,1,5
+0,41,0,1,2
+0,0,41,1,5
+0,0,41,1,4
+0,0,41,1,3
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED   E,EB E E,EE EEE,  FA  
+  FA  ,CCC CC,CD  CC,CB B C,CCCCCC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+0,0,12,2,2,3
+0,41,0,1,2
+0,0,41,1,3
+2,0,0,1,5
+0,0,41,1,4
+0,0,41,1,5
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,E  ADE,EB  BE,EE EEE,  FA  
+  FA  ,CCCCCC,C  DDC,C C BC,CCC CC,  FA  
+  FA  ,  FA  , DF D , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,-1,0,1,2
+2,0,0,1,5
+0,1,0,1,2
+1,0,0,1,3
+0,0,41,1,2
+-1,0,0,1,3
+0,0,1,1,4
+0,-1,0,1,4
+-41,0,0,1,6
+0,0,1,1,3
+0,41,0,1,3
+0,1,0,1,5
+-41,0,0,1,1
+0,0,41,1,4
+0,0,41,1,5
+UNIQUENESS 5,3,0,5,1,0,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED   E,EB E E,EE EEE,  FA  
+  FA  ,CCCCCC,CD  CC,CB B C,CC CCC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+-2,0,0,1,4
+0,0,-41,1,5
+0,41,0,1,2
+0,0,1,1,4
+0,41,0,1,3
+0,0,41,1,4
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED   E,EB E E,EE EEE,  FA  
+  FA  ,CCCCCC,CD  CC,CB B C,CCC CC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+-2,0,0,1,4
+0,0,-41,1,5
+0,41,0,1,2
+0,0,1,1,4
+0,41,0,1,3
+0,0,41,1,4
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED   E,EB E E,EE EEE,  FA  
+  FA  ,CCCCCC,CD  CC,CB B C,CCCCCC,  FA  
+  FA  ,  FA  , DDDD , BBBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,5
+0,-1,0,1,2
+2,0,0,3,1,4,6
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,1,6
+41,0,0,1,6
+0,1,0,1,2
+-2,0,0,1,4
+0,0,-41,1,5
+0,41,0,1,2
+0,0,1,1,4
+0,41,0,1,3
+0,0,41,1,4
+UNIQUENESS 5,1,0,5,1,1,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,EE  DE,EB ABE,EE  EE,  FA  
+  FA  ,CCCCCC,C   DC,C   BC,CC CCC,  FA  
+  FA  ,  FA  , DFDD , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+2,0,0,1,3
+0,-1,0,1,2
+2,0,0,1,5
+0,1,0,1,2
+0,0,41,1,2
+0,0,1,1,4
+0,-1,0,1,4
+-41,0,0,1,6
+0,1,0,1,4
+-1,0,0,2,1,5
+0,0,41,1,4
+41,0,0,1,3
+0,1,0,1,5
+42,0,0,1,1
+0,0,41,1,5
+UNIQUENESS 5,7,0,5,1,0,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,EE  DE,EB ABE,EE  EE,  FA  
+  FA  ,CCCCCC,CC  DC,C   BC,CC CCC,  FA  
+  FA  ,  FA  , DFDD , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+2,0,0,1,3
+0,-1,0,1,2
+2,0,0,1,5
+0,1,0,1,2
+0,0,41,1,2
+0,0,1,1,4
+0,-1,0,1,4
+-41,0,0,1,6
+0,1,0,1,4
+-1,0,0,2,1,5
+0,0,41,1,4
+41,0,0,1,3
+0,1,0,1,5
+42,0,0,1,1
+0,0,41,1,5
+UNIQUENESS 5,2,0,5,1,0,1
+GENERATED 6,6,6,16,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEFAEE,ED ADE,EB  EE,EEEEEE,  FA  
+  FA  ,CCC CC,CD   C,CB   C,CCCCCC,  FA  
+  FA  ,  FA  , D  D , BFBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,2,1,6
+1,0,0,1,3
+0,0,1,1,1
+0,41,0,1,3
+0,1,0,1,5
+0,0,1,1,6
+1,0,0,1,4
+0,0,-41,1,4
+0,0,1,1,5
+0,1,0,2,1,5
+41,0,0,1,1
+0,41,0,1,5
+0,0,41,1,2
+0,0,41,1,6
+UNIQUENESS 5,2,0,5,1,0,1
+GENERATED 6,6,6,15,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,E  ADE,EB  BE,EE EEE,  FA  
+  FA  ,CCCCCC,C  DDC,C   BC,CC CCC,  FA  
+  FA  ,  FA  , DF D , B  B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+2,0,0,1,3
+0,-1,0,1,2
+2,0,0,1,5
+0,1,0,1,2
+0,0,41,1,2
+0,0,1,1,4
+0,-1,0,1,4
+-41,0,0,1,6
+2,0,0,2,3,4
+0,0,-41,1,3
+0,1,0,1,5
+-41,0,0,1,1
+0,42,0,1,4
+0,0,41,1,5
+UNIQUENESS 5,9,0,5,1,0,1
+GENERATED 6,6,6,30,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED  DE,EB   E,EE EEE,  FA  
+  FA  ,CCCACC,CD   C,CB CBC,CCCCCC,  FA  
+  FA  ,  FA  , D DD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,-1,0,1,4
+-3,0,0,1,5
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,2,2,6
+0,0,1,1,6
+0,-2,0,1,2
+0,-1,0,1,5
+0,0,-1,1,6
+-1,0,0,1,6
+0,-1,0,1,4
+2,0,0,1,5
+0,0,-41,1,5
+0,1,0,1,4
+1,0,0,1,6
+0,0,1,1,6
+0,2,0,1,2
+0,0,-1,1,6
+0,1,0,1,4
+1,0,0,1,4
+-1,0,0,1,3
+0,1,0,1,4
+0,0,-41,1,4
+0,0,-1,1,2
+1,0,0,1,2
+0,0,-41,1,2
+42,0,0,1,3
+0,0,41,1,6
+UNIQUENESS 4,4,0,4,1,0,1
+GENERATED 6,6,6,30,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED  DE,EB   E,EEEEEE,  FA  
+  FA  ,CCCACC,CD   C,CB CBC,CCCCCC,  FA  
+  FA  ,  FA  , D DD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,-1,0,1,4
+-3,0,0,1,5
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,2,2,6
+0,0,1,1,6
+0,-2,0,1,2
+0,-1,0,1,5
+0,0,-1,1,6
+-1,0,0,1,6
+0,-1,0,1,4
+3,0,0,1,5
+0,-41,0,1,5
+0,1,0,1,4
+1,0,0,1,6
+0,0,1,1,6
+0,2,0,1,2
+0,0,-1,1,6
+0,1,0,1,4
+1,0,0,1,4
+-1,0,0,1,3
+0,1,0,1,4
+0,0,-41,1,4
+0,0,-1,1,2
+1,0,0,1,2
+0,0,-41,1,2
+42,0,0,1,3
+0,0,41,1,6
+UNIQUENESS 4,1,0,4,1,1,1
+GENERATED 6,6,6,23,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE EEE,EDD DE,EB  BE,EEEEEE,  FA  
+  FA  ,CCF CC,CC ADC,C   BC,CCCCCC,  FA  
+  FA  ,  FA  , D AD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-3,0,1,2
+0,0,-1,1,3
+0,41,0,1,3
+0,1,0,1,5
+0,0,-1,2,1,5
+1,0,0,1,5
+0,0,1,2,1,2
+0,1,0,1,2
 41,0,0,1,2
 0,0,-1,1,1
-0,2,0,1,1
+-1,0,0,1,5
+0,3,0,2,1,5
+1,0,0,1,5
+0,0,1,1,1
+0,41,0,1,5
+0,0,1,1,4
+0,-3,0,1,1
 0,0,41,1,1
-SOLUTION 6,6,6,15,22,9,1,109,12,54,1,73,6,48,16,8
+1,0,0,1,6
+0,0,41,1,4
+0,0,41,1,6
+UNIQUENESS 4,13,0,4,1,0,1
+GENERATED 6,6,6,23,0,0,0,0,0,0,0,0,0,0,0,0
       ,      , DDDD , BBBB ,      ,      
-  FA  ,  FA  , DF D , B AB ,  FA  ,  FA  
-  FA  ,EEEEEE,ED  DE,EB  EE,EEF EE,  FA  
-  FA  ,CCCCCC,CD  DC,CB CBC,CCFCCC,  FA  
   FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEE EE,ED  DE,EB   E,EEEEEE,  FA  
+  FA  ,CCCACC,CD   C,CB CBC,CCCCCC,  FA  
+  FA  ,  FA  , D DD , BF B ,  FA  ,  FA  
       ,      , DDDD , BBBB ,      ,      
 0,0,0,0
-0,0,-1,1,6
-0,3,0,1,4
-0,0,1,1,5
-0,-41,0,1,5
-0,-1,0,1,3
-0,0,1,2,1,3
-0,3,0,2,2,6
-41,0,0,1,3
-0,0,42,1,6
+0,-1,0,1,4
+-3,0,0,1,5
 0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,2,2,6
+0,0,1,1,6
+0,-1,0,2,2,5
+1,0,0,1,5
+0,0,41,1,5
+0,1,0,1,2
+0,0,-1,1,6
+0,1,0,1,4
+1,0,0,1,4
+-1,0,0,1,3
+0,1,0,1,4
+0,0,-41,1,4
+0,0,-1,1,2
+1,0,0,1,2
+0,0,-41,1,2
+42,0,0,1,3
+0,0,41,1,6
+UNIQUENESS 4,4,0,4,1,0,1
+GENERATED 6,6,6,23,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEE EE,ED  DE,EB   E,EEEEEE,  FA  
+  FA  ,CCCACC,CD   C,CBBCBC,CCCCCC,  FA  
+  FA  ,  FA  , D DD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,-1,0,1,4
+-3,0,0,1,5
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,2,2,6
+0,0,1,1,6
+0,-1,0,2,2,5
+1,0,0,1,5
+0,0,41,1,5
+0,1,0,1,2
+0,0,-1,1,6
+0,1,0,1,4
+1,0,0,1,4
+-1,0,0,1,3
+0,1,0,1,4
+0,0,-41,1,4
+0,0,-1,1,2
+-1,0,0,1,3
+0,0,-41,1,2
+43,0,0,1,3
+0,0,41,1,6
+UNIQUENESS 4,2,0,4,1,0,1
+GENERATED 6,6,6,23,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED  DE,EB   E,EEE EE,  FA  
+  FA  ,CCCACC,CD   C,CB CBC,CCCCCC,  FA  
+  FA  ,  FA  , D DD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,-1,0,1,4
+-3,0,0,1,5
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,2,2,6
+0,0,1,1,6
+0,-1,0,2,2,5
+1,0,0,1,5
+0,0,-41,1,5
+0,1,0,1,2
+0,0,-1,1,6
+0,1,0,1,4
+1,0,0,1,4
+-1,0,0,1,3
+0,1,0,1,4
+0,0,-41,1,4
+0,0,-1,1,2
+1,0,0,1,2
+0,0,-41,1,2
+42,0,0,1,3
+0,0,41,1,6
+UNIQUENESS 4,4,0,4,1,0,1
+GENERATED 6,6,6,23,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED  DE,EB   E,EEE EE,  FA  
+  FA  ,CCCACC,CD   C,CBBCBC,CCCCCC,  FA  
+  FA  ,  FA  , D DD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,-1,0,1,4
+-3,0,0,1,5
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,2,2,6
+0,0,1,1,6
+0,-1,0,2,2,5
+1,0,0,1,5
+0,0,-41,1,5
+0,1,0,1,2
+0,0,-1,1,6
+0,1,0,1,4
+1,0,0,1,4
+-1,0,0,1,3
+0,1,0,1,4
+0,0,-41,1,4
+0,0,-1,1,2
+-1,0,0,1,3
+0,0,-41,1,2
+43,0,0,1,3
+0,0,41,1,6
+UNIQUENESS 4,2,0,4,1,0,1
+GENERATED 6,6,6,22,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE EEE,ED ADE,EB  BE,EEEEEE,  FA  
+  FA  ,CCF CC,CC ADC,C   BC,CCCCCC,  FA  
+  FA  ,  FA  , D DD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-3,0,1,2
+0,0,-1,1,3
+0,41,0,1,3
+0,1,0,1,5
+0,0,-1,2,1,5
+1,0,0,1,5
+0,0,1,2,1,2
+0,1,0,1,2
+41,0,0,1,2
+0,0,-1,1,1
+-1,0,0,1,5
+0,2,0,2,1,5
+0,0,41,1,6
+0,1,0,1,4
+-1,0,0,1,1
+0,0,1,1,1
+0,41,0,1,5
+0,1,0,1,4
+0,0,41,1,1
+0,0,41,1,4
+UNIQUENESS 4,6,0,4,1,0,1
+GENERATED 6,6,6,22,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE EEE,ED ADE,EB  BE,EEEEEE,  FA  
+  FA  ,CCF CC,CC ADC,CB   C,CCCCCC,  FA  
+  FA  ,  FA  , D DD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-3,0,1,2
+0,0,-1,1,3
+0,41,0,1,3
+0,1,0,1,5
+0,0,-1,2,1,5
+1,0,0,1,5
+0,0,1,2,1,2
+0,1,0,1,2
 -41,0,0,1,2
 0,0,-1,1,1
-0,2,0,1,1
-0,0,41,1,1
-SOLUTION 6,6,6,18,12,54,11,109,22,9,1,73,12,48,16,8
-      ,      , DDDD , BBBB ,      ,      
-  FC  ,  FC  , DF D , B CB ,  FC  ,  FC  
-  FC  ,EEEEEE,ED  DE,EE CBE,EEF EE,  FC  
-  FC  ,AAAAAA,AD  DA,AB  BA,AAFAAA,  FC  
-  FC  ,  FC  , DFCD , BFCB ,  FC  ,  FC  
-      ,      , DDDD , BBBB ,      ,      
-0,0,0,0
-0,0,-1,1,6
-0,3,0,1,4
-0,0,1,1,5
-0,-41,0,1,5
-0,-1,0,1,1
-0,0,1,2,1,3
-0,-3,0,3,1,3,4
-0,0,42,1,6
-1,0,0,1,1
-0,0,1,1,1
-0,-2,0,1,1
-0,0,39,1,1
-0,-1,0,1,2
-41,0,0,1,2
-0,0,-1,1,3
-0,3,0,1,3
-0,0,41,1,3
-SOLUTION 6,6,6,18,12,54,1,109,22,9,1,73,6,48,16,8
-      ,      , DDDD , BBBB ,      ,      
-  FC  ,  FC  , DF D , B CB ,  FC  ,  FC  
-  FC  ,EEEEEE,ED  DE,EB CEE,EEF EE,  FC  
-  FC  ,AAAAAA,AD  DA,AB  BA,AAFAAA,  FC  
-  FC  ,  FC  , DFCD , BFCB ,  FC  ,  FC  
-      ,      , DDDD , BBBB ,      ,      
-0,0,0,0
-0,0,-1,1,6
-0,3,0,1,4
-0,0,1,1,5
-0,-41,0,1,5
-0,-1,0,1,1
-0,0,1,2,1,3
+-1,0,0,1,5
+0,2,0,2,1,5
+0,0,41,1,6
+0,1,0,1,4
 -1,0,0,1,1
-0,0,41,1,2
-0,3,0,1,6
-0,0,-40,1,6
-2,0,0,1,1
 0,0,1,1,1
-0,1,0,1,1
-0,1,0,2,1,3
-0,-1,-1,1,3
-0,3,0,1,3
-0,0,-41,1,3
-SOLUTION 6,6,6,18,22,9,12,54,1,109,1,73,6,48,16,8
-      ,      , DDDD , CCCC ,      ,      
-  FA  ,  FA  , DF D , C AC ,  FA  ,  FA  
-  FA  ,EEEEEE,ED  DE,EC  EE,EEF EE,  FA  
-  FA  ,BBBBBB,BD  DB,BC CCB,BBFBBB,  FA  
-  FA  ,  FA  , DFAD , CFAC ,  FA  ,  FA  
-      ,      , DDDD , CCCC ,      ,      
+0,41,0,1,5
+0,1,0,1,4
+0,0,41,1,1
+0,0,41,1,4
+UNIQUENESS 4,6,0,4,1,0,1
+GENERATED 6,6,6,22,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE EEE,EDD DE,EB   E,EEEEEE,  FA  
+  FA  ,CCF CC,CC ADC,CB  BC,CCCCCC,  FA  
+  FA  ,  FA  , D AD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
 0,0,0,0
-0,0,-1,1,6
-0,3,0,1,4
-0,0,1,1,5
-0,-41,0,1,5
-0,-1,0,1,2
-0,0,1,2,1,2
+0,0,1,1,6
+0,-3,0,1,2
+0,0,-1,1,3
+0,41,0,1,3
+0,1,0,1,5
+0,0,-1,2,1,5
+0,-3,0,2,4,6
+1,0,0,1,5
+0,0,1,1,1
+0,41,0,1,5
+0,0,1,1,1
+0,0,-3,1,6
+0,0,1,1,2
+0,2,0,1,2
+-41,0,0,1,2
+0,0,-2,1,1
+0,-3,0,1,1
+0,0,42,1,1
+1,0,0,1,6
+0,0,41,1,4
+0,0,43,1,6
+UNIQUENESS 4,13,0,4,1,0,1
+GENERATED 6,6,6,22,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE EEE,EDD DE,EB  BE,EEEEEE,  FA  
+  FA  ,CCF CC,CC ADC,CB  BC,CCCCCC,  FA  
+  FA  ,  FA  , D AD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-3,0,1,2
+0,0,-1,1,3
+0,41,0,1,3
+0,1,0,1,5
+0,0,-1,2,1,5
+0,-3,0,2,4,6
+1,0,0,1,5
+0,0,1,1,1
+0,41,0,1,5
+0,0,1,1,1
+0,0,-3,1,6
+0,0,1,1,2
+0,3,0,1,2
+0,0,41,1,2
+0,0,-2,1,1
+0,-3,0,1,1
+0,0,42,1,1
+1,0,0,1,6
+0,0,41,1,4
+0,0,43,1,6
+UNIQUENESS 4,3,0,4,1,0,1
+GENERATED 6,6,6,22,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED EDE,EB E E,EE EEE,  FA  
+  FA  ,CCCCCC,CD A C,CB  CC,CCC CC,  FA  
+  FA  ,  FA  , DFAD , B BB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,-3,1,6
+1,0,0,1,2
+0,0,41,1,2
+0,0,1,1,4
+1,0,0,2,4,5
+0,-1,0,1,4
+-1,0,0,2,5,6
+0,0,1,1,6
+0,-41,0,1,6
+1,0,0,1,5
+0,1,0,1,4
+0,0,3,2,4,5
+0,-1,0,1,4
+1,0,0,1,4
+0,0,41,1,4
+0,0,-3,1,5
+41,0,0,1,5
+0,1,0,1,1
+41,0,0,1,1
+0,0,41,1,3
+UNIQUENESS 4,4,0,4,1,0,1
+GENERATED 6,6,6,22,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEFEEE,ED ADE,EB  BE,EEEEEE,  FA  
+  FA  ,CC  CC,CC ADC,C   BC,CCCCCC,  FA  
+  FA  ,  FA  , D DD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-3,0,1,2
+0,0,-1,1,3
+0,41,0,1,3
+0,1,0,1,5
+0,0,1,2,2,6
+1,0,0,1,5
+0,0,-1,1,5
+0,1,0,1,2
+41,0,0,1,2
+0,0,1,2,4,5
+-1,0,0,1,5
+0,2,0,2,1,5
+0,0,41,1,6
+0,1,0,1,4
+-1,0,0,1,1
+0,0,1,1,1
+0,41,0,1,5
+0,1,0,1,4
+0,0,41,1,1
+0,0,41,1,4
+UNIQUENESS 4,2,0,4,1,0,1
+GENERATED 6,6,6,22,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEFEEE,ED ADE,EB  BE,EEEEEE,  FA  
+  FA  ,CC  CC,CC ADC,CB   C,CCCCCC,  FA  
+  FA  ,  FA  , D DD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-3,0,1,2
+0,0,-1,1,3
+0,41,0,1,3
+0,1,0,1,5
+0,0,1,2,2,6
+1,0,0,1,5
+0,0,-1,1,5
+0,1,0,1,2
+-41,0,0,1,2
+0,0,1,2,4,5
+-1,0,0,1,5
+0,2,0,2,1,5
+0,0,41,1,6
+0,1,0,1,4
+-1,0,0,1,1
+0,0,1,1,1
+0,41,0,1,5
+0,1,0,1,4
+0,0,41,1,1
+0,0,41,1,4
+UNIQUENESS 4,2,0,4,1,0,1
+GENERATED 6,6,6,22,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEFEEE,EE ADE,EB  BE,EEEEEE,  FA  
+  FA  ,CC  CC,CC DDC,C   BC,CCCCCC,  FA  
+  FA  ,  FA  , D AD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-3,0,1,2
+0,0,-1,1,3
+0,41,0,1,3
+0,3,0,1,2
+0,1,0,1,5
+0,0,2,1,6
+1,0,0,2,4,5
+0,0,3,1,1
+0,1,0,1,4
+-2,0,0,1,4
+0,0,-41,1,4
+0,0,-1,1,2
 -1,0,0,1,2
-0,0,2,1,3
--1,0,0,3,1,4,6
-0,0,39,1,3
-0,2,0,1,6
-42,0,0,1,2
-0,-1,0,2,1,4
-0,0,-40,1,6
+0,0,-41,1,2
+0,0,-2,1,1
+0,-41,0,1,1
+1,0,0,1,6
+0,0,1,1,5
+0,41,0,1,5
+0,0,41,1,6
+UNIQUENESS 4,1,0,4,1,1,1
+GENERATED 6,6,6,22,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEFEEE,ED ADE,EB  BE,EEEEEE,  FA  
+  FA  ,CCF CC,CC ADC,C   BC,CCCCCC,  FA  
+  FA  ,  FA  , D DD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-3,0,1,2
+0,0,-1,1,3
+0,41,0,1,3
+0,1,0,1,5
+0,0,1,2,2,6
+1,0,0,1,5
+0,0,-1,2,5,6
+0,1,0,1,2
+41,0,0,1,2
 0,0,-1,1,1
-0,3,0,1,1
-0,0,-41,1,1
-SOLVELOG 618
-22:01:25.50 ******************************Analyzing************************
-22:01:25.50 Calculating the positions of every piece
-22:01:25.50 Piece 2 is the same as piece 1 information copied
-22:01:25.50 Empty blocks in puzzle: 10
-22:01:25.50 Piece: 1  blocks:15  positions:24 
-22:01:25.50 Piece: 3  blocks:16  positions:24 
-22:01:25.50 Piece: 4  blocks:16  positions:6  
-22:01:25.50 Piece: 5  blocks:15  positions:24 
-22:01:25.50 Piece: 6  blocks:17  positions:24 
-22:01:25.50 ******************************Start solving************************
-22:01:25.110 Memory used for bit compare 2.452
-22:01:25.220 Removed piece 1 in 4 levels after checking 16 moves
-22:01:25.220 Removed piece 2 in 6 levels after checking 36 moves
-22:01:25.220 Removed piece 3 in 2 levels after checking 40 moves
-22:01:25.220 Removed piece 4 in 2 levels after checking 97 moves
-22:01:25.220 Removed piece 5 in 3 levels after checking 59 moves
-22:01:25.220 Removed piece 1 in 4 levels after checking 16 moves
-22:01:25.270 Removed piece 2 in 4 levels after checking 36 moves
-22:01:25.270 Removed piece 3 in 1 levels after checking 14 moves
-22:01:25.270 Removed piece 4 in 2 levels after checking 59 moves
-22:01:25.270 Removed piece 5 in 3 levels after checking 21 moves
-22:01:25.270 Removed piece 1 in 4 levels after checking 15 moves
-22:01:25.270 Removed piece 2 in 4 levels after checking 36 moves
-22:01:25.270 Removed piece 3 in 1 levels after checking 14 moves
-22:01:25.270 Removed piece 4 in 2 levels after checking 21 moves
-22:01:25.270 Removed piece 5 in 3 levels after checking 21 moves
-22:01:25.270 Removed piece 1 in 4 levels after checking 15 moves
-22:01:25.270 Removed piece 2 in 4 levels after checking 33 moves
-22:01:25.270 Removed piece 3 in 2 levels after checking 69 moves
-22:01:25.330 Removed piece 4 in 4 levels after checking 229 moves
-22:01:25.330 Removed piece 5 in 3 levels after checking 57 moves
-22:01:25.330 Removed piece 1 in 4 levels after checking 15 moves
-22:01:25.330 Removed piece 2 in 4 levels after checking 46 moves
-22:01:25.440 Removed piece 3 in 4 levels after checking 717 moves
-22:01:25.440 Removed piece 4 in 2 levels after checking 43 moves
-22:01:25.440 Removed piece 5 in 3 levels after checking 19 moves
-22:01:25.490 Removed piece 1 in 4 levels after checking 15 moves
-22:01:25.490 Removed piece 2 in 4 levels after checking 36 moves
-22:01:25.490 Removed piece 3 in 1 levels after checking 14 moves
-22:01:25.490 Removed piece 4 in 2 levels after checking 22 moves
-22:01:25.490 Removed piece 5 in 3 levels after checking 21 moves
-22:01:25.490 Removed piece 1 in 4 levels after checking 16 moves
-22:01:25.490 Removed piece 2 in 4 levels after checking 36 moves
-22:01:25.490 Removed piece 3 in 1 levels after checking 14 moves
-22:01:25.490 Removed piece 4 in 2 levels after checking 33 moves
-22:01:25.490 Removed piece 5 in 3 levels after checking 21 moves
-22:01:25.490 Removed piece 1 in 4 levels after checking 16 moves
-22:01:25.490 Removed piece 2 in 6 levels after checking 36 moves
-22:01:25.490 Removed piece 3 in 2 levels after checking 40 moves
-22:01:25.490 Removed piece 4 in 2 levels after checking 97 moves
-22:01:25.490 Removed piece 5 in 3 levels after checking 59 moves
-22:01:25.490 Removed piece 1 in 4 levels after checking 15 moves
-22:01:25.550 Removed piece 2 in 4 levels after checking 46 moves
-22:01:25.660 Removed piece 3 in 4 levels after checking 721 moves
-22:01:25.660 Removed piece 4 in 2 levels after checking 43 moves
-22:01:25.660 Removed piece 5 in 3 levels after checking 19 moves
-22:01:25.660 Removed piece 1 in 4 levels after checking 15 moves
-22:01:25.660 Removed piece 2 in 4 levels after checking 33 moves
-22:01:25.660 Removed piece 3 in 2 levels after checking 69 moves
-22:01:25.660 Removed piece 4 in 4 levels after checking 229 moves
-22:01:25.660 Removed piece 5 in 3 levels after checking 57 moves
-22:01:25.710 Removed piece 1 in 4 levels after checking 16 moves
-22:01:25.710 Removed piece 2 in 6 levels after checking 36 moves
-22:01:25.710 Removed piece 3 in 2 levels after checking 40 moves
-22:01:25.710 Removed piece 4 in 2 levels after checking 92 moves
-22:01:25.710 Removed piece 5 in 3 levels after checking 59 moves
-22:01:25.710 Removed piece 1 in 4 levels after checking 16 moves
-22:01:25.710 Removed piece 2 in 4 levels after checking 36 moves
-22:01:25.710 Removed piece 3 in 1 levels after checking 14 moves
-22:01:25.710 Removed piece 4 in 2 levels after checking 67 moves
-22:01:25.710 Removed piece 5 in 3 levels after checking 21 moves
-22:01:25.710 Removed piece 1 in 4 levels after checking 15 moves
-22:01:25.710 Removed piece 2 in 4 levels after checking 36 moves
-22:01:25.710 Removed piece 3 in 1 levels after checking 14 moves
-22:01:25.710 Removed piece 4 in 2 levels after checking 29 moves
-22:01:25.710 Removed piece 5 in 3 levels after checking 21 moves
-22:01:25.770 Removed piece 1 in 4 levels after checking 15 moves
-22:01:25.770 Removed piece 2 in 4 levels after checking 45 moves
-22:01:25.880 Removed piece 3 in 4 levels after checking 748 moves
-22:01:25.880 Removed piece 4 in 2 levels after checking 26 moves
-22:01:25.880 Removed piece 5 in 3 levels after checking 19 moves
-22:01:25.880 Removed piece 1 in 4 levels after checking 15 moves
-22:01:25.880 Removed piece 2 in 4 levels after checking 44 moves
-22:01:25.990 Removed piece 3 in 4 levels after checking 717 moves
-22:01:25.990 Removed piece 4 in 2 levels after checking 25 moves
-22:01:25.990 Removed piece 5 in 3 levels after checking 19 moves
-22:01:25.990 Removed piece 1 in 4 levels after checking 16 moves
-22:01:25.990 Removed piece 2 in 6 levels after checking 36 moves
-22:01:25.990 Removed piece 3 in 2 levels after checking 40 moves
-22:01:25.990 Removed piece 4 in 2 levels after checking 92 moves
-22:01:25.990 Removed piece 5 in 3 levels after checking 59 moves
-22:01:25.990 Removed piece 1 in 4 levels after checking 15 moves
-22:01:26.40 Removed piece 2 in 4 levels after checking 36 moves
-22:01:26.40 Removed piece 3 in 1 levels after checking 14 moves
-22:01:26.40 Removed piece 4 in 2 levels after checking 30 moves
-22:01:26.40 Removed piece 5 in 3 levels after checking 21 moves
-22:01:26.40 Removed piece 1 in 4 levels after checking 16 moves
-22:01:26.40 Removed piece 2 in 4 levels after checking 36 moves
-22:01:26.40 Removed piece 3 in 1 levels after checking 14 moves
-22:01:26.40 Removed piece 4 in 2 levels after checking 41 moves
-22:01:26.40 Removed piece 5 in 3 levels after checking 21 moves
-22:01:26.40 Removed piece 1 in 4 levels after checking 15 moves
-22:01:26.40 Removed piece 2 in 4 levels after checking 52 moves
-22:01:26.370 Removed piece 3 in 4 levels after checking 1285 moves
-22:01:26.370 Removed piece 4 in 4 levels after checking 134 moves
-22:01:26.370 Removed piece 5 in 3 levels after checking 19 moves
-22:01:26.370 Removed piece 1 in 4 levels after checking 15 moves
-22:01:26.370 Removed piece 2 in 4 levels after checking 45 moves
-22:01:26.480 Removed piece 3 in 4 levels after checking 752 moves
-22:01:26.480 Removed piece 4 in 2 levels after checking 25 moves
-22:01:26.480 Removed piece 5 in 3 levels after checking 19 moves
-22:01:26.650 Removed piece 1 in 4 levels after checking 15 moves
-22:01:26.650 Removed piece 2 in 4 levels after checking 36 moves
-22:01:26.650 Removed piece 3 in 1 levels after checking 14 moves
-22:01:26.650 Removed piece 4 in 2 levels after checking 38 moves
-22:01:26.650 Removed piece 5 in 3 levels after checking 19 moves
-22:01:26.650 Removed piece 1 in 4 levels after checking 17 moves
-22:01:26.650 Removed piece 2 in 4 levels after checking 36 moves
-22:01:26.650 Removed piece 3 in 1 levels after checking 14 moves
-22:01:26.650 Removed piece 4 in 2 levels after checking 76 moves
-22:01:26.650 Removed piece 5 in 3 levels after checking 19 moves
-22:01:26.700 Removed piece 1 in 4 levels after checking 17 moves
-22:01:26.700 Removed piece 2 in 6 levels after checking 36 moves
-22:01:26.700 Removed piece 3 in 2 levels after checking 40 moves
-22:01:26.700 Removed piece 4 in 2 levels after checking 79 moves
-22:01:26.700 Removed piece 5 in 3 levels after checking 19 moves
-22:01:26.700 Removed piece 1 in 4 levels after checking 15 moves
-22:01:26.700 Removed piece 2 in 4 levels after checking 44 moves
-22:01:26.760 Removed piece 3 in 3 levels after checking 289 moves
-22:01:26.760 Removed piece 4 in 4 levels after checking 212 moves
-22:01:26.760 Removed piece 5 in 3 levels after checking 18 moves
-22:01:26.760 Removed piece 1 in 4 levels after checking 15 moves
-22:01:26.760 Removed piece 2 in 4 levels after checking 37 moves
-22:01:26.760 Removed piece 3 in 2 levels after checking 30 moves
-22:01:26.810 Removed piece 4 in 4 levels after checking 309 moves
-22:01:26.810 Removed piece 5 in 3 levels after checking 18 moves
-22:01:26.810 Removed piece 1 in 4 levels after checking 17 moves
-22:01:26.810 Removed piece 2 in 6 levels after checking 36 moves
-22:01:26.810 Removed piece 3 in 2 levels after checking 40 moves
-22:01:26.810 Removed piece 4 in 2 levels after checking 79 moves
-22:01:26.810 Removed piece 5 in 3 levels after checking 19 moves
-22:01:26.870 Removed piece 1 in 4 levels after checking 17 moves
-22:01:26.870 Removed piece 2 in 4 levels after checking 36 moves
-22:01:26.870 Removed piece 3 in 1 levels after checking 14 moves
-22:01:26.870 Removed piece 4 in 2 levels after checking 50 moves
-22:01:26.870 Removed piece 5 in 3 levels after checking 19 moves
-22:01:26.870 Removed piece 1 in 4 levels after checking 15 moves
-22:01:26.870 Removed piece 2 in 4 levels after checking 36 moves
-22:01:26.870 Removed piece 3 in 1 levels after checking 14 moves
-22:01:26.870 Removed piece 4 in 2 levels after checking 39 moves
-22:01:26.870 Removed piece 5 in 3 levels after checking 19 moves
-22:01:26.870 Removed piece 1 in 4 levels after checking 15 moves
-22:01:26.920 Removed piece 2 in 4 levels after checking 45 moves
-22:01:26.920 Removed piece 3 in 3 levels after checking 282 moves
-22:01:26.920 Removed piece 4 in 4 levels after checking 291 moves
-22:01:26.980 Removed piece 5 in 3 levels after checking 18 moves
-22:01:26.980 Removed piece 1 in 4 levels after checking 15 moves
-22:01:26.980 Removed piece 2 in 4 levels after checking 44 moves
-22:01:26.980 Removed piece 3 in 3 levels after checking 289 moves
-22:01:27.30 Removed piece 4 in 4 levels after checking 212 moves
-22:01:27.30 Removed piece 5 in 3 levels after checking 18 moves
-22:01:27.30 Removed piece 1 in 4 levels after checking 17 moves
-22:01:27.30 Removed piece 2 in 6 levels after checking 36 moves
-22:01:27.30 Removed piece 3 in 2 levels after checking 40 moves
-22:01:27.30 Removed piece 4 in 2 levels after checking 81 moves
-22:01:27.30 Removed piece 5 in 3 levels after checking 18 moves
-22:01:27.30 Removed piece 1 in 4 levels after checking 15 moves
-22:01:27.90 Removed piece 2 in 4 levels after checking 36 moves
-22:01:27.90 Removed piece 3 in 1 levels after checking 14 moves
-22:01:27.90 Removed piece 4 in 2 levels after checking 32 moves
-22:01:27.90 Removed piece 5 in 3 levels after checking 17 moves
-22:01:27.90 Removed piece 1 in 4 levels after checking 17 moves
-22:01:27.90 Removed piece 2 in 4 levels after checking 36 moves
-22:01:27.90 Removed piece 3 in 1 levels after checking 14 moves
-22:01:27.90 Removed piece 4 in 2 levels after checking 70 moves
-22:01:27.90 Removed piece 5 in 3 levels after checking 17 moves
-22:01:27.90 Removed piece 1 in 4 levels after checking 15 moves
-22:01:27.90 Removed piece 2 in 4 levels after checking 52 moves
-22:01:27.140 Removed piece 3 in 3 levels after checking 281 moves
-22:01:27.140 Removed piece 4 in 4 levels after checking 223 moves
-22:01:27.140 Removed piece 5 in 3 levels after checking 17 moves
-22:01:27.140 Removed piece 1 in 4 levels after checking 15 moves
-22:01:27.140 Removed piece 2 in 4 levels after checking 33 moves
-22:01:27.140 Removed piece 3 in 2 levels after checking 30 moves
-22:01:27.200 Removed piece 4 in 4 levels after checking 308 moves
-22:01:27.200 Removed piece 5 in 3 levels after checking 17 moves
-22:01:27.200 Removed piece 1 in 4 levels after checking 17 moves
-22:01:27.200 Removed piece 2 in 6 levels after checking 36 moves
-22:01:27.200 Removed piece 3 in 2 levels after checking 40 moves
-22:01:27.200 Removed piece 4 in 2 levels after checking 81 moves
-22:01:27.200 Removed piece 5 in 3 levels after checking 18 moves
-22:01:27.250 Removed piece 1 in 4 levels after checking 17 moves
-22:01:27.250 Removed piece 2 in 4 levels after checking 36 moves
-22:01:27.250 Removed piece 3 in 1 levels after checking 14 moves
-22:01:27.250 Removed piece 4 in 2 levels after checking 44 moves
-22:01:27.250 Removed piece 5 in 3 levels after checking 17 moves
-22:01:27.250 Removed piece 1 in 4 levels after checking 15 moves
-22:01:27.250 Removed piece 2 in 4 levels after checking 36 moves
-22:01:27.250 Removed piece 3 in 1 levels after checking 14 moves
-22:01:27.250 Removed piece 4 in 2 levels after checking 33 moves
-22:01:27.250 Removed piece 5 in 3 levels after checking 17 moves
-22:01:27.250 Removed piece 1 in 4 levels after checking 15 moves
-22:01:27.250 Removed piece 2 in 4 levels after checking 33 moves
-22:01:27.250 Removed piece 3 in 2 levels after checking 30 moves
-22:01:27.310 Removed piece 4 in 4 levels after checking 308 moves
-22:01:27.310 Removed piece 5 in 3 levels after checking 17 moves
-22:01:27.310 Removed piece 1 in 4 levels after checking 15 moves
-22:01:27.310 Removed piece 2 in 4 levels after checking 46 moves
-22:01:27.360 Removed piece 3 in 3 levels after checking 413 moves
-22:01:27.360 Removed piece 4 in 4 levels after checking 256 moves
-22:01:27.360 Removed piece 5 in 3 levels after checking 17 moves
-22:01:27.420 Removed piece 1 in 4 levels after checking 15 moves
-22:01:27.420 Removed piece 2 in 4 levels after checking 46 moves
-22:01:27.530 Removed piece 3 in 4 levels after checking 717 moves
-22:01:27.530 Removed piece 4 in 2 levels after checking 37 moves
-22:01:27.530 Removed piece 5 in 3 levels after checking 17 moves
-22:01:27.530 Removed piece 1 in 4 levels after checking 15 moves
-22:01:27.530 Removed piece 2 in 4 levels after checking 45 moves
-22:01:27.640 Removed piece 3 in 4 levels after checking 748 moves
-22:01:27.640 Removed piece 4 in 2 levels after checking 37 moves
-22:01:27.640 Removed piece 5 in 3 levels after checking 17 moves
-22:01:27.640 Removed piece 1 in 4 levels after checking 16 moves
-22:01:27.640 Removed piece 2 in 6 levels after checking 36 moves
-22:01:27.640 Removed piece 3 in 2 levels after checking 37 moves
-22:01:27.640 Removed piece 4 in 2 levels after checking 97 moves
-22:01:27.640 Removed piece 5 in 3 levels after checking 58 moves
-22:01:27.690 Removed piece 1 in 4 levels after checking 15 moves
-22:01:27.690 Removed piece 2 in 4 levels after checking 36 moves
-22:01:27.690 Removed piece 3 in 1 levels after checking 14 moves
-22:01:27.690 Removed piece 4 in 2 levels after checking 19 moves
-22:01:27.690 Removed piece 5 in 3 levels after checking 20 moves
-22:01:27.690 Removed piece 1 in 4 levels after checking 16 moves
-22:01:27.690 Removed piece 2 in 4 levels after checking 40 moves
-22:01:27.690 Removed piece 3 in 1 levels after checking 14 moves
-22:01:27.690 Removed piece 4 in 2 levels after checking 40 moves
-22:01:27.690 Removed piece 5 in 3 levels after checking 20 moves
-22:01:27.750 Removed piece 1 in 4 levels after checking 17 moves
-22:01:27.750 Removed piece 2 in 6 levels after checking 36 moves
-22:01:27.750 Removed piece 3 in 2 levels after checking 37 moves
-22:01:27.750 Removed piece 4 in 2 levels after checking 97 moves
-22:01:27.750 Removed piece 5 in 3 levels after checking 59 moves
-22:01:27.750 Removed piece 1 in 4 levels after checking 15 moves
-22:01:27.750 Removed piece 2 in 4 levels after checking 33 moves
-22:01:27.750 Removed piece 3 in 2 levels after checking 69 moves
-22:01:27.800 Removed piece 4 in 4 levels after checking 310 moves
-22:01:27.800 Removed piece 5 in 3 levels after checking 57 moves
-22:01:27.800 Removed piece 1 in 4 levels after checking 15 moves
-22:01:27.800 Removed piece 2 in 4 levels after checking 44 moves
-22:01:27.970 Removed piece 3 in 4 levels after checking 895 moves
-22:01:27.970 Removed piece 4 in 2 levels after checking 37 moves
-22:01:27.970 Removed piece 5 in 3 levels after checking 19 moves
-22:01:27.970 Removed piece 1 in 4 levels after checking 17 moves
-22:01:28.20 Removed piece 2 in 4 levels after checking 36 moves
-22:01:28.20 Removed piece 3 in 1 levels after checking 14 moves
-22:01:28.20 Removed piece 4 in 2 levels after checking 39 moves
-22:01:28.20 Removed piece 5 in 3 levels after checking 21 moves
-22:01:28.20 Removed piece 1 in 4 levels after checking 15 moves
-22:01:28.20 Removed piece 2 in 4 levels after checking 40 moves
-22:01:28.20 Removed piece 3 in 1 levels after checking 14 moves
-22:01:28.20 Removed piece 4 in 2 levels after checking 40 moves
-22:01:28.20 Removed piece 5 in 3 levels after checking 21 moves
-22:01:28.80 Removed piece 1 in 4 levels after checking 15 moves
-22:01:28.80 Removed piece 2 in 4 levels after checking 46 moves
-22:01:28.190 Removed piece 3 in 4 levels after checking 717 moves
-22:01:28.190 Removed piece 4 in 2 levels after checking 32 moves
-22:01:28.190 Removed piece 5 in 3 levels after checking 17 moves
-22:01:28.190 Removed piece 1 in 4 levels after checking 15 moves
-22:01:28.190 Removed piece 2 in 4 levels after checking 45 moves
-22:01:28.290 Removed piece 3 in 4 levels after checking 748 moves
-22:01:28.290 Removed piece 4 in 2 levels after checking 32 moves
-22:01:28.350 Removed piece 5 in 3 levels after checking 17 moves
-22:01:28.350 Removed piece 1 in 4 levels after checking 16 moves
-22:01:28.350 Removed piece 2 in 6 levels after checking 36 moves
-22:01:28.350 Removed piece 3 in 2 levels after checking 37 moves
-22:01:28.350 Removed piece 4 in 2 levels after checking 92 moves
-22:01:28.350 Removed piece 5 in 3 levels after checking 58 moves
-22:01:28.350 Removed piece 1 in 4 levels after checking 15 moves
-22:01:28.350 Removed piece 2 in 4 levels after checking 40 moves
-22:01:28.350 Removed piece 3 in 1 levels after checking 14 moves
-22:01:28.400 Removed piece 4 in 2 levels after checking 126 moves
-22:01:28.400 Removed piece 5 in 3 levels after checking 20 moves
-22:01:28.400 Removed piece 1 in 4 levels after checking 16 moves
-22:01:28.400 Removed piece 2 in 4 levels after checking 40 moves
-22:01:28.400 Removed piece 3 in 1 levels after checking 14 moves
-22:01:28.400 Removed piece 4 in 2 levels after checking 34 moves
-22:01:28.400 Removed piece 5 in 3 levels after checking 20 moves
-22:01:28.400 Removed piece 1 in 4 levels after checking 15 moves
-22:01:28.400 Removed piece 2 in 4 levels after checking 33 moves
-22:01:28.400 Removed piece 3 in 2 levels after checking 69 moves
-22:01:28.460 Removed piece 4 in 4 levels after checking 309 moves
-22:01:28.460 Removed piece 5 in 3 levels after checking 57 moves
-22:01:28.460 Removed piece 1 in 4 levels after checking 15 moves
-22:01:28.460 Removed piece 2 in 4 levels after checking 44 moves
-22:01:28.620 Removed piece 3 in 4 levels after checking 895 moves
-22:01:28.620 Removed piece 4 in 2 levels after checking 32 moves
-22:01:28.620 Removed piece 5 in 3 levels after checking 19 moves
-22:01:28.680 Removed piece 1 in 4 levels after checking 17 moves
-22:01:28.680 Removed piece 2 in 6 levels after checking 36 moves
-22:01:28.680 Removed piece 3 in 2 levels after checking 37 moves
-22:01:28.680 Removed piece 4 in 2 levels after checking 92 moves
-22:01:28.680 Removed piece 5 in 3 levels after checking 59 moves
-22:01:28.680 Removed piece 1 in 4 levels after checking 17 moves
-22:01:28.680 Removed piece 2 in 4 levels after checking 40 moves
-22:01:28.680 Removed piece 3 in 1 levels after checking 14 moves
-22:01:28.680 Removed piece 4 in 2 levels after checking 130 moves
-22:01:28.680 Removed piece 5 in 3 levels after checking 21 moves
-22:01:28.730 Removed piece 1 in 4 levels after checking 15 moves
-22:01:28.730 Removed piece 2 in 4 levels after checking 40 moves
-22:01:28.730 Removed piece 3 in 1 levels after checking 14 moves
-22:01:28.730 Removed piece 4 in 2 levels after checking 34 moves
-22:01:28.730 Removed piece 5 in 3 levels after checking 21 moves
-22:01:28.840 Removed piece 1 in 4 levels after checking 16 moves
-22:01:28.840 Removed piece 2 in 6 levels after checking 36 moves
-22:01:28.840 Removed piece 3 in 2 levels after checking 37 moves
-22:01:28.840 Removed piece 4 in 2 levels after checking 79 moves
-22:01:28.840 Removed piece 5 in 3 levels after checking 18 moves
-22:01:28.840 Removed piece 1 in 4 levels after checking 15 moves
-22:01:28.840 Removed piece 2 in 4 levels after checking 45 moves
-22:01:28.900 Removed piece 3 in 3 levels after checking 285 moves
-22:01:28.900 Removed piece 4 in 4 levels after checking 291 moves
-22:01:28.900 Removed piece 5 in 3 levels after checking 17 moves
-22:01:28.900 Removed piece 1 in 4 levels after checking 15 moves
-22:01:28.900 Removed piece 2 in 4 levels after checking 46 moves
-22:01:28.950 Removed piece 3 in 3 levels after checking 281 moves
-22:01:28.950 Removed piece 4 in 4 levels after checking 212 moves
-22:01:28.950 Removed piece 5 in 3 levels after checking 17 moves
-22:01:29.10 Removed piece 1 in 4 levels after checking 16 moves
-22:01:29.10 Removed piece 2 in 4 levels after checking 36 moves
-22:01:29.10 Removed piece 3 in 1 levels after checking 14 moves
-22:01:29.10 Removed piece 4 in 2 levels after checking 72 moves
-22:01:29.10 Removed piece 5 in 3 levels after checking 18 moves
-22:01:29.10 Removed piece 1 in 4 levels after checking 15 moves
-22:01:29.10 Removed piece 2 in 4 levels after checking 40 moves
-22:01:29.10 Removed piece 3 in 1 levels after checking 14 moves
-22:01:29.10 Removed piece 4 in 2 levels after checking 68 moves
-22:01:29.10 Removed piece 5 in 3 levels after checking 18 moves
-22:01:29.60 Removed piece 1 in 4 levels after checking 15 moves
-22:01:29.60 Removed piece 2 in 4 levels after checking 44 moves
-22:01:29.60 Removed piece 3 in 3 levels after checking 413 moves
-22:01:29.120 Removed piece 4 in 4 levels after checking 247 moves
-22:01:29.120 Removed piece 5 in 3 levels after checking 19 moves
-22:01:29.120 Removed piece 1 in 4 levels after checking 15 moves
-22:01:29.120 Removed piece 2 in 4 levels after checking 33 moves
-22:01:29.120 Removed piece 3 in 2 levels after checking 30 moves
-22:01:29.170 Removed piece 4 in 4 levels after checking 309 moves
-22:01:29.170 Removed piece 5 in 3 levels after checking 19 moves
-22:01:29.170 Removed piece 1 in 4 levels after checking 17 moves
-22:01:29.170 Removed piece 2 in 6 levels after checking 36 moves
-22:01:29.170 Removed piece 3 in 2 levels after checking 37 moves
-22:01:29.170 Removed piece 4 in 2 levels after checking 79 moves
-22:01:29.170 Removed piece 5 in 3 levels after checking 21 moves
-22:01:29.170 Removed piece 1 in 4 levels after checking 15 moves
-22:01:29.230 Removed piece 2 in 4 levels after checking 36 moves
-22:01:29.230 Removed piece 3 in 1 levels after checking 14 moves
-22:01:29.230 Removed piece 4 in 2 levels after checking 41 moves
-22:01:29.230 Removed piece 5 in 3 levels after checking 21 moves
-22:01:29.230 Removed piece 1 in 4 levels after checking 17 moves
-22:01:29.230 Removed piece 2 in 4 levels after checking 40 moves
-22:01:29.230 Removed piece 3 in 1 levels after checking 14 moves
-22:01:29.230 Removed piece 4 in 2 levels after checking 69 moves
-22:01:29.230 Removed piece 5 in 3 levels after checking 21 moves
-22:01:29.340 Removed piece 1 in 4 levels after checking 15 moves
-22:01:29.340 Removed piece 2 in 4 levels after checking 45 moves
-22:01:29.390 Removed piece 3 in 3 levels after checking 285 moves
-22:01:29.390 Removed piece 4 in 4 levels after checking 296 moves
-22:01:29.390 Removed piece 5 in 3 levels after checking 17 moves
-22:01:29.390 Removed piece 1 in 4 levels after checking 15 moves
-22:01:29.390 Removed piece 2 in 4 levels after checking 46 moves
-22:01:29.450 Removed piece 3 in 3 levels after checking 281 moves
-22:01:29.450 Removed piece 4 in 4 levels after checking 218 moves
-22:01:29.450 Removed piece 5 in 3 levels after checking 17 moves
-22:01:29.500 Removed piece 1 in 4 levels after checking 16 moves
-22:01:29.500 Removed piece 2 in 6 levels after checking 36 moves
-22:01:29.500 Removed piece 3 in 2 levels after checking 37 moves
-22:01:29.500 Removed piece 4 in 2 levels after checking 81 moves
-22:01:29.500 Removed piece 5 in 3 levels after checking 18 moves
-22:01:29.500 Removed piece 1 in 4 levels after checking 16 moves
-22:01:29.500 Removed piece 2 in 4 levels after checking 40 moves
-22:01:29.500 Removed piece 3 in 1 levels after checking 14 moves
-22:01:29.500 Removed piece 4 in 2 levels after checking 33 moves
-22:01:29.500 Removed piece 5 in 3 levels after checking 18 moves
-22:01:29.560 Removed piece 1 in 4 levels after checking 15 moves
-22:01:29.560 Removed piece 2 in 4 levels after checking 40 moves
-22:01:29.560 Removed piece 3 in 1 levels after checking 14 moves
-22:01:29.560 Removed piece 4 in 2 levels after checking 74 moves
-22:01:29.560 Removed piece 5 in 3 levels after checking 18 moves
-22:01:29.560 Removed piece 1 in 4 levels after checking 15 moves
-22:01:29.560 Removed piece 2 in 4 levels after checking 44 moves
-22:01:29.610 Removed piece 3 in 3 levels after checking 413 moves
-22:01:29.610 Removed piece 4 in 4 levels after checking 252 moves
-22:01:29.610 Removed piece 5 in 3 levels after checking 19 moves
-22:01:29.670 Removed piece 1 in 4 levels after checking 15 moves
-22:01:29.670 Removed piece 2 in 4 levels after checking 33 moves
-22:01:29.670 Removed piece 3 in 2 levels after checking 30 moves
-22:01:29.670 Removed piece 4 in 4 levels after checking 308 moves
-22:01:29.670 Removed piece 5 in 3 levels after checking 19 moves
-22:01:29.670 Removed piece 1 in 4 levels after checking 17 moves
-22:01:29.720 Removed piece 2 in 6 levels after checking 36 moves
-22:01:29.720 Removed piece 3 in 2 levels after checking 37 moves
-22:01:29.720 Removed piece 4 in 2 levels after checking 81 moves
-22:01:29.720 Removed piece 5 in 3 levels after checking 21 moves
-22:01:29.720 Removed piece 1 in 4 levels after checking 15 moves
-22:01:29.720 Removed piece 2 in 4 levels after checking 40 moves
-22:01:29.720 Removed piece 3 in 1 levels after checking 14 moves
-22:01:29.720 Removed piece 4 in 2 levels after checking 33 moves
-22:01:29.780 Removed piece 5 in 3 levels after checking 21 moves
-22:01:29.780 Removed piece 1 in 4 levels after checking 17 moves
-22:01:29.780 Removed piece 2 in 4 levels after checking 40 moves
-22:01:29.780 Removed piece 3 in 1 levels after checking 14 moves
-22:01:29.780 Removed piece 4 in 2 levels after checking 75 moves
-22:01:29.780 Removed piece 5 in 3 levels after checking 21 moves
-22:01:29.830 Removed piece 1 in 4 levels after checking 15 moves
-22:01:29.890 Removed piece 2 in 4 levels after checking 40 moves
-22:01:29.890 Removed piece 3 in 1 levels after checking 14 moves
-22:01:29.890 Removed piece 4 in 2 levels after checking 133 moves
-22:01:29.890 Removed piece 5 in 3 levels after checking 21 moves
-22:01:29.890 Removed piece 1 in 4 levels after checking 16 moves
-22:01:29.890 Removed piece 2 in 4 levels after checking 40 moves
-22:01:29.890 Removed piece 3 in 1 levels after checking 14 moves
-22:01:29.890 Removed piece 4 in 2 levels after checking 17 moves
-22:01:29.890 Removed piece 5 in 3 levels after checking 19 moves
-22:01:29.940 Removed piece 1 in 4 levels after checking 15 moves
-22:01:29.940 Removed piece 2 in 4 levels after checking 52 moves
-22:01:30.110 Removed piece 3 in 4 levels after checking 907 moves
-22:01:30.110 Removed piece 4 in 4 levels after checking 224 moves
-22:01:30.110 Removed piece 5 in 3 levels after checking 18 moves
-22:01:30.110 Removed piece 1 in 4 levels after checking 15 moves
-22:01:30.110 Removed piece 2 in 4 levels after checking 33 moves
-22:01:30.110 Removed piece 3 in 2 levels after checking 69 moves
-22:01:30.160 Removed piece 4 in 4 levels after checking 230 moves
-22:01:30.160 Removed piece 5 in 3 levels after checking 56 moves
-22:01:30.160 Removed piece 1 in 4 levels after checking 16 moves
-22:01:30.160 Removed piece 2 in 6 levels after checking 36 moves
-22:01:30.160 Removed piece 3 in 2 levels after checking 40 moves
-22:01:30.160 Removed piece 4 in 2 levels after checking 92 moves
-22:01:30.160 Removed piece 5 in 3 levels after checking 57 moves
-22:01:30.160 Removed piece 1 in 4 levels after checking 17 moves
-22:01:30.220 Removed piece 2 in 4 levels after checking 40 moves
-22:01:30.220 Removed piece 3 in 1 levels after checking 14 moves
-22:01:30.220 Removed piece 4 in 2 levels after checking 134 moves
-22:01:30.220 Removed piece 5 in 3 levels after checking 21 moves
-22:01:30.220 Removed piece 1 in 4 levels after checking 15 moves
-22:01:30.220 Removed piece 2 in 4 levels after checking 40 moves
-22:01:30.220 Removed piece 3 in 1 levels after checking 14 moves
-22:01:30.220 Removed piece 4 in 2 levels after checking 17 moves
-22:01:30.220 Removed piece 5 in 3 levels after checking 21 moves
-22:01:30.220 Removed piece 1 in 4 levels after checking 15 moves
-22:01:30.220 Removed piece 2 in 4 levels after checking 33 moves
-22:01:30.270 Removed piece 3 in 2 levels after checking 69 moves
-22:01:30.270 Removed piece 4 in 4 levels after checking 309 moves
-22:01:30.270 Removed piece 5 in 3 levels after checking 57 moves
-22:01:30.270 Removed piece 1 in 4 levels after checking 15 moves
-22:01:30.270 Removed piece 2 in 4 levels after checking 52 moves
-22:01:30.440 Removed piece 3 in 4 levels after checking 949 moves
-22:01:30.490 Removed piece 4 in 4 levels after checking 134 moves
-22:01:30.490 Removed piece 5 in 3 levels after checking 19 moves
-22:01:30.490 Removed piece 1 in 4 levels after checking 17 moves
-22:01:30.490 Removed piece 2 in 6 levels after checking 36 moves
-22:01:30.490 Removed piece 3 in 2 levels after checking 40 moves
-22:01:30.490 Removed piece 4 in 2 levels after checking 92 moves
-22:01:30.490 Removed piece 5 in 3 levels after checking 59 moves
-22:01:30.550 Removed piece 1 in 4 levels after checking 15 moves
-22:01:30.550 Removed piece 2 in 4 levels after checking 40 moves
-22:01:30.550 Removed piece 3 in 1 levels after checking 14 moves
-22:01:30.550 Removed piece 4 in 2 levels after checking 126 moves
-22:01:30.550 Removed piece 5 in 3 levels after checking 17 moves
-22:01:30.550 Removed piece 1 in 4 levels after checking 16 moves
-22:01:30.550 Removed piece 2 in 4 levels after checking 40 moves
-22:01:30.550 Removed piece 3 in 1 levels after checking 14 moves
-22:01:30.550 Removed piece 4 in 2 levels after checking 46 moves
-22:01:30.550 Removed piece 5 in 3 levels after checking 20 moves
-22:01:30.550 Removed piece 1 in 4 levels after checking 15 moves
-22:01:30.550 Removed piece 2 in 4 levels after checking 52 moves
-22:01:30.820 Removed piece 3 in 4 levels after checking 1168 moves
-22:01:30.820 Removed piece 4 in 2 levels after checking 58 moves
-22:01:30.820 Removed piece 5 in 3 levels after checking 54 moves
-22:01:30.820 Removed piece 1 in 4 levels after checking 15 moves
-22:01:30.820 Removed piece 2 in 4 levels after checking 33 moves
-22:01:30.820 Removed piece 3 in 2 levels after checking 69 moves
-22:01:30.820 Removed piece 4 in 4 levels after checking 229 moves
-22:01:30.820 Removed piece 5 in 3 levels after checking 55 moves
-22:01:30.880 Removed piece 1 in 4 levels after checking 16 moves
-22:01:30.880 Removed piece 2 in 6 levels after checking 36 moves
-22:01:30.880 Removed piece 3 in 2 levels after checking 40 moves
-22:01:30.880 Removed piece 4 in 2 levels after checking 108 moves
-22:01:30.880 Removed piece 5 in 3 levels after checking 58 moves
-22:01:30.880 Removed piece 1 in 4 levels after checking 15 moves
-22:01:30.880 Removed piece 2 in 4 levels after checking 33 moves
-22:01:30.880 Removed piece 3 in 2 levels after checking 69 moves
-22:01:30.930 Removed piece 4 in 4 levels after checking 310 moves
-22:01:30.930 Removed piece 5 in 3 levels after checking 57 moves
-22:01:30.930 Removed piece 1 in 4 levels after checking 15 moves
-22:01:30.930 Removed piece 2 in 4 levels after checking 52 moves
-22:01:31.100 Removed piece 3 in 4 levels after checking 884 moves
-22:01:31.100 Removed piece 4 in 2 levels after checking 58 moves
-22:01:31.100 Removed piece 5 in 3 levels after checking 52 moves
-22:01:31.100 Removed piece 1 in 4 levels after checking 17 moves
-22:01:31.100 Removed piece 2 in 4 levels after checking 40 moves
-22:01:31.100 Removed piece 3 in 1 levels after checking 14 moves
-22:01:31.100 Removed piece 4 in 2 levels after checking 127 moves
-22:01:31.100 Removed piece 5 in 3 levels after checking 21 moves
-22:01:31.100 Removed piece 1 in 4 levels after checking 15 moves
-22:01:31.100 Removed piece 2 in 4 levels after checking 40 moves
-22:01:31.100 Removed piece 3 in 1 levels after checking 14 moves
-22:01:31.100 Removed piece 4 in 2 levels after checking 46 moves
-22:01:31.100 Removed piece 5 in 3 levels after checking 21 moves
-22:01:31.150 Removed piece 1 in 4 levels after checking 17 moves
-22:01:31.150 Removed piece 2 in 6 levels after checking 36 moves
-22:01:31.150 Removed piece 3 in 2 levels after checking 37 moves
-22:01:31.150 Removed piece 4 in 2 levels after checking 108 moves
-22:01:31.150 Removed piece 5 in 3 levels after checking 59 moves
-22:01:31.320 Removed piece 1 in 4 levels after checking 16 moves
-22:01:31.320 Removed piece 2 in 4 levels after checking 40 moves
-22:01:31.320 Removed piece 3 in 1 levels after checking 14 moves
-22:01:31.320 Removed piece 4 in 2 levels after checking 46 moves
-22:01:31.320 Removed piece 5 in 3 levels after checking 20 moves
-22:01:31.320 Removed piece 1 in 4 levels after checking 15 moves
-22:01:31.320 Removed piece 2 in 4 levels after checking 40 moves
-22:01:31.320 Removed piece 3 in 1 levels after checking 14 moves
-22:01:31.320 Removed piece 4 in 2 levels after checking 85 moves
-22:01:31.320 Removed piece 5 in 3 levels after checking 20 moves
-22:01:31.320 Removed piece 1 in 4 levels after checking 15 moves
-22:01:31.370 Removed piece 2 in 4 levels after checking 37 moves
-22:01:31.370 Removed piece 3 in 2 levels after checking 30 moves
-22:01:31.370 Removed piece 4 in 4 levels after checking 310 moves
-22:01:31.370 Removed piece 5 in 3 levels after checking 17 moves
-22:01:31.370 Removed piece 1 in 4 levels after checking 15 moves
-22:01:31.370 Removed piece 2 in 4 levels after checking 52 moves
-22:01:31.430 Removed piece 3 in 3 levels after checking 291 moves
-22:01:31.430 Removed piece 4 in 4 levels after checking 225 moves
-22:01:31.430 Removed piece 5 in 3 levels after checking 17 moves
-22:01:31.430 Removed piece 1 in 4 levels after checking 16 moves
-22:01:31.430 Removed piece 2 in 6 levels after checking 36 moves
-22:01:31.430 Removed piece 3 in 2 levels after checking 40 moves
-22:01:31.480 Removed piece 4 in 2 levels after checking 81 moves
-22:01:31.480 Removed piece 5 in 3 levels after checking 20 moves
-22:01:31.480 Removed piece 1 in 4 levels after checking 15 moves
-22:01:31.480 Removed piece 2 in 4 levels after checking 40 moves
-22:01:31.480 Removed piece 3 in 1 levels after checking 14 moves
-22:01:31.480 Removed piece 4 in 2 levels after checking 46 moves
-22:01:31.480 Removed piece 5 in 3 levels after checking 21 moves
-22:01:31.480 Removed piece 1 in 4 levels after checking 17 moves
-22:01:31.480 Removed piece 2 in 4 levels after checking 40 moves
-22:01:31.480 Removed piece 3 in 1 levels after checking 14 moves
-22:01:31.480 Removed piece 4 in 2 levels after checking 86 moves
-22:01:31.480 Removed piece 5 in 3 levels after checking 21 moves
-22:01:31.540 Removed piece 1 in 4 levels after checking 15 moves
-22:01:31.540 Removed piece 2 in 4 levels after checking 52 moves
-22:01:31.540 Removed piece 3 in 3 levels after checking 298 moves
-22:01:31.590 Removed piece 4 in 4 levels after checking 221 moves
-22:01:31.590 Removed piece 5 in 3 levels after checking 19 moves
-22:01:31.590 Removed piece 1 in 4 levels after checking 15 moves
-22:01:31.590 Removed piece 2 in 4 levels after checking 37 moves
-22:01:31.590 Removed piece 3 in 2 levels after checking 30 moves
-22:01:31.590 Removed piece 4 in 4 levels after checking 310 moves
-22:01:31.590 Removed piece 5 in 3 levels after checking 19 moves
-22:01:31.650 Removed piece 1 in 4 levels after checking 17 moves
-22:01:31.650 Removed piece 2 in 6 levels after checking 36 moves
-22:01:31.650 Removed piece 3 in 2 levels after checking 40 moves
-22:01:31.650 Removed piece 4 in 2 levels after checking 81 moves
-22:01:31.650 Removed piece 5 in 3 levels after checking 21 moves
-22:01:31.650 Removed piece 1 in 4 levels after checking 15 moves
-22:01:31.650 Removed piece 2 in 4 levels after checking 37 moves
-22:01:31.650 Removed piece 3 in 2 levels after checking 30 moves
-22:01:31.700 Removed piece 4 in 4 levels after checking 309 moves
-22:01:31.700 Removed piece 5 in 3 levels after checking 18 moves
-22:01:31.700 Removed piece 1 in 4 levels after checking 15 moves
-22:01:31.700 Removed piece 2 in 4 levels after checking 52 moves
-22:01:31.700 Removed piece 3 in 3 levels after checking 107 moves
-22:01:31.760 Removed piece 4 in 4 levels after checking 224 moves
-22:01:31.760 Removed piece 5 in 3 levels after checking 18 moves
-22:01:31.760 Removed piece 1 in 4 levels after checking 16 moves
-22:01:31.760 Removed piece 2 in 4 levels after checking 40 moves
-22:01:31.760 Removed piece 3 in 1 levels after checking 14 moves
-22:01:31.760 Removed piece 4 in 2 levels after checking 17 moves
-22:01:31.760 Removed piece 5 in 3 levels after checking 19 moves
-22:01:31.760 Removed piece 1 in 4 levels after checking 15 moves
-22:01:31.760 Removed piece 2 in 4 levels after checking 40 moves
-22:01:31.760 Removed piece 3 in 1 levels after checking 14 moves
-22:01:31.760 Removed piece 4 in 2 levels after checking 62 moves
-22:01:31.760 Removed piece 5 in 3 levels after checking 19 moves
-22:01:31.810 Removed piece 1 in 4 levels after checking 16 moves
-22:01:31.810 Removed piece 2 in 6 levels after checking 36 moves
-22:01:31.810 Removed piece 3 in 2 levels after checking 37 moves
-22:01:31.810 Removed piece 4 in 2 levels after checking 65 moves
-22:01:31.810 Removed piece 5 in 3 levels after checking 19 moves
-22:01:31.810 Removed piece 1 in 4 levels after checking 15 moves
-22:01:31.810 Removed piece 2 in 4 levels after checking 40 moves
-22:01:31.810 Removed piece 3 in 1 levels after checking 14 moves
-22:01:31.810 Removed piece 4 in 2 levels after checking 17 moves
-22:01:31.810 Removed piece 5 in 3 levels after checking 21 moves
-22:01:31.810 Removed piece 1 in 4 levels after checking 17 moves
-22:01:31.870 Removed piece 2 in 4 levels after checking 40 moves
-22:01:31.870 Removed piece 3 in 1 levels after checking 14 moves
-22:01:31.870 Removed piece 4 in 2 levels after checking 63 moves
-22:01:31.870 Removed piece 5 in 3 levels after checking 21 moves
-22:01:31.870 Removed piece 1 in 4 levels after checking 15 moves
-22:01:31.870 Removed piece 2 in 4 levels after checking 52 moves
-22:01:31.870 Removed piece 3 in 3 levels after checking 114 moves
-22:01:31.920 Removed piece 4 in 4 levels after checking 220 moves
-22:01:31.920 Removed piece 5 in 3 levels after checking 19 moves
-22:01:31.920 Removed piece 1 in 4 levels after checking 15 moves
-22:01:31.920 Removed piece 2 in 4 levels after checking 37 moves
-22:01:31.920 Removed piece 3 in 2 levels after checking 30 moves
-22:01:31.920 Removed piece 4 in 4 levels after checking 309 moves
-22:01:31.920 Removed piece 5 in 3 levels after checking 19 moves
-22:01:31.970 Removed piece 1 in 4 levels after checking 17 moves
-22:01:31.970 Removed piece 2 in 6 levels after checking 36 moves
-22:01:31.970 Removed piece 3 in 2 levels after checking 40 moves
-22:01:31.970 Removed piece 4 in 2 levels after checking 65 moves
-22:01:31.970 Removed piece 5 in 3 levels after checking 21 moves
-22:01:32.80 ***************Solutions found
-22:01:32.80 Fitting: 3168
-22:01:32.80 Not locked: 5
-22:01:32.80 After checking 50169 pieces
-22:01:32.80 Backtracking 3364 times
-22:01:32.80 And placing 11550 pieces
-22:01:32.80 ******************************Finished solving************************
+-1,0,0,1,5
+0,2,0,2,1,5
+0,0,41,1,6
+0,1,0,1,4
+-1,0,0,1,1
+0,0,1,1,1
+0,41,0,1,5
+0,1,0,1,4
+0,0,41,1,1
+0,0,41,1,4
+UNIQUENESS 4,2,0,4,1,0,1
+GENERATED 6,6,6,22,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEFEEE,ED ADE,EB  BE,EEEEEE,  FA  
+  FA  ,CCF CC,CC ADC,CB   C,CCCCCC,  FA  
+  FA  ,  FA  , D DD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-3,0,1,2
+0,0,-1,1,3
+0,41,0,1,3
+0,1,0,1,5
+0,0,1,2,2,6
+1,0,0,1,5
+0,0,-1,2,5,6
+0,1,0,1,2
+-41,0,0,1,2
+0,0,-1,1,1
+-1,0,0,1,5
+0,2,0,2,1,5
+0,0,41,1,6
+0,1,0,1,4
+-1,0,0,1,1
+0,0,1,1,1
+0,41,0,1,5
+0,1,0,1,4
+0,0,41,1,1
+0,0,41,1,4
+UNIQUENESS 4,2,0,4,1,0,1
+GENERATED 6,6,6,21,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED  DE,EB   E,EE EEE,  FA  
+  FA  ,CCCACC,CD   C,CBBC C,CCCCCC,  FA  
+  FA  ,  FA  , DDDD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,-1,0,1,4
+-3,0,0,1,5
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,2,2,6
+0,0,1,1,6
+0,-2,0,2,2,5
+0,0,-1,1,6
+41,0,0,1,6
+0,1,0,2,4,5
+2,0,0,2,4,5
+0,0,12,2,2,3
+0,0,1,1,3
+0,42,0,1,2
+0,0,41,1,3
+0,2,0,1,5
+2,0,0,1,5
+0,0,41,1,4
+0,0,41,1,5
+UNIQUENESS 4,4,0,4,1,0,1
+GENERATED 6,6,6,21,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED   E,EB  BE,EEEEEE,  FA  
+  FA  ,CCFACC,CDD CC,CB   C,CCCCCC,  FA  
+  FA  ,  FA  , DFDD , BB B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,-1,0,1,2
+-3,0,0,1,5
+0,1,0,1,1
+41,0,0,1,1
+2,0,0,1,5
+-1,0,0,2,2,3
+0,-2,0,1,2
+1,0,0,1,3
+0,0,-1,1,3
+0,41,0,1,3
+0,1,0,1,2
+2,0,0,2,4,6
+0,43,0,1,2
+0,0,1,1,4
+1,0,0,1,5
+0,-1,0,1,4
+41,0,0,1,6
+2,0,0,1,5
+0,42,0,1,4
+0,0,41,1,5
+UNIQUENESS 4,1,0,4,1,1,1
+GENERATED 6,6,6,21,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , D DD , BFBB ,  FA  ,  FA  
+  FA  ,EEFAEE,EDF  E,EBFBEE,EEEEEE,  FA  
+  FA  ,CCC CC,CD  DC,CB   C,CCCCCC,  FA  
+  FA  ,  FA  , D AD , BBAB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,1,0,1,4
+-3,0,0,1,3
+0,-1,0,1,1
+41,0,0,1,1
+1,0,0,1,3
+0,-1,0,1,2
+0,-1,0,1,4
+-1,0,0,1,5
+0,0,-41,1,4
+0,0,-1,1,2
+0,1,0,1,2
+2,0,0,1,3
+0,-1,0,1,2
+1,0,0,2,5,6
+0,0,-1,1,3
+0,41,0,1,3
+0,1,0,1,5
+41,0,0,1,6
+0,42,0,1,2
+0,0,41,1,5
+UNIQUENESS 4,2,0,4,1,0,1
+GENERATED 6,6,6,20,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE EEE,ED  DE,EB   E,EEEEEE,  FA  
+  FA  ,CCCACC,CD   C,CBBC C,CCCCCC,  FA  
+  FA  ,  FA  , DDDD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,-1,0,1,4
+-3,0,0,1,5
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,2,2,6
+0,0,1,1,6
+0,-2,0,2,2,5
+0,0,-1,1,6
+41,0,0,1,6
+0,-2,0,1,4
+0,0,1,1,3
+0,41,0,1,3
+-2,0,0,1,4
+0,0,-41,1,4
+0,1,0,1,5
+2,0,0,1,5
+0,0,41,1,5
+0,0,41,1,2
+UNIQUENESS 4,4,0,4,1,0,1
+GENERATED 6,6,6,20,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE EEE,E  DDE,EB  BE,EEEEEE,  FA  
+  FA  ,CCFACC,CC DDC,C   BC,CCCCCC,  FA  
+  FA  ,  FA  , D AD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-3,0,1,2
+0,0,-1,1,3
+0,41,0,1,3
+0,1,0,1,2
+0,0,-1,1,6
+1,0,0,2,2,5
+0,-1,0,2,1,4
+-41,0,0,1,6
+0,1,0,2,1,4
+1,0,0,2,2,5
+-1,0,0,1,1
+0,43,0,1,2
+0,0,1,1,4
+0,-1,0,1,4
+-41,0,0,1,1
+0,2,0,1,4
+0,0,41,1,5
+0,0,41,1,4
+UNIQUENESS 4,3,0,4,1,0,1
+GENERATED 6,6,6,20,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EE EEE,ED EDE,E   BE,EEEEEE,  FA  
+  FA  ,CCFACC,CD  CC,CB  BC,CCCCCC,  FA  
+  FA  ,  FA  , D DD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,0,1,1,6
+0,-3,0,1,2
+0,0,-1,1,3
+0,41,0,1,3
+0,3,0,1,2
+0,0,2,1,6
+1,0,0,2,4,5
+0,0,3,1,1
+0,-1,0,1,4
+1,0,0,1,4
+0,0,-41,1,4
+-1,0,0,1,5
+0,0,-3,1,6
+2,0,0,1,5
+0,0,-41,1,2
+-41,0,0,1,6
+0,0,1,1,5
+0,41,0,1,5
+0,0,41,1,1
+UNIQUENESS 4,1,0,4,1,1,1
+GENERATED 6,6,6,20,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED   E,EB  BE,EE EEE,  FA  
+  FA  ,CCCACC,CDDD C,CB C C,CCCCCC,  FA  
+  FA  ,  FA  , DF D , BB B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,-1,0,1,2
+-3,0,0,1,5
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,2,4,6
+-3,0,0,2,2,3
+0,0,-1,1,6
+0,1,0,1,6
+41,0,0,1,6
+1,0,0,2,2,3
+0,0,12,2,2,3
+0,0,1,1,3
+0,42,0,1,2
+0,0,41,1,3
+0,1,0,1,5
+2,0,0,1,5
+0,0,41,1,4
+0,0,41,1,5
+UNIQUENESS 4,4,0,4,1,0,1
+GENERATED 6,6,6,20,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED   E,EB  BE,EE EEE,  FA  
+  FA  ,CCCACC,CDDDDC,CB C C,CCCCCC,  FA  
+  FA  ,  FA  , DF D , BB B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,-1,0,1,2
+-3,0,0,1,5
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,2,4,6
+-3,0,0,2,2,3
+0,0,-1,1,6
+0,1,0,1,6
+41,0,0,1,6
+1,0,0,2,2,3
+0,0,12,2,2,3
+0,0,1,1,3
+0,42,0,1,2
+0,0,41,1,3
+0,1,0,1,5
+2,0,0,1,5
+0,0,41,1,4
+0,0,41,1,5
+UNIQUENESS 4,4,0,4,1,0,1
+GENERATED 6,6,6,20,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED  DE,EB   E,EEEEEE,  FA  
+  FA  ,CCCACC,CD   C,CBBC C,CCCCCC,  FA  
+  FA  ,  FA  , DDDD , BF B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,-1,0,1,4
+-3,0,0,1,5
+0,1,0,1,1
+41,0,0,1,1
+1,0,0,1,6
+0,1,0,2,2,6
+0,0,1,1,6
+0,-2,0,2,2,5
+0,0,-1,1,6
+41,0,0,1,6
+0,-2,0,1,4
+0,0,1,1,3
+0,41,0,1,3
+-3,0,0,1,4
+0,44,0,1,4
+0,1,0,1,5
+3,0,0,1,5
+0,42,0,1,2
+0,0,41,1,5
+UNIQUENESS 4,1,0,4,1,1,1
+GENERATED 6,6,6,20,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED EDE,EB E E,EE EEE,  FA  
+  FA  ,CCCCCC,CD A C,CB  CC,CCC CC,  FA  
+  FA  ,  FA  , DFAD , BFBB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+-1,0,0,1,3
+0,0,-3,1,6
+1,0,0,1,2
+0,0,41,1,2
+0,0,1,1,4
+1,0,0,2,4,5
+0,0,-3,2,1,3
+0,-1,0,1,4
+1,0,0,1,4
+0,0,41,1,4
+0,0,3,2,1,3
+-1,0,0,1,5
+0,0,3,1,6
+12,0,0,2,1,3
+0,1,0,1,1
+41,0,0,1,1
+0,0,41,1,3
+41,0,0,1,5
+0,0,41,1,6
+UNIQUENESS 4,1,0,4,1,1,1
+GENERATED 6,6,6,20,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,E   DE,EB  BE,EEEEEE,  FA  
+  FA  ,CCFACC,CC ADC,C   BC,CCCCCC,  FA  
+  FA  ,  FA  , DDAD , B BB ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,-1,0,1,2
+3,0,0,1,5
+0,1,0,1,6
+-41,0,0,1,6
+1,0,0,2,2,3
+-2,0,0,1,5
+0,-2,0,1,2
+-1,0,0,1,3
+0,0,-1,1,3
+0,41,0,1,3
+0,1,0,1,2
+2,0,0,2,2,5
+0,43,0,1,2
+0,0,1,1,4
+0,-1,0,1,4
+-41,0,0,1,1
+3,0,0,1,4
+0,42,0,1,4
+0,0,41,1,5
+UNIQUENESS 4,1,0,4,1,1,1
+GENERATED 6,6,6,20,0,0,0,0,0,0,0,0,0,0,0,0
+      ,      , DDDD , BBBB ,      ,      
+  FA  ,  FA  , DFAD , BFAB ,  FA  ,  FA  
+  FA  ,EEEEEE,ED   E,EB  BE,EEEEEE,  FA  
+  FA  ,CCFACC,CDDDCC,CB   C,CCCCCC,  FA  
+  FA  ,  FA  , DF D , BB B ,  FA  ,  FA  
+      ,      , DDDD , BBBB ,      ,      
+0,0,0,0
+0,-1,0,1,2
+-3,0,0,1,5
+0,1,0,1,1
+41,0,0,1,1
+3,0,0,1,5
+1,0,0,1,6
+0,-2,0,1,2
+0,0,-1,1,3
+0,41,0,1,3
+0,1,0,1,2
+2,0,0,2,4,6
+0,43,0,1,2
+0,0,1,1,4
+1,0,0,1,5
+0,-1,0,1,4
+41,0,0,1,6
+1,0,0,1,5
+0,42,0,1,4
+0,0,41,1,5
+UNIQUENESS 4,3,0,4,1,0,1

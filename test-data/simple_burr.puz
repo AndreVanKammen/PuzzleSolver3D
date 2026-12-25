@@ -1,0 +1,175 @@
+PIECE 7,3,1
+AAA AAA
+AA   AA
+AAAAAAA
+PIECE 7,3,1
+BBB BBB
+BB   BB
+BBBBBBB
+PIECE 7,3,1
+CCCCCCC
+CC   CC
+CCCCCCC
+RESULT 7,7,7
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,AAAAAAA,   A   ,       ,       
+  AAA  ,  AAA  ,  AAA  ,AAAAAAA,  AAA  ,  AAA  ,  AAA  
+       ,       ,   A   ,AAAAAAA,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+PLACEMENT 7,7,7
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+PLACEMENT 7,7,7
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+  BBB  ,  BBB  ,  BBB  ,  BBB  ,  BBB  ,  BBB  ,  BBB  
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+PLACEMENT 7,7,7
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,CCCCCCC,       ,       ,       
+       ,       ,       ,CCCCCCC,       ,       ,       
+       ,       ,       ,CCCCCCC,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+       ,       ,       ,       ,       ,       ,       
+OPTIONS 1,1,1,0
+ENGINEVERSION 3
+FINISHED
+STATS 1,4,19,2,9,100000,0,6
+SOLUTION 7,7,7,5,17,101,5,23,0,161
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,CCCCCCC,   A   ,       ,       
+  BBB  ,  BBB  ,  B B  ,CCB  CC,  BAB  ,  BBB  ,  BBB  
+       ,       ,   A   ,CCCCCCC,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+0,0,0,0
+0,0,1,1,2
+41,0,0,1,1
+0,0,41,1,2
+0,0,41,1,3
+CAMERAS 5
+0,0.6500,0.4500,18.1000,0.0000,0.0000,0.0000
+1,2.0580,0.5190,18.1000,-0.0590,0.0000,0.0000
+2,0.4870,0.5190,18.1000,0.0000,0.0000,-0.0590
+3,2.0580,0.5190,18.1000,-0.0590,0.0000,-1.0000
+4,2.0580,0.5190,18.1000,0.0000,0.0000,0.0000
+GENOPTIONS search_mode=sampled,outer_limits=1,require_connected=1,disassemble_only=1,notchable_only=0,max_notchable_combinations=262144,max_non_notchable_voxels=256,allow_empty=1,max_empty_voxels=32,min_piece_voxels=1,min_move_level=1,max_saved=100,max_sample_attempts=5000000,verify_unique=1,verify_unique_min_level=6,reject_easier_solutions=1,auto_refine_unique=1,deduplicate=1,diverse_moves_only=1,randomized=0,seed=35347885043713
+GENSTATS checked=4315802,pruned=684198,valid_connected=4315802,valid_disassemblable=1756059,unique_disassemblable=1756059,duplicates_skipped=1755953,uniqueness_checked=0,uniqueness_rejected=0,unique_verified=0,uniqueness_refined=0,best_level=2,best_split_pieces=1,best_moves=4,progress=100000,elapsed_ms=4664,is_sampled=1,is_hill_climb=0
+GENLEVELS 0,0,1756059,0,0,0,0,0,0,0,0,0,0,0,0,0
+GENHOLES 0,0,17785,518556,1219718,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+GENERATED 7,7,7,5
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,CCCACCC,   A   ,       ,       
+  BBB  ,  BBB  ,  B B  ,CCB BCC,  BAB  ,  BBB  ,  BBB  
+       ,       ,   A   ,CCCCCCC,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+0,0,0,0
+0,1,0,1,1
+0,0,-41,1,3
+0,41,0,1,1
+0,0,41,1,2
+GENERATED 7,7,7,5
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,CCCCCCC,   A   ,       ,       
+  BBB  ,  BBB  ,  B B  ,CCB BCC,  BAB  ,  BBB  ,  BBB  
+       ,       ,   A   ,CCCACCC,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+0,0,0,0
+0,-1,0,1,1
+0,0,-41,1,3
+0,42,0,1,1
+0,0,41,1,2
+GENERATED 7,7,7,5
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,CCCACCC,   A   ,       ,       
+  BBB  ,  BBB  ,  BAB  ,CCB BCC,  B B  ,  BBB  ,  BBB  
+       ,       ,   A   ,CCCCCCC,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+0,0,0,0
+0,1,0,1,1
+0,0,41,1,3
+0,41,0,1,1
+0,0,41,1,2
+GENERATED 7,7,7,5
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,CCCCCCC,   A   ,       ,       
+  BBB  ,  BBB  ,  BAB  ,CCB  CC,  BBB  ,  BBB  ,  BBB  
+       ,       ,   A   ,CCCCCCC,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+0,0,0,0
+0,0,-1,1,2
+41,0,0,1,1
+0,0,42,1,2
+0,0,41,1,3
+GENERATED 7,7,7,5
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,CCCCCCC,   A   ,       ,       
+  BBB  ,  BBB  ,  BAB  ,CCB BCC,  B B  ,  BBB  ,  BBB  
+       ,       ,   A   ,CCCACCC,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+0,0,0,0
+0,-1,0,1,1
+0,0,41,1,3
+0,42,0,1,1
+0,0,41,1,2
+GENERATED 7,7,7,5
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,CCCCCCC,   A   ,       ,       
+  BBB  ,  BBB  ,  BAB  ,CCB CCC,  BAB  ,  BBB  ,  BBB  
+       ,       ,   A   ,CCC CCC,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+0,0,0,0
+-1,0,0,1,3
+0,41,0,1,2
+41,0,0,1,1
+0,0,41,1,3
+GENERATED 7,7,7,5
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,CCCCCCC,   A   ,       ,       
+  BBB  ,  BBB  ,  BAB  ,CCC BCC,  BAB  ,  BBB  ,  BBB  
+       ,       ,   A   ,CCC CCC,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+0,0,0,0
+1,0,0,1,3
+0,41,0,1,2
+41,0,0,1,1
+0,0,41,1,3
+GENERATED 7,7,7,5
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,CCCCCCC,   A   ,       ,       
+  BBB  ,  BBB  ,  BBB  ,CC  BCC,  BAB  ,  BBB  ,  BBB  
+       ,       ,   A   ,CCCCCCC,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+       ,       ,   A   ,   A   ,   A   ,       ,       
+0,0,0,0
+0,0,1,1,2
+-41,0,0,1,1
+0,0,41,1,2
+0,0,41,1,3

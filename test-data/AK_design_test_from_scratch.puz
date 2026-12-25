@@ -1,0 +1,57 @@
+PIECE 6,6,6
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+RESULT 6,6,6
+  AA  ,  AA  ,AAAAAA,AAAAAA,  AA  ,  AA  
+  AA  ,  AA  ,AAAAAA,AAAAAA,  AA  ,  AA  
+AAAAAA,AAAAAA,AAAAAA,AAAAAA,AAAAAA,AAAAAA
+AAAAAA,AAAAAA,AAAAAA,AAAAAA,AAAAAA,AAAAAA
+  AA  ,  AA  ,AAAAAA,AAAAAA,  AA  ,  AA  
+  AA  ,  AA  ,AAAAAA,AAAAAA,  AA  ,  AA  
+PLACEMENT 6,6,6
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+AAAAAA,AAAAAA,AAAAAA,      ,      ,      
+AAAAAA,AAAAAA,AAAAAA,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+PLACEMENT 6,6,6
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+      ,      ,      ,BBBBBB,BBBBBB,BBBBBB
+      ,      ,      ,BBBBBB,BBBBBB,BBBBBB
+      ,      ,      ,      ,      ,      
+      ,      ,      ,      ,      ,      
+PLACEMENT 6,6,6
+      ,      ,      ,  CC  ,  CC  ,  CC  
+      ,      ,      ,  CC  ,  CC  ,  CC  
+      ,      ,      ,  CC  ,  CC  ,  CC  
+      ,      ,      ,  CC  ,  CC  ,  CC  
+      ,      ,      ,  CC  ,  CC  ,  CC  
+      ,      ,      ,  CC  ,  CC  ,  CC  
+PLACEMENT 6,6,6
+  DD  ,  DD  ,  DD  ,      ,      ,      
+  DD  ,  DD  ,  DD  ,      ,      ,      
+  DD  ,  DD  ,  DD  ,      ,      ,      
+  DD  ,  DD  ,  DD  ,      ,      ,      
+  DD  ,  DD  ,  DD  ,      ,      ,      
+  DD  ,  DD  ,  DD  ,      ,      ,      
+PLACEMENT 6,6,6
+      ,      ,EEE   ,EEE   ,      ,      
+      ,      ,EEE   ,EEE   ,      ,      
+      ,      ,EEE   ,EEE   ,      ,      
+      ,      ,EEE   ,EEE   ,      ,      
+      ,      ,EEE   ,EEE   ,      ,      
+      ,      ,EEE   ,EEE   ,      ,      
+PLACEMENT 6,6,6
+      ,      ,   FFF,   FFF,      ,      
+      ,      ,   FFF,   FFF,      ,      
+      ,      ,   FFF,   FFF,      ,      
+      ,      ,   FFF,   FFF,      ,      
+      ,      ,   FFF,   FFF,      ,      
+      ,      ,   FFF,   FFF,      ,      
+OPTIONS 1,1,1,0

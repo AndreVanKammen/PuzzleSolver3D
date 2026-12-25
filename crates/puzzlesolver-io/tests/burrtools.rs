@@ -156,6 +156,31 @@ fn imports_all_10_cube_examples_with_expected_reports() {
             .adapted()
             .any(|n| n.feature.contains("Immovable Cage")));
         verify_solution_placements_reconstruct_grid(&puz, "AlPackino");
+
+        // Importing without cage extraction keeps "Box" weight=2 cleanly (no omission note).
+        let (puz_nc, rep_nc) = import_burrtools_problem(
+            &doc,
+            &BurrToolsImportOptions {
+                cage_slot: None,
+                ..BurrToolsImportOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(puz_nc.piece_name(0), "Box");
+        assert_eq!(puz_nc.piece_weight(0), 2);
+        assert!(!rep_nc.omitted().any(|n| n.feature.contains("weight")));
+        let (bytes_nc, _) =
+            export_burrtools_with_report(&puz_nc, &BurrToolsExportOptions::default()).unwrap();
+        let doc_nc = parse_burrtools_bytes(&bytes_nc).unwrap();
+        let (reimp_nc, _) = import_burrtools_problem(
+            &doc_nc,
+            &BurrToolsImportOptions {
+                cage_slot: None,
+                ..BurrToolsImportOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(reimp_nc.piece_weight(0), 2);
     }
 
     // 2. BigMazeNCubes

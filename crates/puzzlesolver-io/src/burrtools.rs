@@ -1663,11 +1663,11 @@ pub fn import_burrtools_problem(
     let mut pieces = Vec::with_capacity(selected_slots.len());
     let mut piece_names = Vec::with_capacity(selected_slots.len());
     let mut piece_groups = Vec::with_capacity(selected_slots.len());
+    let mut piece_weights = Vec::with_capacity(selected_slots.len());
     let mut piece_min_offsets = Vec::with_capacity(selected_slots.len());
     let mut slot_to_ps_piece: Vec<Option<u8>> = vec![None; expanded_slots.len()];
 
     let mut pieces_with_plus = 0usize;
-    let mut weighted_shapes = 0usize;
     let mut piece_has_color = false;
 
     for (ps_idx, &slot_idx) in selected_slots.iter().enumerate() {
@@ -1716,18 +1716,9 @@ pub fn import_burrtools_problem(
             .unwrap_or(0)
             .min(u16::MAX as u32) as u16;
         piece_groups.push(grp);
+        piece_weights.push(shape.weight.max(1));
         piece_min_offsets.push(min_p);
         slot_to_ps_piece[slot_idx] = Some((ps_idx + 1) as u8);
-    }
-
-    for (sid, &used) in used_shape_ids.iter().enumerate() {
-        if !used {
-            continue;
-        }
-        let sh = &doc.shapes[sid];
-        if sh.weight != 1 && Some(sid) != cage_shape_id {
-            weighted_shapes += 1;
-        }
     }
 
     // 3. Build Puzzle struct.
@@ -1735,6 +1726,7 @@ pub fn import_burrtools_problem(
     puzzle.pieces = pieces;
     puzzle.piece_names = piece_names;
     puzzle.piece_groups = piece_groups;
+    puzzle.piece_weights = piece_weights;
     puzzle.result = result_grid;
     puzzle.edge = edge_grid;
     puzzle.cage = cage_grid;
@@ -1953,13 +1945,6 @@ pub fn import_burrtools_problem(
         report.push_omitted(
             format!("{unused_shapes} unused library shape(s)"),
             "Shapes not referenced by the selected problem were omitted.",
-        );
-    }
-
-    if weighted_shapes > 0 {
-        report.push_omitted(
-            format!("{weighted_shapes} piece weight(s)"),
-            "BurrTools piece weights (used to keep heavy parts stationary) are not supported in PuzzleSolver3D.",
         );
     }
 
@@ -2691,6 +2676,7 @@ pub fn export_burrtools_with_report(
     let mut canon_grids: Vec<VoxelGrid> = Vec::new();
     let mut canon_names: Vec<String> = Vec::new();
     let mut canon_groups: Vec<u16> = Vec::new();
+    let mut canon_weights: Vec<u32> = Vec::new();
     let mut group_counts: Vec<usize> = Vec::new();
     let mut ps_piece_group: Vec<Option<usize>> = vec![None; puzzle.pieces.len()];
     let mut empty_pieces = 0usize;
@@ -2705,11 +2691,13 @@ pub fn export_burrtools_with_report(
         total_piece_blocks += trimmed.count_nonzero();
         let pname = puzzle.piece_name(i).trim().to_string();
         let pgrp = puzzle.piece_group(i);
+        let pwt = puzzle.piece_weight(i);
 
         let group_idx = if options.deduplicate_pieces {
             canon_grids.iter().enumerate().position(|(gi, cg)| {
                 canon_names[gi] == pname
                     && canon_groups[gi] == pgrp
+                    && canon_weights[gi] == pwt
                     && same_shape_under_rotation(cg, &trimmed)
             })
         } else {
@@ -2741,13 +2729,14 @@ pub fn export_burrtools_with_report(
             shapes.push(BtVoxelShape {
                 dims: trimmed.max,
                 name: Some(bt_name),
-                weight: 1,
+                weight: pwt,
                 shape_type: 0,
                 voxels,
             });
             canon_grids.push(trimmed);
             canon_names.push(pname);
             canon_groups.push(pgrp);
+            canon_weights.push(pwt);
             group_counts.push(1);
             ps_piece_group[i] = Some(gi);
         }

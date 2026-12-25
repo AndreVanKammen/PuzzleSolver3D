@@ -133,6 +133,7 @@ struct EditorSnapshot {
     pieces: Vec<VoxelGrid>,
     piece_names: Vec<String>,
     piece_groups: Vec<u16>,
+    piece_weights: Vec<u32>,
     result: VoxelGrid,
     edge: VoxelGrid,
     edge_edited: bool,
@@ -1870,6 +1871,7 @@ impl PuzzleSolverApp {
             pieces: self.puzzle.pieces.clone(),
             piece_names: self.puzzle.piece_names.clone(),
             piece_groups: self.puzzle.piece_groups.clone(),
+            piece_weights: self.puzzle.piece_weights.clone(),
             result: self.puzzle.result.clone(),
             edge: self.puzzle.edge.clone(),
             edge_edited: self.puzzle.edge_edited,
@@ -1933,6 +1935,7 @@ impl PuzzleSolverApp {
         self.puzzle.pieces = snap.pieces;
         self.puzzle.piece_names = snap.piece_names;
         self.puzzle.piece_groups = snap.piece_groups;
+        self.puzzle.piece_weights = snap.piece_weights;
         self.puzzle.result = snap.result;
         self.puzzle.edge = snap.edge;
         self.puzzle.edge_edited = snap.edge_edited;
@@ -2281,6 +2284,7 @@ impl PuzzleSolverApp {
                 clone.force_color(new_color);
                 let orig_name = self.puzzle.piece_name(self.selected_piece).to_string();
                 let orig_grp = self.puzzle.piece_group(self.selected_piece);
+                let orig_wt = self.puzzle.piece_weight(self.selected_piece);
                 self.puzzle.pieces.push(clone);
                 let new_idx = self.puzzle.pieces.len() - 1;
                 if !orig_name.is_empty() {
@@ -2288,6 +2292,9 @@ impl PuzzleSolverApp {
                 }
                 if orig_grp != 0 {
                     self.puzzle.set_piece_group(new_idx, orig_grp);
+                }
+                if orig_wt != 1 {
+                    self.puzzle.set_piece_weight(new_idx, orig_wt);
                 }
                 self.selected_piece = new_idx;
             }
@@ -2308,6 +2315,9 @@ impl PuzzleSolverApp {
                 }
                 if self.selected_piece < self.puzzle.piece_groups.len() {
                     self.puzzle.piece_groups.remove(self.selected_piece);
+                }
+                if self.selected_piece < self.puzzle.piece_weights.len() {
+                    self.puzzle.piece_weights.remove(self.selected_piece);
                 }
                 self.puzzle.sync_piece_metadata();
                 for (i, p) in self.puzzle.pieces.iter_mut().enumerate() {
@@ -2421,11 +2431,12 @@ impl PuzzleSolverApp {
         if idx < self.puzzle.pieces.len() {
             let mut name_buf = self.puzzle.piece_name(idx).to_string();
             let mut grp_val = self.puzzle.piece_group(idx);
+            let mut wt_val = self.puzzle.piece_weight(idx);
             ui.horizontal(|ui| {
                 ui.label("Name:");
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut name_buf)
-                        .desired_width(96.0)
+                        .desired_width(72.0)
                         .hint_text("Optional"),
                 );
                 if resp.changed() {
@@ -2438,7 +2449,7 @@ impl PuzzleSolverApp {
                     format!("G{grp_val}")
                 };
                 egui::ComboBox::from_id_salt("piece_disasm_group")
-                    .width(44.0)
+                    .width(42.0)
                     .selected_text(grp_text)
                     .show_ui(ui, |ui| {
                         if ui.selectable_value(&mut grp_val, 0, "–").changed() {
@@ -2453,6 +2464,13 @@ impl PuzzleSolverApp {
                             }
                         }
                     });
+                ui.label("Wt:");
+                if ui
+                    .add(egui::DragValue::new(&mut wt_val).range(1..=100))
+                    .changed()
+                {
+                    self.puzzle.set_piece_weight(idx, wt_val);
+                }
             });
             ui.add_space(2.0);
         }

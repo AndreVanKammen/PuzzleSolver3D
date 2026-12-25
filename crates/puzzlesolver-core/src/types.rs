@@ -931,6 +931,8 @@ pub struct Puzzle {
     pub piece_names: Vec<String>,
     /// Optional disassembly group IDs per 0-based piece index (`0` = independent; serialized as `PIECEGROUP` in `.puz`).
     pub piece_groups: Vec<u16>,
+    /// Optional piece weights per 0-based piece index (`1` = default; heavier pieces stay stationary during disassembly).
+    pub piece_weights: Vec<u32>,
     pub result: VoxelGrid,
     pub edge: VoxelGrid,
     pub edge_edited: bool,
@@ -972,6 +974,7 @@ impl Puzzle {
             pieces: Vec::new(),
             piece_names: Vec::new(),
             piece_groups: Vec::new(),
+            piece_weights: Vec::new(),
             result: VoxelGrid::default(),
             edge: VoxelGrid::default(),
             edge_edited: false,
@@ -1028,10 +1031,26 @@ impl Puzzle {
         self.piece_groups[idx] = group;
     }
 
+    pub fn piece_weight(&self, idx: usize) -> u32 {
+        self.piece_weights
+            .get(idx)
+            .copied()
+            .filter(|&w| w > 0)
+            .unwrap_or(1)
+    }
+
+    pub fn set_piece_weight(&mut self, idx: usize, weight: u32) {
+        if self.piece_weights.len() <= idx {
+            self.piece_weights.resize(idx + 1, 1);
+        }
+        self.piece_weights[idx] = weight.max(1);
+    }
+
     pub fn sync_piece_metadata(&mut self) {
         let len = self.pieces.len();
         self.piece_names.truncate(len);
         self.piece_groups.truncate(len);
+        self.piece_weights.truncate(len);
     }
 
     pub fn ensure_edge_grid(&mut self) {

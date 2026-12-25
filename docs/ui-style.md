@@ -28,9 +28,11 @@ Compact conventions for keeping PuzzleSolver3D consistent across desktop and mob
 - **Mobile:** Render a clickable `(i)` icon at the **beginning (left)** of each option line using `icons::info_icon`, `icons::checkbox_row_info`, or `icons::full_slider_info`. It opens a tap-to-toggle `egui::Popup` (`CloseOnClickOutside`) without toggling the row's checkbox.
 - Write tooltips in plain, beginner-friendly language so woodworkers understand terms without solver jargon.
 
-## 6. Status Banners & Non-Blocking Warnings
-- **Info** (blue): fill `(24, 48, 62)`, stroke `(56, 128, 164)`, text `(198, 232, 248)`.
-- **Warning** (amber): fill `(64, 52, 24)`, stroke `(194, 152, 62)`, text `(255, 228, 168)`.
-- **Error** (red): fill `(72, 28, 30)`, stroke `(190, 76, 76)`, text `(255, 198, 198)`.
-- **Success** (green): fill `(24, 58, 42)`, stroke `(68, 168, 112)`, text `(198, 248, 218)`.
+## 6. Themes, Status Banners & Non-Blocking Warnings
+- PuzzleSolver3D supports **Dark**, **Light**, and **Auto (System)** themes configured via `theme::configure_egui_styles(ctx)` and semantic colors from `theme::UiPalette::from_ui(ui)`. Never hardcode dark-only `Color32` RGB values in panels, custom widgets, or dialogs.
+- Status banners use `pal.banner_info`, `pal.banner_warn`, `pal.banner_error`, `pal.banner_success`, and `pal.banner_neutral` (dark mode keeps the classic palette below; light mode uses soft tinted fills with rich borders and dark readable text):
+  - **Info** (blue, dark): fill `(24, 48, 62)`, stroke `(56, 128, 164)`, text `(198, 232, 248)`.
+  - **Warning** (amber, dark): fill `(64, 52, 24)`, stroke `(194, 152, 62)`, text `(255, 228, 168)`.
+  - **Error** (red, dark): fill `(72, 28, 30)`, stroke `(190, 76, 76)`, text `(255, 198, 198)`.
+  - **Success** (green, dark): fill `(24, 58, 42)`, stroke `(68, 168, 112)`, text `(198, 248, 218)`.
 - Workload warnings must be non-blocking when generation can be stopped anytime (no "Continue anyway" gate; offer quick alternatives like `Use Hill-climb` + `Dismiss`).

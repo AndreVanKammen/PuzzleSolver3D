@@ -852,6 +852,41 @@ impl Default for SolveOptions {
     }
 }
 
+/// Summary of why assemblies failed to disassemble during a solve run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DisassemblyDiagnostics {
+    /// Assemblies where no piece/subset could slide even 1 voxel in any direction.
+    pub immediately_locked: u64,
+    /// Assemblies where pieces could slide internally, but 0 pieces separated.
+    pub locked_with_zero_removed: u64,
+    /// Assemblies where 1+ pieces separated before the remaining sub-assembly locked.
+    pub partially_locked: u64,
+    /// Maximum number of pieces separated before locking across failed assemblies.
+    pub best_removed_count: u8,
+    /// Bitmask of 0-based pieces that remained locked in that best partial attempt.
+    pub best_locked_mask: u32,
+    /// True if the immovable cage was still active when the best attempt locked.
+    pub best_locked_with_cage: bool,
+}
+
+impl DisassemblyDiagnostics {
+    pub fn merge(&mut self, other: Self) {
+        self.immediately_locked += other.immediately_locked;
+        self.locked_with_zero_removed += other.locked_with_zero_removed;
+        self.partially_locked += other.partially_locked;
+        if other.best_removed_count > self.best_removed_count
+            || (other.best_removed_count == 0
+                && self.best_removed_count == 0
+                && self.best_locked_mask == 0
+                && other.best_locked_mask != 0)
+        {
+            self.best_removed_count = other.best_removed_count;
+            self.best_locked_mask = other.best_locked_mask;
+            self.best_locked_with_cage = other.best_locked_with_cage;
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PuzzleStats {
     pub solutions_disassembled: i64,
@@ -866,6 +901,7 @@ pub struct PuzzleStats {
     pub msecs_elapsed: u64,
     pub total_piece_moved: u64,
     pub total_puzzle_move_check: u64,
+    pub disasm_diag: DisassemblyDiagnostics,
 }
 
 impl Default for PuzzleStats {
@@ -883,6 +919,7 @@ impl Default for PuzzleStats {
             msecs_elapsed: 0,
             total_piece_moved: 0,
             total_puzzle_move_check: 0,
+            disasm_diag: DisassemblyDiagnostics::default(),
         }
     }
 }

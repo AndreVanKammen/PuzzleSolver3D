@@ -373,6 +373,37 @@ fn export_uncompressed_xml_and_roundtrip_burrtools_files() {
 }
 
 #[test]
+fn cube_in_cage_disassembly_reports_partial_interlocked_group() {
+    let doc = parse_burrtools_file(bt_dir().join("CubeInCage.xmpuzzle")).unwrap();
+    let (puz, _) =
+        import_burrtools_problem(&doc, &BurrToolsImportOptions::default_for_problem(&doc, 0))
+            .unwrap();
+    let report = puzzlesolver_core::solve_puzzle(&puz).expect("solve CubeInCage");
+    assert!(
+        report.stats.solutions_assembled > 0,
+        "expected CubeInCage assemblies > 0"
+    );
+    assert_eq!(
+        report.stats.solutions_disassembled, 0,
+        "expected 0 fully disassembled solutions without group support"
+    );
+    let diag = report.stats.disasm_diag;
+    assert!(
+        diag.partially_locked > 0,
+        "expected partially_locked > 0, got {diag:?}"
+    );
+    assert_eq!(
+        diag.best_removed_count, 3,
+        "expected 3 inner pieces removed before the 3 frame pieces lock, got {diag:?}"
+    );
+    assert_eq!(
+        diag.best_locked_mask.count_ones(),
+        3,
+        "expected 3 locked frame pieces remaining, got {diag:?}"
+    );
+}
+
+#[test]
 fn export_cage_and_omitted_features_report() {
     let mut puz = parse_puz_file(puz_dir().join("1pbb.puz")).unwrap();
 

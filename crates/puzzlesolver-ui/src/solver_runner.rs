@@ -32,6 +32,7 @@ struct DisasmDone {
     shifts: Option<Vec<puzzlesolver_core::ShiftEntry>>,
     move_check: u64,
     moved: u64,
+    disasm_diag: puzzlesolver_core::DisassemblyDiagnostics,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -194,6 +195,7 @@ impl SolverRunner {
                                     shifts,
                                     move_check: local_stats.total_puzzle_move_check,
                                     moved: local_stats.total_piece_moved,
+                                    disasm_diag: local_stats.disasm_diag,
                                 })
                                 .is_err()
                             {
@@ -228,6 +230,7 @@ impl SolverRunner {
                             *in_flight = in_flight.saturating_sub(1);
                             *agg_move_check += done.move_check;
                             *agg_moved += done.moved;
+                            stats.disasm_diag.merge(done.disasm_diag);
                             if let Some(shifts) = done.shifts {
                                 collector.record(done.grid, done.placements, shifts, stats);
                             }
@@ -309,6 +312,7 @@ impl SolverRunner {
                                 in_flight = in_flight.saturating_sub(1);
                                 agg_move_check += done.move_check;
                                 agg_moved += done.moved;
+                                solver.stats.disasm_diag.merge(done.disasm_diag);
                                 if let Some(shifts) = done.shifts {
                                     collector.record(
                                         done.grid,
@@ -350,6 +354,7 @@ impl SolverRunner {
                         in_flight = in_flight.saturating_sub(1);
                         agg_move_check += done.move_check;
                         agg_moved += done.moved;
+                        solver.stats.disasm_diag.merge(done.disasm_diag);
                         if let Some(shifts) = done.shifts {
                             collector.record(
                                 done.grid,

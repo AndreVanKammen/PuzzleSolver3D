@@ -1,0 +1,491 @@
+use eframe::egui::{self, Color32, RichText};
+use puzzlesolver_core::Puzzle;
+use puzzlesolver_io::{
+    export_burrtools_with_report, grid_type_name, import_burrtools_problem, parse_burrtools_bytes,
+    BurrToolsDocument, BurrToolsError, BurrToolsExportOptions, BurrToolsImportOptions,
+    CompatibilityKind, ConversionReport, RangeImportMode,
+};
+
+fn suggested_stem(file_name: &str) -> String {
+    let lower = file_name.to_ascii_lowercase();
+    for ext in [".xmpuzzle", ".xml", ".puz", ".puzzle", ".puzzel"] {
+        if lower.ends_with(ext) && file_name.len() > ext.len() {
+            return file_name[..file_name.len() - ext.len()].to_string();
+        }
+    }
+    if file_name.is_empty() {
+        "puzzle".to_string()
+    } else {
+        file_name.to_string()
+    }
+}
+
+fn render_compatibility_report(ui: &mut egui::Ui, report: &ConversionReport, id_salt: &str) {
+    ui.separator();
+    ui.label(RichText::new("Compatibility Report").strong());
+
+    for line in &report.summary {
+        ui.label(line);
+    }
+
+    let adapted: Vec<_> = report
+        .notes
+        .iter()
+        .filter(|n| n.kind == CompatibilityKind::Adapted)
+        .collect();
+    let omitted: Vec<_> = report
+        .notes
+        .iter()
+        .filter(|n| n.kind == CompatibilityKind::Omitted)
+        .collect();
+
+    egui::ScrollArea::vertical()
+        .id_salt(id_salt)
+        .max_height(220.0)
+        .show(ui, |ui| {
+            if !adapted.is_empty() {
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(format!("Adapted ({})", adapted.len()))
+                        .strong()
+                        .color(Color32::from_rgb(100, 175, 255)),
+                );
+                for note in &adapted {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!("• {}:", note.feature))
+                                .strong()
+                                .color(Color32::from_rgb(130, 190, 255)),
+                        );
+                        ui.label(&note.detail);
+                    });
+                }
+            }
+
+            ui.add_space(6.0);
+            if omitted.is_empty() {
+                ui.label(
+                    RichText::new("✓ All features supported — nothing omitted.")
+                        .strong()
+                        .color(Color32::from_rgb(90, 200, 120)),
+                );
+            } else {
+                ui.label(
+                    RichText::new(format!("Omitted ({})", omitted.len()))
+                        .strong()
+                        .color(Color32::from_rgb(245, 170, 70)),
+                );
+                for note in &omitted {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(format!("• {}:", note.feature))
+                                .strong()
+                                .color(Color32::from_rgb(245, 190, 95)),
+                        );
+                        ui.label(&note.detail);
+                    });
+                }
+            }
+        });
+}
+
+pub enum ImportDialogAction {
+    None,
+    Cancel,
+    Confirm {
+        puzzle: Box<Puzzle>,
+        suggested_name: String,
+        report_summary: String,
+    },
+}
+
+pub struct BurrToolsImportDialog {
+    pub file_name: String,
+    parsed: Result<BurrToolsDocument, BurrToolsError>,
+    options: BurrToolsImportOptions,
+    preview: Option<Result<(Puzzle, ConversionReport), BurrToolsError>>,
+    sol_num_1based: usize,
+}
+
+impl BurrToolsImportDialog {
+    pub fn from_bytes(file_name: String, bytes: &[u8]) -> Self {
+        let parsed = parse_burrtools_bytes(bytes);
+        let options = match &parsed {
+            Ok(doc) => BurrToolsImportOptions::default_for_problem(doc, 0),
+            Err(_) => BurrToolsImportOptions::default(),
+        };
+        let sol_num_1based = match options.range_mode {
+            RangeImportMode::FromSolution(i) => i + 1,
+            RangeImportMode::FixedCounts => 1,
+        };
+        let mut dlg = Self {
+            file_name,
+            parsed,
+            options,
+            preview: None,
+            sol_num_1based,
+        };
+        dlg.refresh_preview();
+        dlg
+    }
+
+    fn refresh_preview(&mut self) {
+        self.preview = match &self.parsed {
+            Ok(doc) => Some(import_burrtools_problem(doc, &self.options)),
+            Err(_) => None,
+        };
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context) -> ImportDialogAction {
+        let mut open = true;
+        let mut action = ImportDialogAction::None;
+
+        egui::Window::new("Import BurrTools (.xmpuzzle)")
+            .open(&mut open)
+            .collapsible(false)
+            .default_size([520.0, 440.0])
+            .min_width(340.0)
+            .show(ctx, |ui| {
+                ui.label(RichText::new(format!("File: {}", self.file_name)).strong());
+                ui.add_space(4.0);
+
+                let doc = match &self.parsed {
+                    Ok(doc) => doc,
+                    Err(err) => {
+                        ui.colored_label(Color32::from_rgb(240, 100, 90), format!("{err}"));
+                        ui.add_space(8.0);
+                        if ui.button("Close").clicked() {
+                            action = ImportDialogAction::Cancel;
+                        }
+                        return;
+                    }
+                };
+
+                if doc.grid_type != 0 {
+                    ui.colored_label(
+                        Color32::from_rgb(240, 100, 90),
+                        format!(
+                            "Unsupported grid type {} ({}). PuzzleSolver3D only supports Brick / Cube grids (type 0).",
+                            doc.grid_type,
+                            grid_type_name(doc.grid_type)
+                        ),
+                    );
+                    ui.add_space(8.0);
+                    if ui.button("Close").clicked() {
+                        action = ImportDialogAction::Cancel;
+                    }
+                    return;
+                }
+
+                if doc.problems.is_empty() {
+                    ui.colored_label(
+                        Color32::from_rgb(240, 100, 90),
+                        "This BurrTools file contains no <problem> definitions.",
+                    );
+                    ui.add_space(8.0);
+                    if ui.button("Close").clicked() {
+                        action = ImportDialogAction::Cancel;
+                    }
+                    return;
+                }
+
+                let mut changed = false;
+
+                if doc.problems.len() > 1 {
+                    ui.horizontal(|ui| {
+                        ui.label("Problem:");
+                        let current_label = problem_label(&doc.problems[self.options.problem_index], self.options.problem_index);
+                        egui::ComboBox::from_id_salt("bt_import_problem")
+                            .selected_text(current_label)
+                            .show_ui(ui, |ui| {
+                                for (i, p) in doc.problems.iter().enumerate() {
+                                    let label = problem_label(p, i);
+                                    if ui
+                                        .selectable_value(&mut self.options.problem_index, i, label)
+                                        .changed()
+                                    {
+                                        self.options = BurrToolsImportOptions::default_for_problem(doc, i);
+                                        self.sol_num_1based = match self.options.range_mode {
+                                            RangeImportMode::FromSolution(idx) => idx + 1,
+                                            RangeImportMode::FixedCounts => 1,
+                                        };
+                                        changed = true;
+                                    }
+                                }
+                            });
+                    });
+                } else {
+                    let lbl = problem_label(&doc.problems[0], 0);
+                    ui.label(format!("Problem: {lbl}"));
+                }
+
+                let prob = &doc.problems[self.options.problem_index];
+
+                if prob.has_variable_ranges() {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Variable piece ranges detected:").strong());
+                    let mut use_sol = matches!(self.options.range_mode, RangeImportMode::FromSolution(_));
+                    if !prob.solutions.is_empty() {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .radio_value(&mut use_sol, true, "Pieces from Solution #")
+                                .changed()
+                            {
+                                let idx = self.sol_num_1based.clamp(1, prob.solutions.len()) - 1;
+                                self.options.range_mode = RangeImportMode::FromSolution(idx);
+                                changed = true;
+                            }
+                            let max_sol = prob.solutions.len();
+                            if ui
+                                .add_enabled(
+                                    use_sol,
+                                    egui::DragValue::new(&mut self.sol_num_1based)
+                                        .range(1..=max_sol),
+                                )
+                                .changed()
+                            {
+                                let idx = self.sol_num_1based.clamp(1, max_sol) - 1;
+                                self.options.range_mode = RangeImportMode::FromSolution(idx);
+                                changed = true;
+                            }
+                            ui.weak(format!("of {max_sol}"));
+                        });
+                    }
+                    if ui
+                        .radio_value(&mut use_sol, false, "Fixed shape counts (max 32 pieces)")
+                        .changed()
+                    {
+                        self.options.range_mode = RangeImportMode::FixedCounts;
+                        changed = true;
+                    }
+                }
+
+                if !prob.solutions.is_empty()
+                    && ui
+                        .checkbox(
+                            &mut self.options.include_solutions,
+                            format!("Import solutions ({})", prob.solutions.len()),
+                        )
+                        .changed()
+                {
+                    changed = true;
+                }
+
+                if changed {
+                    self.refresh_preview();
+                }
+
+                let mut can_import = false;
+                if let Some(ref preview) = self.preview {
+                    match preview {
+                        Ok((_, report)) => {
+                            can_import = true;
+                            render_compatibility_report(ui, report, "bt_import_report_scroll");
+                        }
+                        Err(err) => {
+                            ui.separator();
+                            ui.colored_label(Color32::from_rgb(240, 100, 90), format!("{err}"));
+                        }
+                    }
+                }
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        action = ImportDialogAction::Cancel;
+                    }
+                    if ui
+                        .add_enabled(can_import, egui::Button::new("Import"))
+                        .clicked()
+                    {
+                        if let Some(Ok((puzzle, report))) = self.preview.take() {
+                            let stem = suggested_stem(&self.file_name);
+                            let omitted = report.omitted().count();
+                            let report_summary = if omitted > 0 {
+                                format!(
+                                    "Imported {} ({} pieces, {} solutions; {omitted} feature(s) omitted)",
+                                    self.file_name,
+                                    puzzle.pieces.len(),
+                                    puzzle.solutions.len()
+                                )
+                            } else {
+                                format!(
+                                    "Imported {} ({} pieces, {} solutions)",
+                                    self.file_name,
+                                    puzzle.pieces.len(),
+                                    puzzle.solutions.len()
+                                )
+                            };
+                            action = ImportDialogAction::Confirm {
+                                puzzle: Box::new(puzzle),
+                                suggested_name: format!("{stem}.puz"),
+                                report_summary,
+                            };
+                        }
+                    }
+                });
+            });
+
+        if !open && matches!(action, ImportDialogAction::None) {
+            action = ImportDialogAction::Cancel;
+        }
+        action
+    }
+}
+
+fn problem_label(prob: &puzzlesolver_io::BtProblem, idx: usize) -> String {
+    let base = prob
+        .name
+        .as_deref()
+        .filter(|n| !n.trim().is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| format!("Problem {}", idx + 1));
+    if prob.solutions.is_empty() {
+        base
+    } else {
+        format!("{base} ({} sol)", prob.solutions.len())
+    }
+}
+
+pub enum ExportDialogAction {
+    None,
+    Cancel,
+    Confirm {
+        default_name: String,
+        bytes: Vec<u8>,
+    },
+}
+
+pub struct BurrToolsExportDialog {
+    pub default_file_name: String,
+    puzzle_snapshot: Puzzle,
+    options: BurrToolsExportOptions,
+    preview: Result<(Vec<u8>, ConversionReport), BurrToolsError>,
+}
+
+impl BurrToolsExportDialog {
+    pub fn new(puzzle_name: &str, puzzle_snapshot: Puzzle) -> Self {
+        let stem = suggested_stem(puzzle_name);
+        let options = BurrToolsExportOptions {
+            problem_name: stem.clone(),
+            ..BurrToolsExportOptions::default()
+        };
+        let preview = export_burrtools_with_report(&puzzle_snapshot, &options);
+        Self {
+            default_file_name: format!("{stem}.xmpuzzle"),
+            puzzle_snapshot,
+            options,
+            preview,
+        }
+    }
+
+    fn refresh_preview(&mut self) {
+        self.preview = export_burrtools_with_report(&self.puzzle_snapshot, &self.options);
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context) -> ExportDialogAction {
+        let mut open = true;
+        let mut action = ExportDialogAction::None;
+
+        egui::Window::new("Export BurrTools (.xmpuzzle)")
+            .open(&mut open)
+            .collapsible(false)
+            .default_size([520.0, 440.0])
+            .min_width(340.0)
+            .show(ctx, |ui| {
+                ui.label(RichText::new(format!("Target: {}", self.default_file_name)).strong());
+                ui.add_space(4.0);
+
+                let mut changed = false;
+                if ui
+                    .checkbox(
+                        &mut self.options.compress,
+                        "Compress with gzip (standard .xmpuzzle)",
+                    )
+                    .changed()
+                {
+                    let stem = suggested_stem(&self.default_file_name);
+                    self.default_file_name = if self.options.compress {
+                        format!("{stem}.xmpuzzle")
+                    } else {
+                        format!("{stem}.xml")
+                    };
+                    changed = true;
+                }
+
+                let sol_count = self.puzzle_snapshot.solutions.len();
+                if sol_count > 0 {
+                    if ui
+                        .checkbox(
+                            &mut self.options.include_solutions,
+                            format!("Include solutions ({sol_count})"),
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    if ui
+                        .add_enabled(
+                            self.options.include_solutions,
+                            egui::Checkbox::new(
+                                &mut self.options.include_disassembly,
+                                "Include disassembly move trees",
+                            ),
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                }
+
+                if ui
+                    .checkbox(
+                        &mut self.options.deduplicate_pieces,
+                        "Deduplicate identical piece shapes",
+                    )
+                    .changed()
+                {
+                    changed = true;
+                }
+
+                if changed {
+                    self.refresh_preview();
+                }
+
+                let mut can_export = false;
+                match &self.preview {
+                    Ok((_, report)) => {
+                        can_export = true;
+                        render_compatibility_report(ui, report, "bt_export_report_scroll");
+                    }
+                    Err(err) => {
+                        ui.separator();
+                        ui.colored_label(Color32::from_rgb(240, 100, 90), format!("{err}"));
+                    }
+                }
+
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        action = ExportDialogAction::Cancel;
+                    }
+                    if ui
+                        .add_enabled(can_export, egui::Button::new("Export…"))
+                        .clicked()
+                    {
+                        if let Ok((bytes, _)) = &self.preview {
+                            action = ExportDialogAction::Confirm {
+                                default_name: self.default_file_name.clone(),
+                                bytes: bytes.clone(),
+                            };
+                        }
+                    }
+                });
+            });
+
+        if !open && matches!(action, ExportDialogAction::None) {
+            action = ExportDialogAction::Cancel;
+        }
+        action
+    }
+}

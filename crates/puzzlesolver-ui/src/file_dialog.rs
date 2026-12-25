@@ -14,6 +14,13 @@ pub enum FileEvent {
         name: String,
         path: Option<PathBuf>,
     },
+    BurrToolsOpened {
+        name: String,
+        bytes: Vec<u8>,
+    },
+    BurrToolsExported {
+        name: String,
+    },
     Error(String),
 }
 
@@ -35,6 +42,14 @@ impl FileDialogBridge {
             path: None,
             bytes,
         });
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn push_burrtools_opened(&self, name: String, bytes: Vec<u8>) {
+        self.inbox
+            .lock()
+            .unwrap()
+            .push(FileEvent::BurrToolsOpened { name, bytes });
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -181,6 +196,127 @@ impl FileDialogBridge {
                                 .lock()
                                 .unwrap()
                                 .push(FileEvent::Error(format!("Failed to save {name}: {e}")));
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+            });
+        }
+    }
+
+    pub fn open_burrtools(&self, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let inbox = self.inbox.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("BurrTools files", &["xmpuzzle", "xml"])
+                    .pick_file()
+                {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| path.display().to_string());
+                    match std::fs::read(&path) {
+                        Ok(bytes) => {
+                            inbox
+                                .lock()
+                                .unwrap()
+                                .push(FileEvent::BurrToolsOpened { name, bytes });
+                        }
+                        Err(e) => {
+                            inbox
+                                .lock()
+                                .unwrap()
+                                .push(FileEvent::Error(format!("Failed to read {name}: {e}")));
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+            });
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            let inbox = self.inbox.clone();
+            let ctx = ctx.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                if let Some(handle) = rfd::AsyncFileDialog::new()
+                    .add_filter("BurrTools files", &["xmpuzzle", "xml"])
+                    .pick_file()
+                    .await
+                {
+                    let name = handle.file_name();
+                    let bytes = handle.read().await;
+                    inbox
+                        .lock()
+                        .unwrap()
+                        .push(FileEvent::BurrToolsOpened { name, bytes });
+                    ctx.request_repaint();
+                }
+            });
+        }
+    }
+
+    pub fn save_burrtools(&self, ctx: &egui::Context, default_name: String, bytes: Vec<u8>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let inbox = self.inbox.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_file_name(&default_name)
+                    .add_filter("BurrTools files", &["xmpuzzle", "xml"])
+                    .save_file()
+                {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| path.display().to_string());
+                    match std::fs::write(&path, &bytes) {
+                        Ok(()) => {
+                            inbox
+                                .lock()
+                                .unwrap()
+                                .push(FileEvent::BurrToolsExported { name });
+                        }
+                        Err(e) => {
+                            inbox
+                                .lock()
+                                .unwrap()
+                                .push(FileEvent::Error(format!("Failed to export {name}: {e}")));
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+            });
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            let inbox = self.inbox.clone();
+            let ctx = ctx.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                if let Some(handle) = rfd::AsyncFileDialog::new()
+                    .set_file_name(&default_name)
+                    .add_filter("BurrTools files", &["xmpuzzle", "xml"])
+                    .save_file()
+                    .await
+                {
+                    let name = handle.file_name();
+                    match handle.write(&bytes).await {
+                        Ok(()) => {
+                            inbox
+                                .lock()
+                                .unwrap()
+                                .push(FileEvent::BurrToolsExported { name });
+                        }
+                        Err(e) => {
+                            inbox
+                                .lock()
+                                .unwrap()
+                                .push(FileEvent::Error(format!("Failed to export {name}: {e}")));
                         }
                     }
                     ctx.request_repaint();

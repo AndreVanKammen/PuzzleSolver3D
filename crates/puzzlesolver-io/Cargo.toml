@@ -6,3 +6,5 @@ license.workspace = true
 
 [dependencies]
 puzzlesolver-core = { path = "../puzzlesolver-core" }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+quick-xml = "0.41"

@@ -12,6 +12,8 @@ use three_d::{
     PhysicalMaterial, Quat, Rad, RenderStates, RenderTarget, Rotation3, ScissorBox, Srgba,
     Texture2DRef, TextureData, Vec2 as TdVec2, Vec3, Viewport, WriteMask,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use three_d::{DepthTexture2D, Texture2D};
 
 use crate::palette::{piece_color, CAGE_COLOR};
 use crate::samples::WOOD_TEXTURES;
@@ -482,6 +484,104 @@ impl ThreeDRenderer {
                 gl.disable(glow::SCISSOR_TEST);
             }
         }
+    }
+
+    /// Render a single frame offscreen at exact `(width, height)` and return top-to-bottom RGBA bytes.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn render_to_rgba(
+        &mut self,
+        gl: &glow::Context,
+        width: u32,
+        height: u32,
+        scene: &RenderSceneData,
+        cam_state: &OrbitCamera,
+    ) -> Vec<u8> {
+        let width = width.max(16);
+        let height = height.max(16);
+        let (prev_depth_test, prev_cull_face, prev_blend, prev_scissor_test) = unsafe {
+            let dt = gl.is_enabled(glow::DEPTH_TEST);
+            let cf = gl.is_enabled(glow::CULL_FACE);
+            let bl = gl.is_enabled(glow::BLEND);
+            let st = gl.is_enabled(glow::SCISSOR_TEST);
+            gl.front_face(glow::CCW);
+            gl.depth_mask(true);
+            gl.color_mask(true, true, true, true);
+            (dt, cf, bl, st)
+        };
+
+        let color_tex = Texture2D::new_empty::<[u8; 4]>(
+            &self.context,
+            width,
+            height,
+            three_d::Interpolation::Linear,
+            three_d::Interpolation::Linear,
+            None,
+            three_d::Wrapping::ClampToEdge,
+            three_d::Wrapping::ClampToEdge,
+        );
+        let depth_tex = DepthTexture2D::new::<f32>(
+            &self.context,
+            width,
+            height,
+            three_d::Wrapping::ClampToEdge,
+            three_d::Wrapping::ClampToEdge,
+        );
+        let target = RenderTarget::new(color_tex.as_color_target(None), depth_tex.as_depth_target());
+        let viewport = Viewport::new_at_origo(width, height);
+        let scissor = ScissorBox::new_at_origo(width, height);
+        let camera = Camera::new_perspective(
+            viewport,
+            cam_state.position(),
+            cam_state.target,
+            cam_state.up(),
+            degrees(CAMERA_FOV_DEG),
+            0.1,
+            500.0,
+        );
+        let clear = ClearState::color_and_depth(0.075, 0.082, 0.105, 1.0, 1.0);
+        target.clear_partially(scissor, clear);
+
+        if scene.grid.max.x > 0 && scene.grid.max.y > 0 && scene.grid.max.z > 0 {
+            self.render_scene(&target, scissor, &camera, scene);
+        }
+
+        let pixels: Vec<[u8; 4]> = target.read_color();
+        // `three_d::RenderTarget::read_color` returns rows top-to-bottom already.
+        let mut out = vec![0u8; (width * height * 4) as usize];
+        for (i, p) in pixels.iter().enumerate() {
+            let o = i * 4;
+            out[o] = p[0];
+            out[o + 1] = p[1];
+            out[o + 2] = p[2];
+            out[o + 3] = 255;
+        }
+
+        unsafe {
+            gl.depth_mask(true);
+            gl.color_mask(true, true, true, true);
+            gl.front_face(glow::CCW);
+            if prev_depth_test {
+                gl.enable(glow::DEPTH_TEST);
+            } else {
+                gl.disable(glow::DEPTH_TEST);
+            }
+            if prev_cull_face {
+                gl.enable(glow::CULL_FACE);
+            } else {
+                gl.disable(glow::CULL_FACE);
+            }
+            if prev_blend {
+                gl.enable(glow::BLEND);
+            } else {
+                gl.disable(glow::BLEND);
+            }
+            if prev_scissor_test {
+                gl.enable(glow::SCISSOR_TEST);
+            } else {
+                gl.disable(glow::SCISSOR_TEST);
+            }
+        }
+        out
     }
 
     fn render_piece_grid(
@@ -1340,6 +1440,20 @@ impl SharedRenderer {
                 &cam_snapshot,
             );
         })
+    }
+
+    pub fn render_offscreen_rgba(
+        &self,
+        gl: &glow::Context,
+        width: u32,
+        height: u32,
+        scene: &RenderSceneData,
+        cam_snapshot: &OrbitCamera,
+    ) -> Vec<u8> {
+        self.0
+            .lock()
+            .unwrap()
+            .render_to_rgba(gl, width, height, scene, cam_snapshot)
     }
 }
 

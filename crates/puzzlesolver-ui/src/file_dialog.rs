@@ -1,11 +1,19 @@
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use eframe::egui;
 
 #[derive(Debug)]
 pub enum FileEvent {
-    Opened { name: String, bytes: Vec<u8> },
-    Saved { name: String },
+    Opened {
+        name: String,
+        path: Option<PathBuf>,
+        bytes: Vec<u8>,
+    },
+    Saved {
+        name: String,
+        path: Option<PathBuf>,
+    },
     Error(String),
 }
 
@@ -22,7 +30,11 @@ impl FileDialogBridge {
 
     #[cfg(target_arch = "wasm32")]
     pub fn push_opened(&self, name: String, bytes: Vec<u8>) {
-        self.inbox.lock().unwrap().push(FileEvent::Opened { name, bytes });
+        self.inbox.lock().unwrap().push(FileEvent::Opened {
+            name,
+            path: None,
+            bytes,
+        });
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -46,7 +58,11 @@ impl FileDialogBridge {
                         .unwrap_or_else(|| path.display().to_string());
                     match std::fs::read(&path) {
                         Ok(bytes) => {
-                            inbox.lock().unwrap().push(FileEvent::Opened { name, bytes });
+                            inbox.lock().unwrap().push(FileEvent::Opened {
+                                name,
+                                path: Some(path),
+                                bytes,
+                            });
                         }
                         Err(e) => {
                             inbox
@@ -72,11 +88,42 @@ impl FileDialogBridge {
                 {
                     let name = handle.file_name();
                     let bytes = handle.read().await;
-                    inbox.lock().unwrap().push(FileEvent::Opened { name, bytes });
+                    inbox.lock().unwrap().push(FileEvent::Opened {
+                        name,
+                        path: None,
+                        bytes,
+                    });
                     ctx.request_repaint();
                 }
             });
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn save_puz_to_path(&self, ctx: &egui::Context, path: PathBuf, bytes: Vec<u8>) {
+        let inbox = self.inbox.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.display().to_string());
+            match std::fs::write(&path, &bytes) {
+                Ok(()) => {
+                    inbox.lock().unwrap().push(FileEvent::Saved {
+                        name,
+                        path: Some(path),
+                    });
+                }
+                Err(e) => {
+                    inbox
+                        .lock()
+                        .unwrap()
+                        .push(FileEvent::Error(format!("Failed to save {name}: {e}")));
+                }
+            }
+            ctx.request_repaint();
+        });
     }
 
     pub fn save_puz(&self, ctx: &egui::Context, default_name: String, bytes: Vec<u8>) {
@@ -96,7 +143,10 @@ impl FileDialogBridge {
                         .unwrap_or_else(|| path.display().to_string());
                     match std::fs::write(&path, &bytes) {
                         Ok(()) => {
-                            inbox.lock().unwrap().push(FileEvent::Saved { name });
+                            inbox.lock().unwrap().push(FileEvent::Saved {
+                                name,
+                                path: Some(path),
+                            });
                         }
                         Err(e) => {
                             inbox
@@ -124,7 +174,7 @@ impl FileDialogBridge {
                     let name = handle.file_name();
                     match handle.write(&bytes).await {
                         Ok(()) => {
-                            inbox.lock().unwrap().push(FileEvent::Saved { name });
+                            inbox.lock().unwrap().push(FileEvent::Saved { name, path: None });
                         }
                         Err(e) => {
                             inbox

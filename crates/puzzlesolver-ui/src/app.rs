@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use puzzlesolver_core::{
     canonical_move_signature, check_generator_workload, checkpoint_fingerprint, disassembly_level,
@@ -16,14 +18,14 @@ use crate::icons::{
     camera_icon_button, checkbox_row, checkbox_row_info, checkbox_tile, full_slider,
     full_slider_info, icon_label_button, info_icon, media_button, nav_icon_button,
     nav_icon_toggle_button, nav_tab_button, toggle_button, toolbar_button, toolbar_button_flipped,
-    toolbar_dropdown_button, AppIcons, MediaIcon, NavIcon,
+    AppIcons, MediaIcon, NavIcon,
 };
 use crate::palette::{contrast_text, piece_color, CAGE_COLOR, CAGE_COLOR_ID};
 use crate::preferences::{
     AppPreferences, GeneratingPreferences, SolvingPreferences, ViewPreferences,
     MAX_EMPTY_VOXELS_LIMIT, MAX_EXPLODED_LIMIT, MAX_GEN_SAVED_LIMIT,
     MAX_NON_NOTCHABLE_VOXELS_LIMIT, MAX_NOTCHABLE_LIMIT, MAX_SAMPLE_ATTEMPTS_LIMIT,
-    MAX_SOLUTION_LIMIT, MAX_THREADS_LIMIT, MAX_VERIFY_MIN_LEVEL_LIMIT,
+    MAX_SHADOW_AMOUNT, MAX_SOLUTION_LIMIT, MAX_THREADS_LIMIT, MAX_VERIFY_MIN_LEVEL_LIMIT,
 };
 use crate::renderer_3d::{
     quat_from_yaw_pitch, show_3d_viewport, MaterialMode, OrbitCamera, RenderSceneData,
@@ -140,12 +142,11 @@ enum UndoSlot {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AppMode {
-    Pieces,
     Result,
     Placements,
-    Solve,
     Generate,
-    Play,
+    Pieces,
+    Solutions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,13 +166,15 @@ enum PrefsTab {
 pub struct PuzzleSolverApp {
     puzzle: Puzzle,
     puzzle_name: String,
+    puzzle_path: Option<PathBuf>,
     mode: AppMode,
     result_target: ResultEditTarget,
     selected_piece: usize,
     selected_placement: usize,
     selected_solution: usize,
+    show_pieces_grid: bool,
 
-    // Playback state (Play mode)
+    // Playback state (Solutions mode)
     play_progress: f32,
     is_playing: bool,
     play_ping_pong: bool,
@@ -179,6 +182,8 @@ pub struct PuzzleSolverApp {
     play_speed: f32,
     play_pause_timer: f32,
     auto_camera: bool,
+    camera_separate: bool,
+    auto_cam_speed: f32,
     auto_cam_moving: bool,
     auto_cam_settled_step: Option<usize>,
 
@@ -255,11 +260,13 @@ impl PuzzleSolverApp {
         let mut app = Self {
             puzzle: initial_puzzle,
             puzzle_name: "untitled.puz".to_string(),
+            puzzle_path: None,
             mode: AppMode::Pieces,
             result_target: ResultEditTarget::Result,
             selected_piece: 0,
             selected_placement: 0,
             selected_solution: 0,
+            show_pieces_grid: false,
             play_progress: 0.0,
             is_playing: false,
             play_ping_pong: true,
@@ -267,6 +274,8 @@ impl PuzzleSolverApp {
             play_speed: 1.4,
             play_pause_timer: 0.0,
             auto_camera: false,
+            camera_separate: true,
+            auto_cam_speed: 1.0,
             auto_cam_moving: false,
             auto_cam_settled_step: None,
             solver_runner: None,
@@ -309,9 +318,25 @@ impl PuzzleSolverApp {
 
         // Load Dnorty burr on startup so the 3D viewport immediately showcases a classic puzzle.
         if let Some(sample) = SAMPLE_PUZZLES.iter().find(|s| s.filename == "dnorty.puz") {
-            app.load_puz_bytes(sample.filename.to_string(), sample.bytes);
+            app.load_puz_bytes(sample.filename.to_string(), None, sample.bytes);
         }
         app
+    }
+
+    fn save_puzzle(&mut self, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(path) = self.puzzle_path.clone() {
+            let bytes = self.serialize_current_puzzle_bytes();
+            self.files.save_puz_to_path(ctx, path, bytes);
+            return;
+        }
+        self.save_puzzle_as(ctx);
+    }
+
+    fn save_puzzle_as(&mut self, ctx: &egui::Context) {
+        let bytes = self.serialize_current_puzzle_bytes();
+        self.files
+            .save_puz(ctx, self.puzzle_name.clone(), bytes);
     }
 
     fn serialize_current_puzzle_bytes(&mut self) -> Vec<u8> {
@@ -325,7 +350,7 @@ impl PuzzleSolverApp {
         serialize_puz_bytes(&self.puzzle)
     }
 
-    fn load_puz_bytes(&mut self, name: String, bytes: &[u8]) {
+    fn load_puz_bytes(&mut self, name: String, path: Option<PathBuf>, bytes: &[u8]) {
         if let Some(mut runner) = self.solver_runner.take() {
             runner.stop();
         }
@@ -342,10 +367,12 @@ impl PuzzleSolverApp {
                 let has_gen_state = puz.generator_state.is_some();
                 self.puzzle = puz;
                 self.puzzle_name = name.clone();
+                self.puzzle_path = path;
                 self.selected_piece = 0;
                 self.selected_placement = 0;
                 self.selected_solution = 0;
                 self.selected_generated = 0;
+                self.show_pieces_grid = false;
                 if let Some(opts) = &self.puzzle.generator_options {
                     self.gen_options = opts.clone();
                     self.gen_options.require_connected = true;
@@ -368,10 +395,8 @@ impl PuzzleSolverApp {
                 self.info_draft = self.puzzle.info.join("\n");
                 self.editor.z_layer = 0;
                 self.clear_history();
-                self.mode = if has_solutions {
-                    AppMode::Play
-                } else if self.puzzle.solve_analyzed {
-                    AppMode::Solve
+                self.mode = if has_solutions || self.puzzle.solve_analyzed {
+                    AppMode::Solutions
                 } else if has_generated || has_gen_state {
                     AppMode::Generate
                 } else {
@@ -437,10 +462,12 @@ impl PuzzleSolverApp {
         p.result = VoxelGrid::new(Int3D::new(6, 6, 6));
         self.puzzle = p;
         self.puzzle_name = "untitled.puz".to_string();
+        self.puzzle_path = None;
         self.selected_piece = 0;
         self.selected_placement = 0;
         self.selected_solution = 0;
         self.selected_generated = 0;
+        self.show_pieces_grid = false;
         self.gen_stats = GeneratorStats::default();
         self.gen_error = None;
         self.pending_gen_warning = None;
@@ -520,8 +547,14 @@ impl PuzzleSolverApp {
         // File dialogs
         for ev in self.files.poll() {
             match ev {
-                FileEvent::Opened { name, bytes } => self.load_puz_bytes(name, &bytes),
-                FileEvent::Saved { name } => self.status_message = format!("Saved {name}"),
+                FileEvent::Opened { name, path, bytes } => self.load_puz_bytes(name, path, &bytes),
+                FileEvent::Saved { name, path } => {
+                    self.puzzle_name = name.clone();
+                    if path.is_some() {
+                        self.puzzle_path = path;
+                    }
+                    self.status_message = format!("Saved {name}");
+                }
                 FileEvent::Error(msg) => self.status_message = msg,
             }
         }
@@ -536,10 +569,11 @@ impl PuzzleSolverApp {
                 .unwrap_or_else(|| file.path().display().to_string());
             #[cfg(not(target_arch = "wasm32"))]
             {
+                let path = Some(file.path().to_path_buf());
                 if let Ok(bytes) = file.bytes() {
-                    self.load_puz_bytes(name, &bytes);
+                    self.load_puz_bytes(name, path, &bytes);
                 } else if let Ok(bytes) = std::fs::read(file.path()) {
-                    self.load_puz_bytes(name, &bytes);
+                    self.load_puz_bytes(name, path, &bytes);
                 }
             }
             #[cfg(target_arch = "wasm32")]
@@ -595,8 +629,8 @@ impl PuzzleSolverApp {
                     } else {
                         self.puzzle.solve_finished = true;
                         self.status_message = format!(
-                            "Finished in {} ms: {} assembled, {} solutions",
-                            self.puzzle.stats.msecs_elapsed,
+                            "Finished in {}: {} assembled, {} solutions",
+                            format_timespan_ms(self.puzzle.stats.msecs_elapsed as u64),
                             self.puzzle.stats.solutions_assembled,
                             self.puzzle.solutions.len()
                         );
@@ -656,8 +690,8 @@ impl PuzzleSolverApp {
                         }
                     } else {
                         self.status_message = format!(
-                            "Generator finished in {} ms: {} disassemblable, {} saved (best level {})",
-                            self.gen_stats.elapsed_ms,
+                            "Generator finished in {}: {} disassemblable, {} saved (best level {})",
+                            format_timespan_ms(self.gen_stats.elapsed_ms),
                             self.gen_stats.valid_disassemblable,
                             self.puzzle.generated_solutions.len(),
                             self.gen_stats.best_level
@@ -732,7 +766,7 @@ impl PuzzleSolverApp {
         }
 
         // Hold assembly/disassembly animation while Auto Cam is still gliding to this step's angle.
-        if self.auto_camera && self.auto_cam_moving {
+        if self.auto_camera && self.camera_separate && self.auto_cam_moving {
             ctx.request_repaint();
             return;
         }
@@ -740,9 +774,9 @@ impl PuzzleSolverApp {
         let prev_progress = self.play_progress;
         let next_progress = prev_progress + dt * self.play_speed * self.play_dir;
 
-        // When Auto Cam is enabled, clamp cleanly to exact integer step boundaries before advancing
-        // into the next move so the piece never drifts slightly before/after the camera glides.
-        if self.auto_camera {
+        // When Auto Cam is enabled in separate mode, clamp cleanly to exact integer step boundaries
+        // before advancing into the next move so the piece never drifts while the camera glides.
+        if self.auto_camera && self.camera_separate {
             if self.play_dir > 0.0 {
                 let next_int = (prev_progress.floor() + 1.0).min(max_step);
                 if prev_progress < next_int && next_progress > next_int {
@@ -788,7 +822,7 @@ impl PuzzleSolverApp {
     /// Sets `self.auto_cam_moving` so assembly/disassembly pauses while the camera is repositioning.
     fn update_auto_camera(&mut self, ctx: &egui::Context) {
         self.auto_cam_moving = false;
-        if !self.auto_camera || !matches!(self.mode, AppMode::Solve | AppMode::Play) {
+        if !self.auto_camera || self.mode != AppMode::Solutions || self.show_pieces_grid {
             self.auto_cam_settled_step = None;
             return;
         }
@@ -823,8 +857,8 @@ impl PuzzleSolverApp {
         let target_pt = vec3(t_arr[0], t_arr[1], t_arr[2]);
 
         let dt = ctx.input(|i| i.unstable_dt).min(0.05);
-        // Gentle, slower camera glide so viewers can comfortably follow each perspective change.
-        let k = 1.0 - (-dt * 2.0).exp();
+        let speed = self.auto_cam_speed.clamp(0.1, 10.0);
+        let k = 1.0 - (-dt * 2.0 * speed).exp();
 
         let cur_q = self.camera.orientation;
         let dot = cur_q.s * target_orient.s
@@ -994,7 +1028,7 @@ impl PuzzleSolverApp {
                     }
                 }
             }
-            AppMode::Solve | AppMode::Play => {
+            AppMode::Solutions => {
                 if let Some(sol) = self.puzzle.solutions.get(self.selected_solution) {
                     if sol.positions.len() >= 2 {
                         let max_idx = sol.positions.len() - 1;
@@ -1117,7 +1151,8 @@ impl PuzzleSolverApp {
         };
 
         let hover_editable = match self.mode {
-            AppMode::Pieces | AppMode::Result => !self.puzzle.solve_analyzed,
+            AppMode::Pieces => true,
+            AppMode::Result => !self.puzzle.solve_analyzed,
             AppMode::Placements => !self.solver_runner.as_ref().is_some_and(|r| r.is_running()),
             _ => false,
         };
@@ -1131,6 +1166,15 @@ impl PuzzleSolverApp {
             (Vec::new(), None, false)
         };
 
+        let piece_grid = if self.mode == AppMode::Solutions
+            && self.show_pieces_grid
+            && !self.puzzle.pieces.is_empty()
+        {
+            Some(self.puzzle.pieces.clone())
+        } else {
+            None
+        };
+
         RenderSceneData {
             grid,
             result_overlay,
@@ -1140,6 +1184,7 @@ impl PuzzleSolverApp {
             hover_cells,
             hover_layer,
             hover_is_erase,
+            piece_grid,
             options: opts,
         }
     }
@@ -1252,17 +1297,21 @@ impl PuzzleSolverApp {
     }
 
     fn can_undo_active(&self) -> bool {
-        let locked = self.puzzle.solve_analyzed && self.mode != AppMode::Placements;
+        let locked = self.puzzle.solve_analyzed
+            && !matches!(self.mode, AppMode::Placements | AppMode::Pieces);
         !locked && !self.undo_stack.is_empty()
     }
 
     fn can_redo_active(&self) -> bool {
-        let locked = self.puzzle.solve_analyzed && self.mode != AppMode::Placements;
+        let locked = self.puzzle.solve_analyzed
+            && !matches!(self.mode, AppMode::Placements | AppMode::Pieces);
         !locked && !self.redo_stack.is_empty()
     }
 
     fn apply_undo_active(&mut self) {
-        if self.puzzle.solve_analyzed && self.mode != AppMode::Placements {
+        if self.puzzle.solve_analyzed
+            && !matches!(self.mode, AppMode::Placements | AppMode::Pieces)
+        {
             return;
         }
         if let Some(prev) = self.undo_stack.pop() {
@@ -1274,7 +1323,9 @@ impl PuzzleSolverApp {
     }
 
     fn apply_redo_active(&mut self) {
-        if self.puzzle.solve_analyzed && self.mode != AppMode::Placements {
+        if self.puzzle.solve_analyzed
+            && !matches!(self.mode, AppMode::Placements | AppMode::Pieces)
+        {
             return;
         }
         if let Some(next) = self.redo_stack.pop() {
@@ -1298,17 +1349,23 @@ impl PuzzleSolverApp {
                         self.files.open_puz(&ctx);
                         ui.close();
                     }
-                    if ui.button("Save .puz…").clicked() {
-                        let bytes = self.serialize_current_puzzle_bytes();
-                        self.files
-                            .save_puz(&ctx, self.puzzle_name.clone(), bytes);
+                    if ui.button("Save  (Ctrl+S)").clicked() {
+                        self.save_puzzle(&ctx);
+                        ui.close();
+                    }
+                    if ui.button("Save As…").clicked() {
+                        self.save_puzzle_as(&ctx);
                         ui.close();
                     }
                     ui.separator();
                     ui.menu_button("Samples", |ui| {
                         for sample in SAMPLE_PUZZLES {
                             if ui.button(sample.name).clicked() {
-                                self.load_puz_bytes(sample.filename.to_string(), sample.bytes);
+                                self.load_puz_bytes(
+                                    sample.filename.to_string(),
+                                    None,
+                                    sample.bytes,
+                                );
                                 ui.close();
                             }
                         }
@@ -1346,12 +1403,11 @@ impl PuzzleSolverApp {
                 });
 
                 ui.menu_button("View", |ui| {
-                    ui.selectable_value(&mut self.mode, AppMode::Pieces, "Pieces");
                     ui.selectable_value(&mut self.mode, AppMode::Result, "Result");
                     ui.selectable_value(&mut self.mode, AppMode::Placements, "Placements");
-                    ui.selectable_value(&mut self.mode, AppMode::Solve, "Solve");
                     ui.selectable_value(&mut self.mode, AppMode::Generate, "Generate");
-                    ui.selectable_value(&mut self.mode, AppMode::Play, "Play");
+                    ui.selectable_value(&mut self.mode, AppMode::Pieces, "Pieces");
+                    ui.selectable_value(&mut self.mode, AppMode::Solutions, "Solutions");
                     ui.separator();
                     if ui.button("Reset Camera").clicked() {
                         let scene = self.build_scene();
@@ -1374,39 +1430,7 @@ impl PuzzleSolverApp {
         });
 
         egui::Panel::top("toolbar").show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if toolbar_button(ui, self.icons.tb_open.as_ref(), "Open", false, true).clicked() {
-                    self.files.open_puz(&ctx);
-                }
-                if toolbar_button(ui, self.icons.tb_save.as_ref(), "Save", false, true).clicked() {
-                    let bytes = self.serialize_current_puzzle_bytes();
-                    self.files
-                        .save_puz(&ctx, self.puzzle_name.clone(), bytes);
-                }
-
-                let samples_resp = toolbar_dropdown_button(ui, "Samples");
-                egui::Popup::menu(&samples_resp).show(|ui| {
-                    for sample in SAMPLE_PUZZLES {
-                        if ui.button(sample.name).clicked() {
-                            self.load_puz_bytes(sample.filename.to_string(), sample.bytes);
-                            ui.close();
-                        }
-                    }
-                });
-
-                ui.separator();
-
-                if toolbar_button(
-                    ui,
-                    self.icons.tb_pieces.as_ref(),
-                    "Pieces",
-                    self.mode == AppMode::Pieces,
-                    true,
-                )
-                .clicked()
-                {
-                    self.mode = AppMode::Pieces;
-                }
+            ui.horizontal(|ui| {
                 if toolbar_button(
                     ui,
                     self.icons.tb_result.as_ref(),
@@ -1431,17 +1455,6 @@ impl PuzzleSolverApp {
                 }
                 if toolbar_button(
                     ui,
-                    self.icons.tb_solve.as_ref(),
-                    "Solve",
-                    self.mode == AppMode::Solve,
-                    true,
-                )
-                .clicked()
-                {
-                    self.mode = AppMode::Solve;
-                }
-                if toolbar_button(
-                    ui,
                     self.icons.tb_pieces.as_ref(),
                     "Generate",
                     self.mode == AppMode::Generate,
@@ -1453,40 +1466,58 @@ impl PuzzleSolverApp {
                 }
                 if toolbar_button(
                     ui,
-                    self.icons.tb_play.as_ref(),
-                    "Play",
-                    self.mode == AppMode::Play,
+                    self.icons.tb_pieces.as_ref(),
+                    "Pieces",
+                    self.mode == AppMode::Pieces,
                     true,
                 )
                 .clicked()
                 {
-                    self.mode = AppMode::Play;
+                    self.mode = AppMode::Pieces;
                 }
-
-                ui.separator();
-
-                let can_undo = self.can_undo_active();
-                let undo_tip = format!("Undo ({})  [Ctrl+Z]", self.undo_stack.len());
-                if toolbar_button(ui, self.icons.tb_undo.as_ref(), "Undo", false, can_undo)
-                    .on_hover_text(undo_tip)
-                    .clicked()
+                if toolbar_button(
+                    ui,
+                    self.icons.tb_solve.as_ref(),
+                    "Solutions",
+                    self.mode == AppMode::Solutions,
+                    true,
+                )
+                .clicked()
                 {
-                    self.apply_undo_active();
-                }
-                let can_redo = self.can_redo_active();
-                let redo_tip = format!("Redo ({})  [Ctrl+Shift+Z / Ctrl+Y]", self.redo_stack.len());
-                if toolbar_button_flipped(ui, self.icons.tb_undo.as_ref(), "Redo", false, can_redo)
-                    .on_hover_text(redo_tip)
-                    .clicked()
-                {
-                    self.apply_redo_active();
-                }
-                if toolbar_button(ui, self.icons.tb_info.as_ref(), "Info", false, true).clicked() {
-                    self.info_draft = self.puzzle.info.join("\n");
-                    self.show_info_window = true;
+                    self.mode = AppMode::Solutions;
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if toolbar_button(ui, self.icons.tb_info.as_ref(), "Info", false, true)
+                        .clicked()
+                    {
+                        self.info_draft = self.puzzle.info.join("\n");
+                        self.show_info_window = true;
+                    }
+                    let can_redo = self.can_redo_active();
+                    let redo_tip =
+                        format!("Redo ({})  [Ctrl+Shift+Z / Ctrl+Y]", self.redo_stack.len());
+                    if toolbar_button_flipped(
+                        ui,
+                        self.icons.tb_undo.as_ref(),
+                        "Redo",
+                        false,
+                        can_redo,
+                    )
+                    .on_hover_text(redo_tip)
+                    .clicked()
+                    {
+                        self.apply_redo_active();
+                    }
+                    let can_undo = self.can_undo_active();
+                    let undo_tip = format!("Undo ({})  [Ctrl+Z]", self.undo_stack.len());
+                    if toolbar_button(ui, self.icons.tb_undo.as_ref(), "Undo", false, can_undo)
+                        .on_hover_text(undo_tip)
+                        .clicked()
+                    {
+                        self.apply_undo_active();
+                    }
+                    ui.separator();
                     ui.weak(&self.puzzle_name);
                 });
             });
@@ -1504,7 +1535,7 @@ impl PuzzleSolverApp {
 
     fn show_pieces_panel(&mut self, ui: &mut egui::Ui) {
         let is_mobile = ui.ctx().content_rect().width() < MOBILE_BREAKPOINT;
-        let editable = !self.puzzle.solve_analyzed;
+        let editable = true;
         let gap = if is_mobile { 6.0 } else { 5.0 };
         let avail_w = ui.available_width().max(180.0);
         let action_w = ((avail_w - gap * 2.0) / 3.0).floor().max(56.0);
@@ -1655,9 +1686,6 @@ impl PuzzleSolverApp {
             self.commit_editor_undo(UndoSlot::Piece(idx));
             if is_mobile && editable {
                 self.show_mobile_undo_redo_row(ui);
-            }
-            if !editable {
-                self.show_unlock_editor_button(ui, is_mobile);
             }
         } else {
             ui.weak("Click 'New' to add a piece.");
@@ -2129,13 +2157,9 @@ impl PuzzleSolverApp {
         }
     }
 
-    fn show_solve_panel(&mut self, ui: &mut egui::Ui) {
+    fn show_solutions_panel(&mut self, ui: &mut egui::Ui) {
         let is_mobile = ui.ctx().content_rect().width() < MOBILE_BREAKPOINT;
         let compact = !is_mobile;
-        if is_mobile {
-            self.show_mobile_solve_gen_switch(ui);
-            ui.separator();
-        }
         let running = self.solver_runner.as_ref().is_some_and(|r| r.is_running());
         let stopping = self.solver_runner.as_ref().is_some_and(|r| r.is_stopping());
 
@@ -2169,147 +2193,149 @@ impl PuzzleSolverApp {
             }
         });
 
-        ui.separator();
-        ui.label(RichText::new("Solve options").strong());
-        ui.add_enabled_ui(!running && !self.puzzle.solve_started, |ui| {
-            ui.spacing_mut().item_spacing.y = 4.0;
-            checkbox_row_info(
-                ui,
-                &mut self.puzzle.options.save_solutions,
-                "Save solutions",
-                INFO_SOLVE_SAVE,
-                compact,
-            );
-            checkbox_row_info(
-                ui,
-                &mut self.puzzle.options.disassemble,
-                "Solve disassembly",
-                INFO_SOLVE_DISASSEMBLE,
-                compact,
-            );
-            checkbox_row_info(
-                ui,
-                &mut self.puzzle.options.outer_limits,
-                "Outer limits of result must be filled",
-                INFO_SOLVE_OUTER_LIMITS,
-                compact,
-            );
-            checkbox_row_info(
-                ui,
-                &mut self.puzzle.options.allow_doubles,
-                "Allow symmetric / mirrored solutions",
-                INFO_SOLVE_ALLOW_DOUBLES,
-                compact,
-            );
-        });
-
-        ui.separator();
-        ui.label(RichText::new("Progress & Statistics").strong());
         let prog = (self.puzzle.stats.progress as f32 / 100_000.0).clamp(0.0, 1.0);
-        let bar_h = if is_mobile { 24.0 } else { 20.0 };
-        ui.add(
-            egui::ProgressBar::new(prog)
-                .desired_height(bar_h)
-                .show_percentage()
-                .animate(running),
-        );
-        ui.add_space(4.0);
-
-        let limits = self.prefs.solving.limits();
-        let saved_str = format!(
-            "{} / {} ({} easy + {} hard)",
-            self.puzzle.solutions.len(),
-            limits.total(),
-            limits.easiest,
-            limits.hardest,
-        );
-        let rows: [(&str, String, bool); 7] = [
-            (
-                "Assemblies (Fitting):",
-                self.puzzle.stats.solutions_assembled.to_string(),
-                true,
-            ),
-            (
-                "Solutions (Not locked):",
-                self.puzzle.stats.solutions_disassembled.to_string(),
-                true,
-            ),
-            ("Saved solutions:", saved_str, false),
-            (
-                "Pieces checked:",
-                self.puzzle.stats.total_piece_checked.to_string(),
-                false,
-            ),
-            (
-                "Pieces placed:",
-                self.puzzle.stats.total_piece_fit.to_string(),
-                false,
-            ),
-            (
-                "Backtracks:",
-                self.puzzle.stats.total_piece_backtrack.to_string(),
-                false,
-            ),
-            (
-                "Elapsed:",
-                format!("{} ms", self.puzzle.stats.msecs_elapsed),
-                false,
-            ),
-        ];
-        let row_h = if is_mobile { 28.0 } else { 24.0 };
-        for (idx, (label, val, bold)) in rows.iter().enumerate() {
-            let w = ui.available_width().max(120.0);
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::hover());
-            if idx % 2 == 1 {
-                ui.painter()
-                    .rect_filled(rect, 3.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10));
-            }
-            let p = ui.painter();
-            let font = egui::TextStyle::Body.resolve(ui.style());
-            p.text(
-                egui::Pos2::new(rect.left() + 8.0, rect.center().y),
-                egui::Align2::LEFT_CENTER,
-                *label,
-                font.clone(),
-                Color32::from_rgb(198, 204, 216),
-            );
-            let val_fg = if *bold {
-                Color32::WHITE
-            } else {
-                Color32::from_rgb(228, 232, 240)
-            };
-            p.text(
-                egui::Pos2::new(rect.right() - 8.0, rect.center().y),
-                egui::Align2::RIGHT_CENTER,
-                val,
-                font,
-                val_fg,
+        if running {
+            ui.add_space(4.0);
+            let bar_h = if is_mobile { 22.0 } else { 18.0 };
+            ui.add(
+                egui::ProgressBar::new(prog)
+                    .desired_height(bar_h)
+                    .show_percentage()
+                    .animate(true),
             );
         }
-    }
 
-    fn show_mobile_solve_gen_switch(&mut self, ui: &mut egui::Ui) {
-        let gap = 6.0;
-        let bw = ((ui.available_width() - gap) / 2.0).floor().max(80.0);
-        let sz = Vec2::new(bw, 36.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            if toggle_button(ui, "Solve", sz, self.mode == AppMode::Solve, true).clicked() {
-                self.mode = AppMode::Solve;
-            }
-            if toggle_button(ui, "Generate", sz, self.mode == AppMode::Generate, true).clicked() {
-                self.mode = AppMode::Generate;
-            }
-        });
+        ui.add_space(2.0);
+        egui::CollapsingHeader::new(RichText::new("Solve options & Statistics").strong())
+            .id_salt("solve_opts_stats")
+            .default_open(self.puzzle.solutions.is_empty())
+            .show(ui, |ui| {
+                ui.add_enabled_ui(!running && !self.puzzle.solve_started, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    checkbox_row_info(
+                        ui,
+                        &mut self.puzzle.options.save_solutions,
+                        "Save solutions",
+                        INFO_SOLVE_SAVE,
+                        compact,
+                    );
+                    checkbox_row_info(
+                        ui,
+                        &mut self.puzzle.options.disassemble,
+                        "Solve disassembly",
+                        INFO_SOLVE_DISASSEMBLE,
+                        compact,
+                    );
+                    checkbox_row_info(
+                        ui,
+                        &mut self.puzzle.options.outer_limits,
+                        "Outer limits of result must be filled",
+                        INFO_SOLVE_OUTER_LIMITS,
+                        compact,
+                    );
+                    checkbox_row_info(
+                        ui,
+                        &mut self.puzzle.options.allow_doubles,
+                        "Allow symmetric / mirrored solutions",
+                        INFO_SOLVE_ALLOW_DOUBLES,
+                        compact,
+                    );
+                });
+
+                if !running {
+                    ui.add_space(4.0);
+                    let bar_h = if is_mobile { 22.0 } else { 18.0 };
+                    ui.add(
+                        egui::ProgressBar::new(prog)
+                            .desired_height(bar_h)
+                            .show_percentage(),
+                    );
+                }
+                ui.add_space(4.0);
+
+                let limits = self.prefs.solving.limits();
+                let saved_str = format!(
+                    "{} / {} ({} easy + {} hard)",
+                    self.puzzle.solutions.len(),
+                    limits.total(),
+                    limits.easiest,
+                    limits.hardest,
+                );
+                let rows: [(&str, String, bool); 7] = [
+                    (
+                        "Assemblies (Fitting):",
+                        self.puzzle.stats.solutions_assembled.to_string(),
+                        true,
+                    ),
+                    (
+                        "Solutions (Not locked):",
+                        self.puzzle.stats.solutions_disassembled.to_string(),
+                        true,
+                    ),
+                    ("Saved solutions:", saved_str, false),
+                    (
+                        "Pieces checked:",
+                        self.puzzle.stats.total_piece_checked.to_string(),
+                        false,
+                    ),
+                    (
+                        "Pieces placed:",
+                        self.puzzle.stats.total_piece_fit.to_string(),
+                        false,
+                    ),
+                    (
+                        "Backtracks:",
+                        self.puzzle.stats.total_piece_backtrack.to_string(),
+                        false,
+                    ),
+                    (
+                        "Elapsed:",
+                        format_timespan_ms(self.puzzle.stats.msecs_elapsed as u64),
+                        false,
+                    ),
+                ];
+                let row_h = if is_mobile { 28.0 } else { 24.0 };
+                for (idx, (label, val, bold)) in rows.iter().enumerate() {
+                    let w = ui.available_width().max(120.0);
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, row_h), Sense::hover());
+                    if idx % 2 == 1 {
+                        ui.painter().rect_filled(
+                            rect,
+                            3.0,
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 10),
+                        );
+                    }
+                    let p = ui.painter();
+                    let font = egui::TextStyle::Body.resolve(ui.style());
+                    p.text(
+                        egui::Pos2::new(rect.left() + 8.0, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        *label,
+                        font.clone(),
+                        Color32::from_rgb(198, 204, 216),
+                    );
+                    let val_fg = if *bold {
+                        Color32::WHITE
+                    } else {
+                        Color32::from_rgb(228, 232, 240)
+                    };
+                    p.text(
+                        egui::Pos2::new(rect.right() - 8.0, rect.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        val,
+                        font,
+                        val_fg,
+                    );
+                }
+            });
+
+        ui.separator();
+        self.show_solutions_playback(ui, is_mobile, compact);
     }
 
     fn show_generate_panel(&mut self, ui: &mut egui::Ui) {
         let is_mobile = ui.ctx().content_rect().width() < MOBILE_BREAKPOINT;
         let compact = !is_mobile;
-        if is_mobile {
-            self.show_mobile_solve_gen_switch(ui);
-            ui.separator();
-        }
 
         let running = self.gen_runner.as_ref().is_some_and(|r| r.is_running());
         let stopping = self.gen_runner.as_ref().is_some_and(|r| r.is_stopping());
@@ -2921,7 +2947,13 @@ impl PuzzleSolverApp {
                 ));
             }
         }
-        rows.push(("Elapsed:", format!("{} ms", self.gen_stats.elapsed_ms), false, false, None));
+        rows.push((
+            "Elapsed:",
+            format_timespan_ms(self.gen_stats.elapsed_ms),
+            false,
+            false,
+            None,
+        ));
         let row_h = if is_mobile { 28.0 } else { 24.0 };
         let sub_row_h = if is_mobile { 24.0 } else { 20.0 };
         for (idx, (label, val, bold, is_sub, tip)) in rows.iter().enumerate() {
@@ -3263,7 +3295,7 @@ impl PuzzleSolverApp {
                     self.play_progress = 0.0;
                     self.is_playing = true;
                     self.play_dir = 1.0;
-                    self.mode = AppMode::Play;
+                    self.mode = AppMode::Solutions;
                     self.status_message = format!("Playing generated puzzle #{}", i + 1);
                 }
             }
@@ -3417,11 +3449,9 @@ impl PuzzleSolverApp {
         );
     }
 
-    fn show_play_panel(&mut self, ui: &mut egui::Ui) {
-        let is_mobile = ui.ctx().content_rect().width() < MOBILE_BREAKPOINT;
-        let compact = !is_mobile;
+    fn show_solutions_playback(&mut self, ui: &mut egui::Ui, is_mobile: bool, compact: bool) {
         if self.puzzle.solutions.is_empty() {
-            ui.weak("No solutions available yet. Switch to Solve → Start solving or open a solved .puz file.");
+            ui.weak("No solutions available yet. Click Start solving above or open a solved .puz file.");
             return;
         }
 
@@ -3458,6 +3488,16 @@ impl PuzzleSolverApp {
         }
 
         ui.separator();
+
+        // Explode view slider placed right above Disassembly step
+        Self::show_explode_control(
+            ui,
+            "Explode",
+            None,
+            &mut self.render_options.exploded,
+            compact,
+        );
+        ui.add_space(4.0);
 
         // Step scrubber & playback buttons
         let max_step = num_steps.saturating_sub(1);
@@ -3535,6 +3575,21 @@ impl PuzzleSolverApp {
         checkbox_row(ui, &mut self.play_ping_pong, "Loop", compact);
         checkbox_row(ui, &mut self.auto_camera, "Auto Cam", compact)
             .on_hover_text("Smoothly rotate camera to the best angle for each moving piece");
+        ui.add_enabled_ui(self.auto_camera, |ui| {
+            checkbox_row(ui, &mut self.camera_separate, "Camera separate", compact)
+                .on_hover_text(
+                    "When checked, wait for the camera to finish moving before animating the piece move",
+                );
+            let cam_spd_txt = format!("{:.1}×", self.auto_cam_speed);
+            full_slider(
+                ui,
+                "Camera speed",
+                Some(&cam_spd_txt),
+                &mut self.auto_cam_speed,
+                0.2..=4.0,
+                compact,
+            );
+        });
         ui.add_space(4.0);
         let spd_txt = format!("{:.1}×", self.play_speed);
         full_slider(
@@ -3565,6 +3620,17 @@ impl PuzzleSolverApp {
                 if ui.add_sized(btn_sz, egui::Button::new("All")).clicked() {
                     self.render_options.piece_visible = [true; MAX_PIECES];
                     self.render_options.show_cage = true;
+                }
+                let show_btn_sz = if is_mobile {
+                    Vec2::new(64.0, 34.0)
+                } else {
+                    Vec2::new(50.0, 24.0)
+                };
+                if toggle_button(ui, "Show", show_btn_sz, self.show_pieces_grid, true)
+                    .on_hover_text("Show all pieces in a synchronized grid of 3D viewports")
+                    .clicked()
+                {
+                    self.show_pieces_grid = !self.show_pieces_grid;
                 }
             });
         });
@@ -3795,10 +3861,17 @@ impl PuzzleSolverApp {
                 self.render_options.chamfer_amount
             ));
             ui.checkbox(&mut self.render_options.checkered, "Checkered");
-            ui.checkbox(&mut self.render_options.shadows, "Shadows");
-            if matches!(self.mode, AppMode::Solve | AppMode::Play)
-                && !self.puzzle.solutions.is_empty()
-            {
+            ui.label("Shadows:");
+            ui.add_sized(
+                [64.0, 20.0],
+                egui::Slider::new(&mut self.render_options.shadow_amount, 0.0..=MAX_SHADOW_AMOUNT)
+                    .show_value(false),
+            )
+            .on_hover_text(format!(
+                "Shadow strength: {}%",
+                (self.render_options.shadow_amount * 100.0).round() as i32
+            ));
+            if self.mode == AppMode::Solutions && !self.puzzle.solutions.is_empty() {
                 ui.checkbox(&mut self.render_options.show_result_overlay, "Show Target")
                     .on_hover_text("Show outside raster of the target volume");
             }
@@ -3809,23 +3882,6 @@ impl PuzzleSolverApp {
                     );
             }
 
-            ui.separator();
-            ui.label("Explode:");
-            let exp_hi = 6.0_f32
-                .max(self.render_options.exploded)
-                .min(MAX_EXPLODED_LIMIT);
-            ui.add(
-                egui::Slider::new(&mut self.render_options.exploded, 0.0..=exp_hi)
-                    .show_value(false),
-            );
-            ui.add(
-                egui::DragValue::new(&mut self.render_options.exploded)
-                    .range(0.0..=MAX_EXPLODED_LIMIT)
-                    .speed(0.05)
-                    .max_decimals(2),
-            )
-            .on_hover_text("Explode offset (slider up to 6; click to type higher values up to 20)");
-
             if ui.button("Reset View").clicked() {
                 self.camera.reset_for_grid(grid);
             }
@@ -3834,7 +3890,7 @@ impl PuzzleSolverApp {
 
     fn show_mobile_view_panel(&mut self, ui: &mut egui::Ui, grid: &VoxelGrid) {
         let has_solutions = !self.puzzle.solutions.is_empty();
-        let is_solution_mode = matches!(self.mode, AppMode::Solve | AppMode::Play);
+        let is_solution_mode = self.mode == AppMode::Solutions;
 
         ui.horizontal(|ui| {
             ui.label(RichText::new("View settings").strong());
@@ -3933,7 +3989,18 @@ impl PuzzleSolverApp {
         checkbox_row(ui, &mut self.render_options.show_edges, "Edges", false);
         checkbox_row(ui, &mut self.render_options.solid_pieces, "Solid Pieces", false);
         checkbox_row(ui, &mut self.render_options.checkered, "Checkered", false);
-        checkbox_row(ui, &mut self.render_options.shadows, "Shadows", false);
+        let shadow_txt = format!(
+            "{}%",
+            (self.render_options.shadow_amount * 100.0).round() as i32
+        );
+        full_slider(
+            ui,
+            "Shadows",
+            Some(&shadow_txt),
+            &mut self.render_options.shadow_amount,
+            0.0..=MAX_SHADOW_AMOUNT,
+            false,
+        );
         if is_solution_mode && has_solutions {
             checkbox_row(
                 ui,
@@ -3978,10 +4045,12 @@ impl PuzzleSolverApp {
                                     self.files.open_puz(ctx);
                                     ui.close();
                                 }
-                                if ui.button("Save .puz…").clicked() {
-                                    let bytes = self.serialize_current_puzzle_bytes();
-                                    self.files
-                                        .save_puz(ctx, self.puzzle_name.clone(), bytes);
+                                if ui.button("Save").clicked() {
+                                    self.save_puzzle(ctx);
+                                    ui.close();
+                                }
+                                if ui.button("Save As…").clicked() {
+                                    self.save_puzzle_as(ctx);
                                     ui.close();
                                 }
                                 ui.menu_button("Samples", |ui| {
@@ -3992,6 +4061,7 @@ impl PuzzleSolverApp {
                                         if ui.button(sample.name).clicked() {
                                             self.load_puz_bytes(
                                                 sample.filename.to_string(),
+                                                None,
                                                 sample.bytes,
                                             );
                                             self.mobile_show_view = false;
@@ -4020,9 +4090,11 @@ impl PuzzleSolverApp {
                                         self.apply_redo_active();
                                         ui.close();
                                     }
-                                    let can_resize = !self.puzzle.solve_analyzed
-                                        && (self.mode != AppMode::Pieces
-                                            || self.selected_piece < self.puzzle.pieces.len());
+                                    let can_resize = if self.mode == AppMode::Pieces {
+                                        self.selected_piece < self.puzzle.pieces.len()
+                                    } else {
+                                        !self.puzzle.solve_analyzed
+                                    };
                                     if ui
                                         .add_enabled(can_resize, egui::Button::new("Resize…"))
                                         .clicked()
@@ -4103,32 +4175,29 @@ impl PuzzleSolverApp {
                         }
                         if nav_tab_button(
                             ui,
-                            self.icons.tb_solve.as_ref(),
-                            "Solve",
+                            self.icons.tb_pieces.as_ref(),
+                            "Generate",
                             Vec2::new(tab_w, btn_h),
-                            !self.mobile_show_view
-                                && matches!(self.mode, AppMode::Solve | AppMode::Generate),
+                            !self.mobile_show_view && self.mode == AppMode::Generate,
                             true,
                         )
                         .clicked()
                         {
                             self.mobile_show_view = false;
-                            if !matches!(self.mode, AppMode::Solve | AppMode::Generate) {
-                                self.mode = AppMode::Solve;
-                            }
+                            self.mode = AppMode::Generate;
                         }
                         if nav_tab_button(
                             ui,
-                            self.icons.tb_play.as_ref(),
-                            "Play",
+                            self.icons.tb_solve.as_ref(),
+                            "Solutions",
                             Vec2::new(tab_w, btn_h),
-                            !self.mobile_show_view && self.mode == AppMode::Play,
+                            !self.mobile_show_view && self.mode == AppMode::Solutions,
                             true,
                         )
                         .clicked()
                         {
                             self.mobile_show_view = false;
-                            self.mode = AppMode::Play;
+                            self.mode = AppMode::Solutions;
                         }
                     } else {
                         if nav_icon_button(ui, NavIcon::Back, Vec2::new(icon_w, btn_h))
@@ -4874,11 +4943,17 @@ impl PuzzleSolverApp {
                     INFO_VIEW_CHECKERED,
                     compact,
                 );
-                checkbox_row_info(
+                let shadow_txt = format!(
+                    "{}%",
+                    (self.prefs_draft.view.shadow_amount * 100.0).round() as i32
+                );
+                full_slider_info(
                     ui,
-                    &mut self.prefs_draft.view.shadows,
                     "Shadows",
+                    Some(&shadow_txt),
                     INFO_VIEW_SHADOWS,
+                    &mut self.prefs_draft.view.shadow_amount,
+                    0.0..=MAX_SHADOW_AMOUNT,
                     compact,
                 );
                 checkbox_row_info(
@@ -5162,7 +5237,16 @@ impl eframe::App for PuzzleSolverApp {
         self.update_auto_camera(&ctx);
         self.update_playback(&ctx);
 
-        // Keyboard shortcuts: Ctrl/Cmd+Z (Undo), Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y (Redo).
+        // Keyboard shortcuts: Ctrl/Cmd+S (Save), Ctrl/Cmd+Z (Undo), Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y (Redo).
+        let do_save = ctx.input_mut(|i| {
+            i.consume_shortcut(&egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND,
+                egui::Key::S,
+            ))
+        });
+        if do_save {
+            self.save_puzzle(&ctx);
+        }
         if !ctx.egui_wants_keyboard_input() {
             let (do_undo, do_redo) = ctx.input_mut(|i| {
                 let redo = i.consume_shortcut(&egui::KeyboardShortcut::new(
@@ -5225,9 +5309,8 @@ impl eframe::App for PuzzleSolverApp {
                                 AppMode::Pieces => self.show_pieces_panel(ui),
                                 AppMode::Result => self.show_result_panel(ui),
                                 AppMode::Placements => self.show_placements_panel(ui),
-                                AppMode::Solve => self.show_solve_panel(ui),
                                 AppMode::Generate => self.show_generate_panel(ui),
-                                AppMode::Play => self.show_play_panel(ui),
+                                AppMode::Solutions => self.show_solutions_panel(ui),
                             }
                         }
                         ui.add_space(10.0);
@@ -5235,7 +5318,8 @@ impl eframe::App for PuzzleSolverApp {
                 });
 
             let hover_editable = match self.mode {
-                AppMode::Pieces | AppMode::Result => !self.puzzle.solve_analyzed,
+                AppMode::Pieces => true,
+                AppMode::Result => !self.puzzle.solve_analyzed,
                 AppMode::Placements => {
                     !self.solver_runner.as_ref().is_some_and(|r| r.is_running())
                 }
@@ -5273,9 +5357,8 @@ impl eframe::App for PuzzleSolverApp {
                         AppMode::Pieces => self.show_pieces_panel(ui),
                         AppMode::Result => self.show_result_panel(ui),
                         AppMode::Placements => self.show_placements_panel(ui),
-                        AppMode::Solve => self.show_solve_panel(ui),
                         AppMode::Generate => self.show_generate_panel(ui),
-                        AppMode::Play => self.show_play_panel(ui),
+                        AppMode::Solutions => self.show_solutions_panel(ui),
                     });
                 });
 
@@ -5399,5 +5482,78 @@ fn populate_default_cameras(sol: &mut PuzzleSolution, default_distance: f32) {
             let pose = compute_auto_camera_pose(sol, i, default_distance);
             sol.shifts[i].camera = Some(pose);
         }
+    }
+}
+
+/// Format a millisecond duration compactly across scales, e.g. `123ms`, `56s`, `1m10s`, `3h15m`, `2d5h`, `123y20d`.
+fn format_timespan_ms(ms: u64) -> String {
+    if ms < 1_000 {
+        return format!("{ms}ms");
+    }
+    let total_s = ms / 1_000;
+    const MINUTE: u64 = 60;
+    const HOUR: u64 = 60 * MINUTE;
+    const DAY: u64 = 24 * HOUR;
+    const YEAR: u64 = 365 * DAY;
+
+    if total_s < MINUTE {
+        format!("{total_s}s")
+    } else if total_s < HOUR {
+        let m = total_s / MINUTE;
+        let s = total_s % MINUTE;
+        if s > 0 {
+            format!("{m}m{s}s")
+        } else {
+            format!("{m}m")
+        }
+    } else if total_s < DAY {
+        let h = total_s / HOUR;
+        let m = (total_s % HOUR) / MINUTE;
+        if m > 0 {
+            format!("{h}h{m}m")
+        } else {
+            format!("{h}h")
+        }
+    } else if total_s < YEAR {
+        let d = total_s / DAY;
+        let h = (total_s % DAY) / HOUR;
+        if h > 0 {
+            format!("{d}d{h}h")
+        } else {
+            format!("{d}d")
+        }
+    } else {
+        let y = total_s / YEAR;
+        let d = (total_s % YEAR) / DAY;
+        if d > 0 {
+            format!("{y}y{d}d")
+        } else {
+            format!("{y}y")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_timespan_ms;
+
+    #[test]
+    fn formats_timespans_across_scales() {
+        assert_eq!(format_timespan_ms(0), "0ms");
+        assert_eq!(format_timespan_ms(123), "123ms");
+        assert_eq!(format_timespan_ms(999), "999ms");
+        assert_eq!(format_timespan_ms(1_000), "1s");
+        assert_eq!(format_timespan_ms(56_400), "56s");
+        assert_eq!(format_timespan_ms(60_000), "1m");
+        assert_eq!(format_timespan_ms(70_000), "1m10s");
+        assert_eq!(format_timespan_ms(3_600_000), "1h");
+        assert_eq!(format_timespan_ms((3 * 3600 + 15 * 60) * 1000), "3h15m");
+        assert_eq!(format_timespan_ms(86_400_000), "1d");
+        assert_eq!(format_timespan_ms((2 * 86_400 + 5 * 3600) * 1000), "2d5h");
+        assert_eq!(
+            format_timespan_ms((123 * 365 + 20) * 86_400 * 1000),
+            "123y20d"
+        );
+        assert_eq!(format_timespan_ms(2 * 365 * 86_400 * 1000), "2y");
     }
 }

@@ -347,6 +347,7 @@ fn disassemble_assembled_grid(
             color: (pi + 1) as u8,
             canonical_index: pi,
             group_count: 1,
+            disasm_group: 0,
         });
         placements.push(PiecePlacement {
             offset: 0,

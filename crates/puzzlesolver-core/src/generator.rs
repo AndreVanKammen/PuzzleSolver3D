@@ -1277,6 +1277,7 @@ impl IncrementalGenerator {
                 color: (si + 1) as u8,
                 canonical_index: si + 1,
                 group_count: 1,
+                disasm_group: 0,
                 block_count: 0,
                 rotations: std::array::from_fn(|_| None),
                 placements: vec![pl],

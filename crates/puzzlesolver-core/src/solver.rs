@@ -1129,6 +1129,21 @@ pub(crate) struct Disassembler {
     history: Vec<[Int3D; MAX_PIECES]>,
 }
 
+fn all_same_nonzero_group(
+    analysis: &AnalysisResult,
+    active_list: &[usize],
+    active_len: usize,
+) -> bool {
+    if active_len == 0 {
+        return false;
+    }
+    let g = analysis.pieces[active_list[0]].disasm_group;
+    g != 0
+        && active_list[1..active_len]
+            .iter()
+            .all(|&idx| analysis.pieces[idx].disasm_group == g)
+}
+
 impl Disassembler {
     pub(crate) fn new() -> Self {
         Self {
@@ -1253,6 +1268,23 @@ impl Disassembler {
         let mut cage_present = analysis.cage_ro.is_some();
         let mut cage_sub_level = 0u8;
 
+        // If no cage is present and every piece belongs to the same non-zero disassembly group,
+        // the entire assembly is already considered complete (BurrTools semantics).
+        if !cage_present && piece_count >= 1 {
+            let g0 = analysis.pieces[0].disasm_group;
+            if g0 != 0
+                && analysis.pieces[..piece_count]
+                    .iter()
+                    .all(|p| p.disasm_group == g0)
+            {
+                return Some(vec![ShiftEntry {
+                    delta: Int3D::ZERO,
+                    pieces: Vec::new(),
+                    camera: None,
+                }]);
+            }
+        }
+
         // Fast-fail for immediately locked assemblies (~85-99% of generated candidates):
         // compute initial pairwise distances once and bail before seeding BFS/history if no
         // non-empty proper closed subset can slide even 1 voxel in any of the 6 directions.
@@ -1317,15 +1349,25 @@ impl Disassembler {
             let piece1_index = active_list[0];
             let anchor_bit = 1u32 << piece1_index;
 
-            // Single remaining piece in a cage-free sub-assembly exits directly in 1 move.
+            // Single remaining piece in a cage-free sub-assembly (or all remaining active pieces
+            // belonging to the same non-zero disassembly group) is considered done.
             // When `cage_active` is true, even a single piece must navigate out of the cage via BFS.
-            if active_len == 1 && !cage_active {
-                let exit_pos = apply_move_mask(&current_pos, anchor_bit, -3, OUT_OF_PUZ_POS);
-                stats.total_piece_moved += 1;
-                self.history.push(exit_pos);
-                current_pos = exit_pos;
-                out_of_puzzle[piece1_index] = true;
-                pieces_remaining -= 1;
+            if !cage_active
+                && (active_len == 1 || all_same_nonzero_group(analysis, &active_list, active_len))
+            {
+                if active_len == 1 {
+                    let exit_pos = apply_move_mask(&current_pos, anchor_bit, -3, OUT_OF_PUZ_POS);
+                    stats.total_piece_moved += 1;
+                    self.history.push(exit_pos);
+                    current_pos = exit_pos;
+                    out_of_puzzle[piece1_index] = true;
+                    pieces_remaining -= 1;
+                } else {
+                    for &p in &active_list[..active_len] {
+                        out_of_puzzle[p] = true;
+                    }
+                    pieces_remaining -= active_len;
+                }
                 first_wave = false;
                 if pieces_remaining == 0 {
                     for q in 0..piece_count {
@@ -2659,6 +2701,7 @@ mod tests {
                 color: (idx + 1) as u8,
                 canonical_index: idx,
                 group_count: 1,
+                disasm_group: 0,
             });
             placements.push(PiecePlacement {
                 offset: 0,
@@ -2757,6 +2800,7 @@ mod tests {
                 color: (idx + 1) as u8,
                 canonical_index: idx,
                 group_count: 1,
+                disasm_group: 0,
             });
             placements.push(PiecePlacement {
                 offset: 0,
@@ -2957,6 +3001,7 @@ mod tests {
                     color: (i + 1) as u8,
                     canonical_index: i + 1,
                     group_count: 1,
+                    disasm_group: 0,
                 });
                 placements.push(PiecePlacement {
                     offset: 0,
@@ -2994,5 +3039,91 @@ mod tests {
             .disassemble(&a_open, &pl_open, 3, &mut stats)
             .expect("all 3 pieces must now escape the cage");
         assert!(shifts.len() >= 4);
+    }
+
+    #[test]
+    fn disassembly_group_allows_locked_pair_to_remain_assembled() {
+        let max = Int3D::new(4, 3, 1);
+        // Piece 1 & Piece 2 interlock permanently (U-shape around a single tab), Piece 3 is free above.
+        let mut p1 = VoxelGrid::new(max);
+        p1.set(0, 0, 0, 1);
+        p1.set(1, 0, 0, 1);
+        p1.set(2, 0, 0, 1);
+        p1.set(0, 1, 0, 1);
+        p1.set(2, 1, 0, 1);
+
+        let mut p2 = VoxelGrid::new(max);
+        p2.set(1, 1, 0, 2);
+        // Wrap above and below in Z? Use 3D interlock in (4,3,3) so p1 & p2 truly cannot separate.
+        let max3 = Int3D::new(3, 3, 3);
+        let mut a = VoxelGrid::new(max3);
+        for z in 0..3 {
+            a.set(0, 0, z, 1);
+            a.set(2, 0, z, 1);
+        }
+        a.set(1, 0, 0, 1);
+        a.set(1, 0, 1, 1);
+        a.set(1, 0, 2, 1);
+        // Top cap locks p2 in +Y too:
+        a.set(0, 1, 1, 1);
+        a.set(2, 1, 1, 1);
+        a.set(1, 1, 0, 1);
+        a.set(1, 1, 2, 1);
+        a.set(1, 2, 1, 1);
+        let mut b = VoxelGrid::new(max3);
+        b.set(1, 1, 1, 2);
+        // Free piece 3 sits at (0, 2, 0)
+        let mut c = VoxelGrid::new(max3);
+        c.set(0, 2, 0, 3);
+        let _ = (p1, p2);
+
+        let make = |groups: [u16; 3]| {
+            let mut analyzed = Vec::new();
+            let mut pls = Vec::new();
+            for (i, g) in [&a, &b, &c].iter().enumerate() {
+                let ro = RotationOffsets::new(g, max3, 0, 0);
+                let bc = ro.offsets.len();
+                let mut rotations: [Option<RotationOffsets>; 24] = std::array::from_fn(|_| None);
+                rotations[0] = Some(ro);
+                analyzed.push(crate::analysis::AnalyzedPiece {
+                    rotations,
+                    placements: Vec::new(),
+                    block_count: bc,
+                    color: (i + 1) as u8,
+                    canonical_index: i + 1,
+                    group_count: 1,
+                    disasm_group: groups[i],
+                });
+                pls.push(PiecePlacement {
+                    offset: 0,
+                    rotation: 0,
+                });
+            }
+            (
+                AnalysisResult {
+                    result_max: max3,
+                    result_offsets: Vec::new(),
+                    edge_offsets: Vec::new(),
+                    empty_room: 0,
+                    cage_ro: None,
+                    pieces: analyzed,
+                    sorted_indices: vec![0, 1, 2],
+                    result_symmetry: [false; 24],
+                },
+                pls,
+            )
+        };
+
+        let mut disasm = Disassembler::new();
+        let mut stats = PuzzleStats::default();
+        let (a_no_grp, pl) = make([0, 0, 0]);
+        assert!(disasm.disassemble(&a_no_grp, &pl, 3, &mut stats).is_none());
+
+        let (a_grp, pl_g) = make([1, 1, 0]);
+        let shifts = disasm
+            .disassemble(&a_grp, &pl_g, 3, &mut stats)
+            .expect("free piece 3 exits and remaining group [1, 1] completes");
+        assert_eq!(shifts.len(), 2);
+        assert_eq!(shifts[1].pieces, vec![3]);
     }
 }

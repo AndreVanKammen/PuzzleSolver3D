@@ -37,12 +37,9 @@ pub fn load_app_icon_data() -> Option<egui::IconData> {
 pub struct AppIcons {
     pub app: Option<TextureHandle>,
 
-    pub tb_open: Option<TextureHandle>,
-    pub tb_save: Option<TextureHandle>,
     pub tb_pieces: Option<TextureHandle>,
     pub tb_result: Option<TextureHandle>,
     pub tb_solve: Option<TextureHandle>,
-    pub tb_play: Option<TextureHandle>,
     pub tb_undo: Option<TextureHandle>,
     pub tb_info: Option<TextureHandle>,
 
@@ -84,12 +81,9 @@ impl AppIcons {
         Self {
             app: load_png_texture(ctx, "app_icon", APP_ICON_PNG, TextureOptions::LINEAR),
 
-            tb_open: ld("tb_open", include_bytes!("../assets/icons/toolbar_00.png")),
-            tb_save: ld("tb_save", include_bytes!("../assets/icons/toolbar_01.png")),
             tb_pieces: ld("tb_pieces", include_bytes!("../assets/icons/toolbar_02.png")),
             tb_result: ld("tb_result", include_bytes!("../assets/icons/toolbar_03.png")),
             tb_solve: ld("tb_solve", include_bytes!("../assets/icons/toolbar_04.png")),
-            tb_play: ld("tb_play", include_bytes!("../assets/icons/toolbar_09.png")),
             tb_undo: ld("tb_undo", include_bytes!("../assets/icons/toolbar_07.png")),
             tb_info: ld("tb_info", include_bytes!("../assets/icons/toolbar_10.png")),
 
@@ -319,64 +313,6 @@ fn toolbar_button_impl(
 
     let text_pos = Pos2::new(x, rect.center().y - text_galley.size().y * 0.5);
     p.galley(text_pos, text_galley, fg);
-    response
-}
-
-/// Draw a fixed-size toolbar dropdown button with a crisp vector down-caret.
-pub fn toolbar_dropdown_button(ui: &mut egui::Ui, label: &str) -> Response {
-    let btn_h = 26.0;
-    let font_id = egui::TextStyle::Button.resolve(ui.style());
-    let text_galley =
-        ui.painter()
-            .layout_no_wrap(label.to_string(), font_id, Color32::WHITE);
-    let pad_x = 8.0;
-    let caret_w = 12.0;
-    let total_w = pad_x * 2.0 + text_galley.size().x + caret_w;
-
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(total_w, btn_h), Sense::click());
-
-    let (bg, border, fg) = if response.is_pointer_button_down_on() {
-        (
-            Color32::from_rgb(66, 72, 86),
-            Color32::from_rgb(115, 124, 142),
-            Color32::WHITE,
-        )
-    } else if response.hovered() {
-        (
-            Color32::from_rgb(58, 63, 75),
-            Color32::from_rgb(98, 106, 124),
-            Color32::WHITE,
-        )
-    } else {
-        (
-            Color32::from_rgb(44, 48, 57),
-            Color32::from_rgb(70, 75, 88),
-            Color32::from_rgb(225, 229, 238),
-        )
-    };
-
-    let p = ui.painter();
-    p.rect_filled(rect, 4.0, bg);
-    p.rect_stroke(rect, 4.0, Stroke::new(1.0, border), StrokeKind::Inside);
-
-    let text_pos = Pos2::new(
-        rect.left() + pad_x,
-        rect.center().y - text_galley.size().y * 0.5,
-    );
-    p.galley(text_pos, text_galley, fg);
-
-    let cx = rect.right() - pad_x - 3.0;
-    let cy = rect.center().y + 0.5;
-    p.add(egui::Shape::convex_polygon(
-        vec![
-            Pos2::new(cx - 3.5, cy - 2.0),
-            Pos2::new(cx + 3.5, cy - 2.0),
-            Pos2::new(cx, cy + 2.5),
-        ],
-        fg,
-        Stroke::NONE,
-    ));
-
     response
 }
 

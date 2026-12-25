@@ -189,7 +189,7 @@ fn imports_all_10_cube_examples_with_expected_reports() {
         verify_solution_placements_reconstruct_grid(&puz, "Burr-Glar");
     }
 
-    // 4. CubeInCage: group constraints omitted
+    // 4. CubeInCage: disassembly groups imported cleanly (no omission note)
     {
         let doc = parse_burrtools_file(bt_dir().join("CubeInCage.xmpuzzle")).unwrap();
         let (puz, rep) =
@@ -198,9 +198,13 @@ fn imports_all_10_cube_examples_with_expected_reports() {
         assert_eq!(puz.pieces.len(), 6);
         assert_eq!(puz.piece_name(0), "Frame1");
         assert_eq!(puz.piece_name(1), "Frame2");
+        assert_eq!(puz.piece_group(0), 1);
+        assert_eq!(puz.piece_group(1), 1);
+        assert_eq!(puz.piece_group(2), 1);
+        assert_eq!(puz.piece_group(3), 0);
         assert_eq!(puz.result.max, Int3D::new(7, 7, 7));
         assert_eq!(puz.solutions.len(), 1);
-        assert!(rep.omitted().any(|n| n.feature.contains("group")));
+        assert!(!rep.omitted().any(|n| n.feature.contains("group")));
         verify_solution_placements_reconstruct_grid(&puz, "CubeInCage");
     }
 
@@ -420,11 +424,41 @@ fn export_uncompressed_xml_and_roundtrip_burrtools_files() {
 }
 
 #[test]
-fn cube_in_cage_disassembly_reports_partial_interlocked_group() {
+fn cube_in_cage_solves_with_disassembly_groups() {
     let doc = parse_burrtools_file(bt_dir().join("CubeInCage.xmpuzzle")).unwrap();
     let (puz, _) =
         import_burrtools_problem(&doc, &BurrToolsImportOptions::default_for_problem(&doc, 0))
             .unwrap();
+    let report = puzzlesolver_core::solve_puzzle(&puz).expect("solve CubeInCage with groups");
+    assert!(
+        report.stats.solutions_assembled > 0,
+        "expected CubeInCage assemblies > 0"
+    );
+    assert!(
+        report.stats.solutions_disassembled >= 1,
+        "expected CubeInCage to solve disassembly with group 1 frames, got {}",
+        report.stats.solutions_disassembled
+    );
+    assert!(!report.solutions.is_empty());
+
+    // Roundtrip export -> reimport preserves disassembly groups.
+    let (bytes, _) =
+        export_burrtools_with_report(&puz, &BurrToolsExportOptions::default()).unwrap();
+    let doc2 = parse_burrtools_bytes(&bytes).unwrap();
+    let (reimp, _) =
+        import_burrtools_problem(&doc2, &BurrToolsImportOptions::default_for_problem(&doc2, 0))
+            .unwrap();
+    assert_eq!(reimp.piece_groups, puz.piece_groups);
+}
+
+#[test]
+fn cube_in_cage_disassembly_reports_partial_interlocked_group() {
+    let doc = parse_burrtools_file(bt_dir().join("CubeInCage.xmpuzzle")).unwrap();
+    let (mut puz, _) =
+        import_burrtools_problem(&doc, &BurrToolsImportOptions::default_for_problem(&doc, 0))
+            .unwrap();
+    // Clear groups to verify partial-lock diagnostics when frames are treated as separate pieces.
+    puz.piece_groups.clear();
     let report = puzzlesolver_core::solve_puzzle(&puz).expect("solve CubeInCage");
     assert!(
         report.stats.solutions_assembled > 0,

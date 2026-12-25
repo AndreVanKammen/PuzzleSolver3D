@@ -665,6 +665,23 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
                 }
                 puzzle.set_piece_name(piece_nr - 1, name_part.to_string());
             }
+            "PIECEGROUP" => {
+                if tokens.len() < 3 {
+                    return Err(ParseError::InvalidSyntax {
+                        line: line_no,
+                        message: "PIECEGROUP requires PieceNr,Group".to_string(),
+                    });
+                }
+                let piece_nr = parse_usize(line_no, tokens[1])?;
+                if piece_nr == 0 || piece_nr > MAX_PIECES {
+                    return Err(ParseError::LimitExceeded {
+                        line: line_no,
+                        message: format!("PIECEGROUP piece_nr {piece_nr} out of 1..={MAX_PIECES}"),
+                    });
+                }
+                let group = parse_u16(line_no, tokens[2])?;
+                puzzle.set_piece_group(piece_nr - 1, group);
+            }
             "RESULT" | "OPLOSSING" => {
                 if tokens.len() < 4 {
                     return Err(ParseError::InvalidSyntax {
@@ -1187,6 +1204,10 @@ pub fn serialize_puz(puzzle: &Puzzle) -> String {
         if !name.is_empty() {
             let clean = name.replace(['\r', '\n'], " ");
             out.push_str(&format!("PIECENAME {},{}\r\n", idx + 1, clean));
+        }
+        let group = puzzle.piece_group(idx);
+        if group != 0 {
+            out.push_str(&format!("PIECEGROUP {},{}\r\n", idx + 1, group));
         }
     }
 
@@ -1734,5 +1755,23 @@ mod tests {
         assert_eq!(reparsed.piece_name(0), "Main Frame");
         assert_eq!(reparsed.piece_name(1), "Key, Pin 2");
         assert_eq!(reparsed.piece_display_label(0), "#1 Main Frame");
+    }
+
+    #[test]
+    fn piece_group_directive_roundtrip() {
+        let mut p = Puzzle::new();
+        let mut piece = VoxelGrid::new(Int3D::new(2, 1, 1));
+        piece.set(0, 0, 0, 1);
+        p.pieces.push(piece.clone());
+        piece.force_color(2);
+        p.pieces.push(piece);
+        p.set_piece_group(0, 1);
+        p.set_piece_group(1, 3);
+        p.result = VoxelGrid::new(Int3D::new(2, 2, 1));
+
+        let bytes = serialize_puz_bytes(&p);
+        let reparsed = parse_puz_bytes(&bytes).expect("reparse PIECEGROUP");
+        assert_eq!(reparsed.piece_group(0), 1);
+        assert_eq!(reparsed.piece_group(1), 3);
     }
 }

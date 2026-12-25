@@ -142,6 +142,8 @@ pub struct AnalyzedPiece {
     pub canonical_index: usize,
     /// Multiplicity of this piece group (non-zero only for canonical representative).
     pub group_count: usize,
+    /// Disassembly group ID (`0` = independent; pieces sharing a non-zero group stay assembled together).
+    pub disasm_group: u16,
     pub block_count: usize,
     /// Deduplicated rotations (up to 24); identical orientations are `None`.
     pub rotations: [Option<RotationOffsets>; 24],
@@ -316,6 +318,7 @@ fn analyze_puzzle_inner(
             return Err(AnalysisError::EmptyPiece(cur + 1));
         }
 
+        let cur_disasm_group = puzzle.piece_group(cur);
         let mut canonical_index = cur + 1;
         let mut rotations: [Option<RotationOffsets>; 24] = std::array::from_fn(|_| None);
         let mut block_count = 0usize;
@@ -328,7 +331,9 @@ fn analyze_puzzle_inner(
                 // Rule 1: Identical-piece grouping against earlier canonical pieces.
                 for prev in 0..cur {
                     let prev_piece = &analyzed[prev];
-                    if prev_piece.canonical_index != prev + 1 {
+                    if prev_piece.canonical_index != prev + 1
+                        || prev_piece.disasm_group != cur_disasm_group
+                    {
                         continue;
                     }
                     let matched = prev_piece
@@ -409,6 +414,7 @@ fn analyze_puzzle_inner(
             color: (cur + 1) as u8,
             canonical_index,
             group_count,
+            disasm_group: cur_disasm_group,
             block_count,
             rotations,
             placements,

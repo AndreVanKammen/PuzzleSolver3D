@@ -132,6 +132,7 @@ const INFO_VIEW_TARGET: &str =
 struct EditorSnapshot {
     pieces: Vec<VoxelGrid>,
     piece_names: Vec<String>,
+    piece_groups: Vec<u16>,
     result: VoxelGrid,
     edge: VoxelGrid,
     edge_edited: bool,
@@ -1868,6 +1869,7 @@ impl PuzzleSolverApp {
         EditorSnapshot {
             pieces: self.puzzle.pieces.clone(),
             piece_names: self.puzzle.piece_names.clone(),
+            piece_groups: self.puzzle.piece_groups.clone(),
             result: self.puzzle.result.clone(),
             edge: self.puzzle.edge.clone(),
             edge_edited: self.puzzle.edge_edited,
@@ -1930,6 +1932,7 @@ impl PuzzleSolverApp {
     fn restore_snapshot(&mut self, snap: EditorSnapshot) {
         self.puzzle.pieces = snap.pieces;
         self.puzzle.piece_names = snap.piece_names;
+        self.puzzle.piece_groups = snap.piece_groups;
         self.puzzle.result = snap.result;
         self.puzzle.edge = snap.edge;
         self.puzzle.edge_edited = snap.edge_edited;
@@ -2277,10 +2280,14 @@ impl PuzzleSolverApp {
                 let new_color = (self.puzzle.pieces.len() + 1) as u8;
                 clone.force_color(new_color);
                 let orig_name = self.puzzle.piece_name(self.selected_piece).to_string();
+                let orig_grp = self.puzzle.piece_group(self.selected_piece);
                 self.puzzle.pieces.push(clone);
                 let new_idx = self.puzzle.pieces.len() - 1;
                 if !orig_name.is_empty() {
                     self.puzzle.set_piece_name(new_idx, orig_name);
+                }
+                if orig_grp != 0 {
+                    self.puzzle.set_piece_group(new_idx, orig_grp);
                 }
                 self.selected_piece = new_idx;
             }
@@ -2298,6 +2305,9 @@ impl PuzzleSolverApp {
                 self.puzzle.pieces.remove(self.selected_piece);
                 if self.selected_piece < self.puzzle.piece_names.len() {
                     self.puzzle.piece_names.remove(self.selected_piece);
+                }
+                if self.selected_piece < self.puzzle.piece_groups.len() {
+                    self.puzzle.piece_groups.remove(self.selected_piece);
                 }
                 self.puzzle.sync_piece_metadata();
                 for (i, p) in self.puzzle.pieces.iter_mut().enumerate() {
@@ -2356,10 +2366,16 @@ impl PuzzleSolverApp {
 
                             let fg = contrast_text(color);
                             let font = egui::TextStyle::Button.resolve(ui.style());
+                            let grp = self.puzzle.piece_group(i);
+                            let chip_label = if grp != 0 {
+                                format!("#{} G{grp}", i + 1)
+                            } else {
+                                format!("#{}", i + 1)
+                            };
                             p.text(
                                 egui::Pos2::new(rect.left() + 7.0, rect.center().y),
                                 egui::Align2::LEFT_CENTER,
-                                format!("#{}", i + 1),
+                                chip_label,
                                 font.clone(),
                                 fg,
                             );
@@ -2372,11 +2388,20 @@ impl PuzzleSolverApp {
                                 fg.linear_multiply(0.88),
                             );
 
-                            let resp = resp.on_hover_text(format!(
-                                "{} ({} voxels)",
-                                self.puzzle.piece_display_label(i),
-                                piece.count_nonzero()
-                            ));
+                            let tip = if grp != 0 {
+                                format!(
+                                    "{} — Group {grp} ({} voxels)",
+                                    self.puzzle.piece_display_label(i),
+                                    piece.count_nonzero()
+                                )
+                            } else {
+                                format!(
+                                    "{} ({} voxels)",
+                                    self.puzzle.piece_display_label(i),
+                                    piece.count_nonzero()
+                                )
+                            };
+                            let resp = resp.on_hover_text(tip);
                             if resp.clicked() {
                                 clicked_piece = Some(i);
                             }
@@ -2395,16 +2420,39 @@ impl PuzzleSolverApp {
         let idx = self.selected_piece;
         if idx < self.puzzle.pieces.len() {
             let mut name_buf = self.puzzle.piece_name(idx).to_string();
+            let mut grp_val = self.puzzle.piece_group(idx);
             ui.horizontal(|ui| {
                 ui.label("Name:");
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut name_buf)
-                        .desired_width(110.0)
-                        .hint_text("Optional name"),
+                        .desired_width(96.0)
+                        .hint_text("Optional"),
                 );
                 if resp.changed() {
                     self.puzzle.set_piece_name(idx, name_buf);
                 }
+                ui.label("Grp:");
+                let grp_text = if grp_val == 0 {
+                    "–".to_string()
+                } else {
+                    format!("G{grp_val}")
+                };
+                egui::ComboBox::from_id_salt("piece_disasm_group")
+                    .width(44.0)
+                    .selected_text(grp_text)
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_value(&mut grp_val, 0, "–").changed() {
+                            self.puzzle.set_piece_group(idx, 0);
+                        }
+                        for g in 1..=8u16 {
+                            if ui
+                                .selectable_value(&mut grp_val, g, format!("G{g}"))
+                                .changed()
+                            {
+                                self.puzzle.set_piece_group(idx, g);
+                            }
+                        }
+                    });
             });
             ui.add_space(2.0);
         }

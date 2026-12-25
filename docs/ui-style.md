@@ -36,3 +36,4 @@ Compact conventions for keeping PuzzleSolver3D consistent across desktop and mob
   - **Error** (red, dark): fill `(72, 28, 30)`, stroke `(190, 76, 76)`, text `(255, 198, 198)`.
   - **Success** (green, dark): fill `(24, 58, 42)`, stroke `(68, 168, 112)`, text `(198, 248, 218)`.
 - Workload warnings must be non-blocking when generation can be stopped anytime (no "Continue anyway" gate; offer quick alternatives like `Use Hill-climb` + `Dismiss`).
+- Toolbar and mobile nav buttons use procedural vector `icons::ToolbarIcon` (`toolbar_icon_button`, `nav_tab_button`) rendered crisp at any DPI, with the classic yellow outline (`#FFE040`) painted **only on hover**.

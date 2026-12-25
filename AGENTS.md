@@ -7,9 +7,9 @@ Rust workspace (native + `wasm32-unknown-unknown`) ported from a legacy Delphi 5
 - `crates/puzzlesolver-core/src/analysis.rs` — `RotationOffsets`, piece analysis, symmetry rules, `generate_placements_from_pieces`
 - `crates/puzzlesolver-core/src/solver.rs` — `IncrementalSolver` (bitboard assembly), `Disassembler` / `DisassemblyWorker` (BFS), `SolutionCollector`
 - `crates/puzzlesolver-core/src/generator.rs` — `IncrementalGenerator`, first-move closure decomposition, canonical-min pruning
-- `crates/puzzlesolver-io/src/` — Windows-1252 `.puz` parser/serializer (`puz.rs`, `cp1252.rs`)
+- `crates/puzzlesolver-io/src/` — `.puz` (Windows-1252), BurrTools `.xmpuzzle`, woodworking cut sheets, binary STL, and glTF 2.0 `.glb`
 - `crates/puzzlesolver-io/tests/` — Corpus parser test (`parse_corpus.rs`) & golden/benchmark tests (`golden.rs`)
-- `crates/puzzlesolver-ui/src/app.rs` — Adaptive desktop/mobile UI (`Pieces`, `Result`, `Placements`, `Solve`, `Generate`, `Play`), undo/redo stack
+- `crates/puzzlesolver-ui/src/app.rs` — Adaptive desktop/mobile UI (`Result`, `Placements`, `Generate`, `Pieces`, `Solutions`, `Movie`, `Maker`), undo/redo stack
 - `crates/puzzlesolver-ui/src/renderer_3d.rs` — `three-d` renderer (chamfered voxels, wood textures, shadows/AO, quaternion camera, raycast pivot)
 - `crates/puzzlesolver-ui/src/editor_2d.rs` — 2D Z-layer voxel grid editor
 - `crates/puzzlesolver-ui/src/solver_runner.rs` — Native thread-pool / wasm32 per-frame solver driver
@@ -22,6 +22,8 @@ Rust workspace (native + `wasm32-unknown-unknown`) ported from a legacy Delphi 5
 - If the task involves modifying, debugging, or extending the 3D puzzle generator, read `docs/generator.md` first before making changes.
 - If the task involves modifying, debugging, or optimizing the puzzle solver engine, read `docs/solver.md` first before making changes.
 - If the task involves modifying or extending the UI (`crates/puzzlesolver-ui`), read `docs/ui-style.md` first before making changes.
+- If the task involves BurrTools `.xmpuzzle` I/O, woodworking cut sheets, STL 3D printing, or glTF/Blender/Unreal export, read `docs/maker-and-io.md` first.
+- If the task involves the web bundle, PWA/service worker, `download.html`, GitHub Actions desktop releases, or server deployment, read `docs/releases-and-web.md` first.
 - After completing any major feature or architectural change to the solver or generator, update the corresponding Markdown file (`docs/solver.md` or `docs/generator.md`) to keep it current.
 
 ## Global Spatial & Camera Invariants

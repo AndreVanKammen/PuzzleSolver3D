@@ -1740,6 +1740,7 @@ pub fn import_burrtools_problem(
         let lines: Vec<String> = c.lines().map(ToString::to_string).collect();
         if lines.iter().any(|l| !l.trim().is_empty()) {
             puzzle.info = lines;
+            puzzle.info_popup = doc.comment_popup;
         }
     }
 
@@ -1887,9 +1888,11 @@ pub fn import_burrtools_problem(
                 Vec::new()
             };
 
-            puzzle
-                .solutions
-                .push(PuzzleSolution::new(sol_grid, placements, shifts));
+            let mut ps_sol = PuzzleSolution::new(sol_grid, placements, shifts);
+            if sol.separation.is_none() {
+                ps_sol.separation_info = sol.separation_info.clone();
+            }
+            puzzle.solutions.push(ps_sol);
         }
 
         puzzle.stats.solutions_disassembled = puzzle.solutions.len() as i64;
@@ -1966,13 +1969,6 @@ pub fn import_burrtools_problem(
         );
     }
 
-    if doc.comment_popup && doc.comment.is_some() {
-        report.push_omitted(
-            "Comment popup flag",
-            "Comment text was imported into Puzzle Info, but BurrTools auto-popup behavior is not supported.",
-        );
-    }
-
     if prob.has_assembler {
         report.push_omitted(
             "Saved assembler checkpoint",
@@ -1981,9 +1977,9 @@ pub fn import_burrtools_problem(
     }
 
     if sep_info_only_count > 0 {
-        report.push_omitted(
+        report.push_adapted(
             format!("Move-count-only disassembly ({sep_info_only_count} solution(s))"),
-            "These solutions stored <separationInfo> levels without step-by-step <separation> move trees, so assemblies were imported without animation steps.",
+            "Imported BurrTools <separationInfo> level summary; source file did not include step-by-step move coordinates.",
         );
     }
 
@@ -2569,6 +2565,16 @@ fn serialize_burrtools_doc(doc: &BurrToolsDocument, compress: bool) -> Result<Ve
 
                     if let Some(ref sep) = sol.separation {
                         write_separation_xml(&mut writer, sep)?;
+                    } else if let Some(ref info) = sol.separation_info {
+                        writer
+                            .write_event(Event::Start(BytesStart::new("separationInfo")))
+                            .map_err(|e| BurrToolsError::Xml(e.to_string()))?;
+                        writer
+                            .write_event(Event::Text(BytesText::new(info)))
+                            .map_err(|e| BurrToolsError::Xml(e.to_string()))?;
+                        writer
+                            .write_event(Event::End(BytesEnd::new("separationInfo")))
+                            .map_err(|e| BurrToolsError::Xml(e.to_string()))?;
                     }
 
                     writer
@@ -2589,8 +2595,12 @@ fn serialize_burrtools_doc(doc: &BurrToolsDocument, compress: bool) -> Result<Ve
             .map_err(|e| BurrToolsError::Xml(e.to_string()))?;
 
         if let Some(ref c) = doc.comment {
+            let mut comment_el = BytesStart::new("comment");
+            if doc.comment_popup {
+                comment_el.push_attribute(("popup", ""));
+            }
             writer
-                .write_event(Event::Start(BytesStart::new("comment")))
+                .write_event(Event::Start(comment_el))
                 .map_err(|e| BurrToolsError::Xml(e.to_string()))?;
             writer
                 .write_event(Event::Text(BytesText::new(c)))
@@ -2953,8 +2963,12 @@ pub fn export_burrtools_with_report(
                 asm_num: Some(sol_idx as u64),
                 sol_num: Some(sol_idx as u64),
                 assembly,
+                separation_info: if separation.is_none() {
+                    sol.separation_info.clone()
+                } else {
+                    None
+                },
                 separation,
-                separation_info: None,
             });
         }
     }
@@ -2984,7 +2998,7 @@ pub fn export_burrtools_with_report(
             has_assembler: false,
         }],
         comment: (!puzzle.info.is_empty()).then(|| puzzle.info.join("\n")),
-        comment_popup: false,
+        comment_popup: puzzle.info_popup && !puzzle.info.is_empty(),
         was_compressed: options.compress,
     };
 

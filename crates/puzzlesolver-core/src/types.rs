@@ -719,6 +719,8 @@ pub struct PuzzleSolution {
     pub uniqueness: Option<UniquenessReport>,
     /// Optional saved movie editor timeline (serialized to `.puz` via `MOVIE`).
     pub movie: Option<SavedMovieData>,
+    /// Optional BurrTools `<separationInfo>` level summary when no step-by-step moves exist.
+    pub separation_info: Option<String>,
 }
 
 impl PuzzleSolution {
@@ -730,6 +732,7 @@ impl PuzzleSolution {
             positions: Vec::new(),
             uniqueness: None,
             movie: None,
+            separation_info: None,
         };
         sol.make_positions_from_shifts();
         sol
@@ -960,6 +963,7 @@ pub struct Puzzle {
     /// Optional resumable generator checkpoint saved to `.puz` as `GENSTATE`.
     pub generator_state: Option<crate::generator::GeneratorCheckpoint>,
     pub info: Vec<String>,
+    pub info_popup: bool,
     pub solve_log: Vec<String>,
 }
 
@@ -994,6 +998,7 @@ impl Puzzle {
             generator_stats: None,
             generator_state: None,
             info: Vec::new(),
+            info_popup: false,
             solve_log: Vec::new(),
         }
     }

@@ -451,9 +451,27 @@ fn read_solution_directive(
         }
     }
 
+    let mut separation_info: Option<String> = None;
+    if *cursor < lines.len() {
+        let mut iter = lines[*cursor]
+            .trim_start()
+            .splitn(2, |c: char| c.is_ascii_whitespace());
+        if iter
+            .next()
+            .is_some_and(|kw| kw.eq_ignore_ascii_case("SEPINFO"))
+        {
+            *cursor += 1;
+            let rest = iter.next().unwrap_or("").trim();
+            if !rest.is_empty() {
+                separation_info = Some(rest.to_string());
+            }
+        }
+    }
+
     let mut sol = PuzzleSolution::new(grid, placements, shifts);
     sol.uniqueness = uniqueness;
     sol.movie = movie;
+    sol.separation_info = separation_info;
     sol.make_positions_from_shifts();
     Ok(sol)
 }
@@ -555,6 +573,13 @@ fn write_solution_directive(
                 "S,{},{},{},{},{}\r\n",
                 s.start_ms, s.end_ms, s.ease, s.from_step_milli, s.to_step_milli,
             ));
+        }
+    }
+    if let Some(ref info) = sol.separation_info {
+        let sanitized = info.replace(['\r', '\n'], " ");
+        let trimmed = sanitized.trim();
+        if !trimmed.is_empty() {
+            out.push_str(&format!("SEPINFO {trimmed}\r\n"));
         }
     }
 }
@@ -1158,6 +1183,15 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
                     cursor += 1;
                 }
             }
+            "INFOPOPUP" => {
+                if tokens.len() < 2 {
+                    return Err(ParseError::InvalidSyntax {
+                        line: line_no,
+                        message: "INFOPOPUP requires a value (0 or 1)".to_string(),
+                    });
+                }
+                puzzle.info_popup = parse_u8(line_no, tokens[1])? != 0;
+            }
             "SOLVELOG" => {
                 if tokens.len() < 2 {
                     return Err(ParseError::InvalidSyntax {
@@ -1250,6 +1284,9 @@ pub fn serialize_puz(puzzle: &Puzzle) -> String {
         for line in &puzzle.info {
             out.push_str(line);
             out.push_str("\r\n");
+        }
+        if puzzle.info_popup {
+            out.push_str("INFOPOPUP 1\r\n");
         }
     }
 
@@ -1845,5 +1882,31 @@ mod tests {
         assert_eq!(reparsed.result.max, Int3D::new(28, 2, 1));
         assert_eq!(reparsed.pieces[39].get(0, 0, 0), 40);
         assert_eq!(reparsed.solutions[0].grid, sol_grid);
+    }
+
+    #[test]
+    fn info_popup_and_sepinfo_roundtrip() {
+        let mut p = Puzzle::new();
+        let mut piece = VoxelGrid::new(Int3D::new(1, 1, 1));
+        piece.set(0, 0, 0, 1);
+        p.pieces.push(piece);
+        let mut res = VoxelGrid::new(Int3D::new(1, 1, 1));
+        res.set(0, 0, 0, 1);
+        p.result = res.clone();
+        p.info = vec!["Line 1".to_string(), "Line 2".to_string()];
+        p.info_popup = true;
+        let mut sol = PuzzleSolution::new(res, vec![], vec![]);
+        sol.separation_info = Some("2 2 2 0 0 0".to_string());
+        p.solutions.push(sol);
+        p.solve_analyzed = true;
+
+        let bytes = serialize_puz_bytes(&p);
+        let reparsed = parse_puz_bytes(&bytes).expect("reparse INFOPOPUP and SEPINFO");
+        assert!(reparsed.info_popup);
+        assert_eq!(reparsed.info, vec!["Line 1", "Line 2"]);
+        assert_eq!(
+            reparsed.solutions[0].separation_info.as_deref(),
+            Some("2 2 2 0 0 0")
+        );
     }
 }

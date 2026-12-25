@@ -36,7 +36,7 @@ pub use types::{
 };
 pub use uniqueness::{
     analyze_critical_path, analyze_critical_path_cancellable, effective_edge_grid,
-    effective_result_grid, refine_to_unique, verify_solution_uniqueness,
-    verify_solution_uniqueness_cancellable, CriticalPathAnalysis, RefineOptions, RefineProgress,
-    RefineResult, DEFAULT_UNIQUENESS_MAX_STEPS,
+    effective_result_grid, grid_is_notchable, piece_is_notchable, refine_to_unique,
+    verify_solution_uniqueness, verify_solution_uniqueness_cancellable, CriticalPathAnalysis,
+    RefineOptions, RefineProgress, RefineResult, DEFAULT_UNIQUENESS_MAX_STEPS,
 };

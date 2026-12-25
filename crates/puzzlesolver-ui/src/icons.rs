@@ -37,12 +37,6 @@ pub fn load_app_icon_data() -> Option<egui::IconData> {
 pub struct AppIcons {
     pub app: Option<TextureHandle>,
 
-    pub tb_pieces: Option<TextureHandle>,
-    pub tb_result: Option<TextureHandle>,
-    pub tb_solve: Option<TextureHandle>,
-    pub tb_undo: Option<TextureHandle>,
-    pub tb_info: Option<TextureHandle>,
-
     pub piece_new: Option<TextureHandle>,
     pub piece_copy: Option<TextureHandle>,
     pub piece_delete: Option<TextureHandle>,
@@ -80,12 +74,6 @@ impl AppIcons {
         };
         Self {
             app: load_png_texture(ctx, "app_icon", APP_ICON_PNG, TextureOptions::LINEAR),
-
-            tb_pieces: ld("tb_pieces", include_bytes!("../assets/icons/toolbar_02.png")),
-            tb_result: ld("tb_result", include_bytes!("../assets/icons/toolbar_03.png")),
-            tb_solve: ld("tb_solve", include_bytes!("../assets/icons/toolbar_04.png")),
-            tb_undo: ld("tb_undo", include_bytes!("../assets/icons/toolbar_07.png")),
-            tb_info: ld("tb_info", include_bytes!("../assets/icons/toolbar_10.png")),
 
             piece_new: ld(
                 "piece_new",
@@ -202,42 +190,458 @@ fn load_png_texture(
     Some(ctx.load_texture(name, image, options))
 }
 
-/// Draw a fixed-size toolbar button containing an embedded Delphi icon and text label.
-pub fn toolbar_button(
-    ui: &mut egui::Ui,
-    icon: Option<&TextureHandle>,
-    label: &str,
-    selected: bool,
-    enabled: bool,
-) -> Response {
-    toolbar_button_impl(ui, icon, label, selected, enabled, false)
+/// Crisp low-block-count procedural toolbar icons inspired by the classic Delphi block icons,
+/// rendered vector-sharp at any DPI scale. The yellow outline is painted **only** when hovered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolbarIcon {
+    Result,
+    Placements,
+    Generate,
+    Pieces,
+    Solutions,
+    Movie,
+    Maker,
+    Undo,
+    Redo,
+    Info,
 }
 
-/// Same as `toolbar_button`, but horizontally mirrors the icon (used for Redo from Undo icon).
-pub fn toolbar_button_flipped(
-    ui: &mut egui::Ui,
-    icon: Option<&TextureHandle>,
-    label: &str,
-    selected: bool,
-    enabled: bool,
-) -> Response {
-    toolbar_button_impl(ui, icon, label, selected, enabled, true)
+impl ToolbarIcon {
+    fn logical_width(self, height: f32) -> f32 {
+        match self {
+            ToolbarIcon::Undo | ToolbarIcon::Redo => height * 1.05,
+            ToolbarIcon::Info => height * 1.25,
+            ToolbarIcon::Pieces => height * 1.48,
+            _ => height * 1.38,
+        }
+    }
 }
 
-fn toolbar_button_impl(
+fn with_alpha(c: Color32, enabled: bool) -> Color32 {
+    if enabled {
+        c
+    } else {
+        Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (c.a() as f32 * 0.42).round() as u8)
+    }
+}
+
+/// Paint a mini classic shaded puzzle block inside `r`.
+fn paint_block(
+    p: &egui::Painter,
+    r: Rect,
+    fill: Color32,
+    hi: Color32,
+    shade: Color32,
+    border: Color32,
+    enabled: bool,
+) {
+    let f = with_alpha(fill, enabled);
+    let h = with_alpha(hi, enabled);
+    let s = with_alpha(shade, enabled);
+    let b = with_alpha(border, enabled);
+    p.rect_filled(r, 0.5, f);
+    // Subtle top/left highlight + bottom/right shade for classic beveled voxel look.
+    let bevel = (r.height() * 0.16).clamp(0.8, 1.3);
+    p.line_segment(
+        [Pos2::new(r.left() + 0.5, r.top() + 0.7), Pos2::new(r.right() - 0.5, r.top() + 0.7)],
+        Stroke::new(bevel, h),
+    );
+    p.line_segment(
+        [Pos2::new(r.left() + 0.7, r.top() + 0.5), Pos2::new(r.left() + 0.7, r.bottom() - 0.5)],
+        Stroke::new(bevel, h),
+    );
+    p.line_segment(
+        [Pos2::new(r.left() + 0.5, r.bottom() - 0.7), Pos2::new(r.right() - 0.5, r.bottom() - 0.7)],
+        Stroke::new(bevel, s),
+    );
+    p.line_segment(
+        [Pos2::new(r.right() - 0.7, r.top() + 0.5), Pos2::new(r.right() - 0.7, r.bottom() - 0.5)],
+        Stroke::new(bevel, s),
+    );
+    p.rect_stroke(r, 0.5, Stroke::new(0.8, b), StrokeKind::Inside);
+}
+
+fn paint_hover_outline_rect(p: &egui::Painter, r: Rect, glow: Color32) {
+    p.rect_filled(r.expand(1.5), 1.6, glow);
+}
+
+/// Draw a procedural low-block toolbar icon inside `rect`. Yellow outline appears ONLY on hover.
+pub fn paint_toolbar_icon(
+    p: &egui::Painter,
+    rect: Rect,
+    icon: ToolbarIcon,
+    hovered: bool,
+    enabled: bool,
+) {
+    let glow = Color32::from_rgb(255, 224, 64);
+    let show_glow = hovered && enabled;
+
+    // Classic block palette matching original Delphi toolbar icons.
+    let red = Color32::from_rgb(220, 62, 56);
+    let red_hi = Color32::from_rgb(252, 128, 120);
+    let red_sh = Color32::from_rgb(142, 24, 22);
+    let red_dk = Color32::from_rgb(184, 38, 34);
+    let red_dk_hi = Color32::from_rgb(232, 92, 86);
+    let red_dk_sh = Color32::from_rgb(112, 18, 18);
+
+    let grn = Color32::from_rgb(56, 178, 78);
+    let grn_hi = Color32::from_rgb(134, 232, 144);
+    let grn_sh = Color32::from_rgb(26, 108, 42);
+
+    let seam = Color32::from_rgb(30, 32, 36);
+
+    let cell = |origin: Pos2, cs: f32, x: f32, y: f32| -> Rect {
+        Rect::from_min_size(Pos2::new(origin.x + x * cs, origin.y + y * cs), Vec2::splat(cs))
+    };
+
+    match icon {
+        ToolbarIcon::Result => {
+            // 3×2 checkered target block shape (classic toolbar_03 style).
+            let cs = (rect.width() / 3.25).min(rect.height() / 2.25);
+            let origin = Pos2::new(rect.center().x - 1.5 * cs, rect.center().y - cs);
+            let full = Rect::from_min_size(origin, Vec2::new(3.0 * cs, 2.0 * cs));
+            if show_glow {
+                paint_hover_outline_rect(p, full, glow);
+            }
+            for gy in 0..2 {
+                for gx in 0..3 {
+                    let r = cell(origin, cs, gx as f32, gy as f32);
+                    if (gx + gy) % 2 == 0 {
+                        paint_block(p, r, red, red_hi, red_sh, seam, enabled);
+                    } else {
+                        paint_block(p, r, red_dk, red_dk_hi, red_dk_sh, seam, enabled);
+                    }
+                }
+            }
+        }
+        ToolbarIcon::Pieces => {
+            // Two separated L-triominoes: red L (left) and green L (right) — classic toolbar_02.
+            let cs = (rect.width() / 3.8).min(rect.height() / 2.25);
+            let gap = cs * 0.45;
+            let total_w = 3.0 * cs + gap;
+            let ox = rect.center().x - total_w * 0.5;
+            let oy = rect.center().y - cs;
+            let red_cells = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0)];
+            let grn_origin = Pos2::new(ox + gap, oy);
+            let grn_cells = [(1.0, 0.0), (2.0, 0.0), (2.0, 1.0)];
+
+            if show_glow {
+                for &(cx, cy) in &red_cells {
+                    paint_hover_outline_rect(p, cell(Pos2::new(ox, oy), cs, cx, cy), glow);
+                }
+                for &(cx, cy) in &grn_cells {
+                    paint_hover_outline_rect(p, cell(grn_origin, cs, cx, cy), glow);
+                }
+            }
+            for &(cx, cy) in &red_cells {
+                paint_block(p, cell(Pos2::new(ox, oy), cs, cx, cy), red, red_hi, red_sh, seam, enabled);
+            }
+            for &(cx, cy) in &grn_cells {
+                paint_block(p, cell(grn_origin, cs, cx, cy), grn, grn_hi, grn_sh, seam, enabled);
+            }
+        }
+        ToolbarIcon::Solutions => {
+            // The exact same red L + green L interlocked into a 3×2 target — classic toolbar_04.
+            let cs = (rect.width() / 3.25).min(rect.height() / 2.25);
+            let origin = Pos2::new(rect.center().x - 1.5 * cs, rect.center().y - cs);
+            let full = Rect::from_min_size(origin, Vec2::new(3.0 * cs, 2.0 * cs));
+            if show_glow {
+                paint_hover_outline_rect(p, full, glow);
+            }
+            for &(cx, cy) in &[(0.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                paint_block(p, cell(origin, cs, cx, cy), red, red_hi, red_sh, seam, enabled);
+            }
+            for &(cx, cy) in &[(1.0, 0.0), (2.0, 0.0), (2.0, 1.0)] {
+                paint_block(p, cell(origin, cs, cx, cy), grn, grn_hi, grn_sh, seam, enabled);
+            }
+        }
+        ToolbarIcon::Placements => {
+            // 3×2 subtle target grid with two distinct overlapping placement zone frames (cyan + amber).
+            let cs = (rect.width() / 3.25).min(rect.height() / 2.25);
+            let origin = Pos2::new(rect.center().x - 1.5 * cs, rect.center().y - cs);
+            let full = Rect::from_min_size(origin, Vec2::new(3.0 * cs, 2.0 * cs));
+            if show_glow {
+                paint_hover_outline_rect(p, full, glow);
+            }
+            // Faint background target cells
+            for gy in 0..2 {
+                for gx in 0..3 {
+                    let r = cell(origin, cs, gx as f32, gy as f32);
+                    p.rect_filled(r, 0.4, with_alpha(Color32::from_rgba_unmultiplied(110, 120, 138, 65), enabled));
+                    p.rect_stroke(
+                        r,
+                        0.4,
+                        Stroke::new(0.7, with_alpha(Color32::from_rgba_unmultiplied(140, 152, 170, 130), enabled)),
+                        StrokeKind::Inside,
+                    );
+                }
+            }
+            // Zone A: 2×2 cyan placement region on left
+            let zone_a = Rect::from_min_size(origin, Vec2::new(2.0 * cs, 2.0 * cs));
+            p.rect_filled(
+                zone_a.shrink(0.8),
+                1.0,
+                with_alpha(Color32::from_rgba_unmultiplied(56, 172, 232, 115), enabled),
+            );
+            p.rect_stroke(
+                zone_a.shrink(0.4),
+                1.0,
+                Stroke::new(1.3, with_alpha(Color32::from_rgb(72, 196, 252), enabled)),
+                StrokeKind::Inside,
+            );
+            // Zone B: 2×1 amber placement region overlapping bottom-right
+            let zone_b = Rect::from_min_size(Pos2::new(origin.x + cs, origin.y + cs), Vec2::new(2.0 * cs, cs));
+            p.rect_filled(
+                zone_b.shrink(0.8),
+                1.0,
+                with_alpha(Color32::from_rgba_unmultiplied(244, 180, 56, 145), enabled),
+            );
+            p.rect_stroke(
+                zone_b.shrink(0.4),
+                1.0,
+                Stroke::new(1.3, with_alpha(Color32::from_rgb(255, 204, 88), enabled)),
+                StrokeKind::Inside,
+            );
+        }
+        ToolbarIcon::Generate => {
+            // Solid teal L-base + amber block popping in + crisp gold 4-point sparkle star.
+            let cs = (rect.width() / 3.45).min(rect.height() / 2.35);
+            let origin = Pos2::new(rect.center().x - 1.5 * cs, rect.center().y - 0.85 * cs);
+            let teal = Color32::from_rgb(44, 168, 162);
+            let teal_hi = Color32::from_rgb(112, 224, 218);
+            let teal_sh = Color32::from_rgb(22, 102, 98);
+            let amb = Color32::from_rgb(238, 168, 44);
+            let amb_hi = Color32::from_rgb(255, 214, 120);
+            let amb_sh = Color32::from_rgb(154, 96, 14);
+            let spark_c = Pos2::new(origin.x + 2.35 * cs, origin.y + 0.35 * cs);
+            let sr = cs * 0.72;
+            let base_cells = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0)];
+            let pop_rect = cell(origin, cs, 2.0, 1.0).translate(Vec2::new(0.0, -cs * 0.12));
+
+            let star_pts = |c: Pos2, r_out: f32, r_in: f32| -> Vec<Pos2> {
+                vec![
+                    Pos2::new(c.x, c.y - r_out),
+                    Pos2::new(c.x + r_in, c.y - r_in),
+                    Pos2::new(c.x + r_out, c.y),
+                    Pos2::new(c.x + r_in, c.y + r_in),
+                    Pos2::new(c.x, c.y + r_out),
+                    Pos2::new(c.x - r_in, c.y + r_in),
+                    Pos2::new(c.x - r_out, c.y),
+                    Pos2::new(c.x - r_in, c.y - r_in),
+                ]
+            };
+
+            if show_glow {
+                for &(cx, cy) in &base_cells {
+                    paint_hover_outline_rect(p, cell(origin, cs, cx, cy), glow);
+                }
+                paint_hover_outline_rect(p, pop_rect, glow);
+                p.add(egui::Shape::convex_polygon(
+                    star_pts(spark_c, sr + 1.4, sr * 0.34 + 0.8),
+                    glow,
+                    Stroke::NONE,
+                ));
+            }
+            for &(cx, cy) in &base_cells {
+                paint_block(p, cell(origin, cs, cx, cy), teal, teal_hi, teal_sh, seam, enabled);
+            }
+            paint_block(p, pop_rect, amb, amb_hi, amb_sh, seam, enabled);
+            p.add(egui::Shape::convex_polygon(
+                star_pts(spark_c, sr, sr * 0.30),
+                with_alpha(Color32::from_rgb(255, 224, 92), enabled),
+                Stroke::new(0.7, with_alpha(Color32::from_rgb(138, 92, 12), enabled)),
+            ));
+        }
+        ToolbarIcon::Movie => {
+            // Classic red+green interlocked blocks framed in a dark filmstrip bezel + play badge.
+            let fw = (rect.width() * 0.94).min(rect.height() * 1.40);
+            let fh = (rect.height() * 0.94).min(fw / 1.32);
+            let frame = Rect::from_center_size(rect.center(), Vec2::new(fw, fh));
+            if show_glow {
+                paint_hover_outline_rect(p, frame, glow);
+            }
+            p.rect_filled(frame, 1.5, with_alpha(Color32::from_rgb(36, 40, 48), enabled));
+            p.rect_stroke(
+                frame,
+                1.5,
+                Stroke::new(0.9, with_alpha(Color32::from_rgb(18, 20, 24), enabled)),
+                StrokeKind::Inside,
+            );
+            // Tiny sprocket holes top & bottom
+            let hole_c = with_alpha(Color32::from_rgb(214, 220, 230), enabled);
+            for i in 0..4 {
+                let hx = frame.left() + 2.2 + i as f32 * ((fw - 6.0) / 3.0);
+                p.rect_filled(Rect::from_min_size(Pos2::new(hx, frame.top() + 1.0), Vec2::new(1.8, 1.3)), 0.3, hole_c);
+                p.rect_filled(Rect::from_min_size(Pos2::new(hx, frame.bottom() - 2.3), Vec2::new(1.8, 1.3)), 0.3, hole_c);
+            }
+            // Inner 3×2 mini puzzle screen
+            let screen = Rect::from_min_max(
+                Pos2::new(frame.left() + 1.6, frame.top() + 3.1),
+                Pos2::new(frame.right() - 1.6, frame.bottom() - 3.1),
+            );
+            let cw = screen.width() / 3.0;
+            let ch = screen.height() / 2.0;
+            let mcell = |x: f32, y: f32| {
+                Rect::from_min_size(Pos2::new(screen.left() + x * cw, screen.top() + y * ch), Vec2::new(cw, ch))
+            };
+            for &(cx, cy) in &[(0.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                paint_block(p, mcell(cx, cy), red, red_hi, red_sh, seam, enabled);
+            }
+            for &(cx, cy) in &[(1.0, 0.0), (2.0, 0.0), (2.0, 1.0)] {
+                paint_block(p, mcell(cx, cy), grn, grn_hi, grn_sh, seam, enabled);
+            }
+            // Crisp play triangle centered on screen
+            let pc = screen.center();
+            let pr = ch * 0.62;
+            let tri = vec![
+                Pos2::new(pc.x - pr * 0.6, pc.y - pr),
+                Pos2::new(pc.x + pr * 0.95, pc.y),
+                Pos2::new(pc.x - pr * 0.6, pc.y + pr),
+            ];
+            p.add(egui::Shape::convex_polygon(
+                tri,
+                with_alpha(Color32::from_rgb(255, 248, 224), enabled),
+                Stroke::new(0.8, with_alpha(Color32::from_rgb(28, 30, 34), enabled)),
+            ));
+        }
+        ToolbarIcon::Maker => {
+            // Warm oak notched burr block + steel sawblade edge accent along lower-right.
+            let cs = (rect.width() / 3.45).min(rect.height() / 2.35);
+            let origin = Pos2::new(rect.center().x - 1.5 * cs, rect.center().y - cs);
+            let oak = Color32::from_rgb(196, 138, 74);
+            let oak_hi = Color32::from_rgb(232, 184, 122);
+            let oak_sh = Color32::from_rgb(132, 84, 38);
+            let oak_dk = Color32::from_rgb(168, 112, 56);
+            let oak_dk_hi = Color32::from_rgb(212, 158, 96);
+            let oak_dk_sh = Color32::from_rgb(112, 68, 28);
+            let wood_cells = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (2.0, 0.0)];
+
+            let saw_c = Pos2::new(origin.x + 2.15 * cs, origin.y + 1.35 * cs);
+            let saw_r = cs * 0.72;
+            let steel = with_alpha(Color32::from_rgb(196, 206, 220), enabled);
+            let steel_dk = with_alpha(Color32::from_rgb(76, 86, 102), enabled);
+
+            if show_glow {
+                for &(cx, cy) in &wood_cells {
+                    paint_hover_outline_rect(p, cell(origin, cs, cx, cy), glow);
+                }
+                p.circle_filled(saw_c, saw_r + 1.5, glow);
+            }
+            for &(cx, cy) in &wood_cells {
+                let r = cell(origin, cs, cx, cy);
+                if (cx + cy) as i32 % 2 == 0 {
+                    paint_block(p, r, oak, oak_hi, oak_sh, seam, enabled);
+                } else {
+                    paint_block(p, r, oak_dk, oak_dk_hi, oak_dk_sh, seam, enabled);
+                }
+            }
+            // Tiny crisp circular saw blade badge (maker / woodworking + fabrication icon)
+            let teeth = 8;
+            let mut blade_pts = Vec::with_capacity(teeth * 2);
+            for i in 0..teeth * 2 {
+                let ang = (i as f32 / (teeth * 2) as f32) * std::f32::consts::TAU - 0.3;
+                let rr = if i % 2 == 0 { saw_r } else { saw_r * 0.70 };
+                blade_pts.push(Pos2::new(saw_c.x + ang.cos() * rr, saw_c.y + ang.sin() * rr));
+            }
+            p.add(egui::Shape::convex_polygon(
+                blade_pts,
+                steel,
+                Stroke::new(0.75, steel_dk),
+            ));
+            p.circle_filled(saw_c, (saw_r * 0.28).max(1.1), steel_dk);
+        }
+        ToolbarIcon::Undo | ToolbarIcon::Redo => {
+            // Classic curved red arrow (toolbar_07 style), mirrored for Redo.
+            let dir = if icon == ToolbarIcon::Redo { -1.0 } else { 1.0 };
+            let c = rect.center();
+            let s = rect.height().min(rect.width()) * 0.44;
+            let arrow_fill = with_alpha(Color32::from_rgb(220, 54, 48), enabled);
+            let arrow_border = with_alpha(Color32::from_rgb(104, 18, 18), enabled);
+
+            // Arc path points (curves from bottom-right up to top-left for Undo)
+            let tip = Pos2::new(c.x - dir * s * 0.85, c.y - s * 0.15);
+            let head = vec![
+                tip,
+                Pos2::new(c.x - dir * s * 0.10, c.y - s * 0.78),
+                Pos2::new(c.x - dir * s * 0.10, c.y + s * 0.42),
+            ];
+            let mut curve = Vec::with_capacity(9);
+            for i in 0..=8 {
+                let t = i as f32 / 8.0;
+                let ang = -std::f32::consts::FRAC_PI_2 + t * std::f32::consts::PI * 0.92;
+                let rx = s * 0.82;
+                let ry = s * 0.68;
+                curve.push(Pos2::new(
+                    c.x - dir * s * 0.08 + dir * ang.cos() * rx,
+                    c.y + s * 0.50 + ang.sin() * ry,
+                ));
+            }
+            if show_glow {
+                p.add(egui::Shape::line(
+                    curve.clone(),
+                    Stroke::new(5.6, glow),
+                ));
+                let ghead = vec![
+                    Pos2::new(tip.x - dir * 1.4, tip.y),
+                    Pos2::new(c.x - dir * s * 0.10 + dir * 1.4, c.y - s * 0.78 - 1.4),
+                    Pos2::new(c.x - dir * s * 0.10 + dir * 1.4, c.y + s * 0.42 + 1.4),
+                ];
+                p.add(egui::Shape::convex_polygon(ghead, glow, Stroke::NONE));
+            }
+            p.add(egui::Shape::line(
+                curve.clone(),
+                Stroke::new(3.6, arrow_border),
+            ));
+            p.add(egui::Shape::line(curve, Stroke::new(2.2, arrow_fill)));
+            p.add(egui::Shape::convex_polygon(
+                head,
+                arrow_fill,
+                Stroke::new(0.9, arrow_border),
+            ));
+        }
+        ToolbarIcon::Info => {
+            // Subtle faded 3×2 blocks behind a bold royal-blue `i` circle — classic toolbar_10.
+            let cs = (rect.width() / 3.4).min(rect.height() / 2.4);
+            let origin = Pos2::new(rect.center().x - 1.5 * cs, rect.center().y - cs);
+            let ghost_a = Color32::from_rgba_unmultiplied(165, 174, 190, 95);
+            let ghost_b = Color32::from_rgba_unmultiplied(128, 138, 156, 95);
+            let ghost_s = Color32::from_rgba_unmultiplied(84, 92, 108, 110);
+            for gy in 0..2 {
+                for gx in 0..3 {
+                    let r = cell(origin, cs, gx as f32, gy as f32);
+                    let f = if (gx + gy) % 2 == 0 { ghost_a } else { ghost_b };
+                    p.rect_filled(r, 0.4, with_alpha(f, enabled));
+                    p.rect_stroke(r, 0.4, Stroke::new(0.6, with_alpha(ghost_s, enabled)), StrokeKind::Inside);
+                }
+            }
+            let c = rect.center();
+            let rad = rect.height().min(rect.width()) * 0.43;
+            if show_glow {
+                p.circle_filled(c, rad + 1.5, glow);
+            }
+            p.circle_filled(c, rad, with_alpha(Color32::from_rgb(44, 120, 212), enabled));
+            p.circle_stroke(c, rad, Stroke::new(0.9, with_alpha(Color32::from_rgb(20, 62, 124), enabled)));
+            let white = with_alpha(Color32::WHITE, enabled);
+            p.circle_filled(Pos2::new(c.x, c.y - rad * 0.40), (rad * 0.17).max(1.0), white);
+            p.line_segment(
+                [Pos2::new(c.x, c.y - rad * 0.08), Pos2::new(c.x, c.y + rad * 0.48)],
+                Stroke::new((rad * 0.27).max(1.5), white),
+            );
+        }
+    }
+}
+
+/// Draw a fixed-size toolbar button with a crisp procedural vector icon (yellow outline on hover only).
+pub fn toolbar_icon_button(
     ui: &mut egui::Ui,
-    icon: Option<&TextureHandle>,
+    icon: ToolbarIcon,
     label: &str,
     selected: bool,
     enabled: bool,
-    flip_x: bool,
 ) -> Response {
     let btn_h = 26.0;
     let icon_h = 16.0;
-    let icon_w = icon.map_or(0.0, |t| {
-        let sz = t.resolution_vec2();
-        (sz.x / sz.y.max(1.0) * icon_h).clamp(14.0, 38.0)
-    });
+    let icon_w = icon.logical_width(icon_h);
     let font_id = egui::TextStyle::Button.resolve(ui.style());
     let text_galley = ui.painter().layout_no_wrap(
         label.to_string(),
@@ -245,7 +649,7 @@ fn toolbar_button_impl(
         Color32::PLACEHOLDER,
     );
     let pad_x = 8.0;
-    let gap = if icon.is_some() { 5.0 } else { 0.0 };
+    let gap = 5.0;
     let total_w = pad_x * 2.0 + icon_w + gap + text_galley.size().x;
 
     let sense = if enabled {
@@ -272,27 +676,14 @@ fn toolbar_button_impl(
     p.rect_filled(rect, 4.0, bg);
     p.rect_stroke(rect, 4.0, Stroke::new(1.0, border), StrokeKind::Inside);
 
-    let mut x = rect.left() + pad_x;
-    if let Some(tex) = icon {
-        let img_rect = Rect::from_min_size(
-            Pos2::new(x, rect.center().y - icon_h * 0.5),
-            Vec2::new(icon_w, icon_h),
-        );
-        let tint = if enabled {
-            Color32::WHITE
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 110)
-        };
-        let uv = if flip_x {
-            Rect::from_min_max(Pos2::new(1.0, 0.0), Pos2::new(0.0, 1.0))
-        } else {
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0))
-        };
-        p.image(tex.id(), img_rect, uv, tint);
-        x += icon_w + gap;
-    }
+    let x = rect.left() + pad_x;
+    let icon_rect = Rect::from_min_size(
+        Pos2::new(x, rect.center().y - icon_h * 0.5),
+        Vec2::new(icon_w, icon_h),
+    );
+    paint_toolbar_icon(p, icon_rect, icon, response.hovered(), enabled);
 
-    let text_pos = Pos2::new(x, rect.center().y - text_galley.size().y * 0.5);
+    let text_pos = Pos2::new(x + icon_w + gap, rect.center().y - text_galley.size().y * 0.5);
     p.galley(text_pos, text_galley, fg);
     response
 }
@@ -675,10 +1066,10 @@ pub fn nav_icon_toggle_button(
     response
 }
 
-/// Touch-friendly bottom navigation tab button with optional icon and label.
+/// Touch-friendly bottom navigation tab button with procedural vector icon and label.
 pub fn nav_tab_button(
     ui: &mut egui::Ui,
-    icon: Option<&TextureHandle>,
+    icon: ToolbarIcon,
     label: &str,
     size: Vec2,
     selected: bool,
@@ -709,36 +1100,20 @@ pub fn nav_tab_button(
     p.rect_stroke(rect, 5.0, Stroke::new(1.0, border), StrokeKind::Inside);
 
     let font_id = egui::TextStyle::Button.resolve(ui.style());
-    let text_galley = p.layout_no_wrap(label.to_string(), font_id, fg);
+    let text_galley = p.layout_no_wrap(label.to_string(), font_id, Color32::PLACEHOLDER);
     let icon_h = 16.0;
-    let icon_w = icon.map_or(0.0, |t| {
-        let sz = t.resolution_vec2();
-        (sz.x / sz.y.max(1.0) * icon_h).clamp(14.0, 26.0)
-    });
-    let gap = if icon.is_some() { 5.0 } else { 0.0 };
+    let icon_w = icon.logical_width(icon_h);
+    let gap = 5.0;
     let content_w = icon_w + gap + text_galley.size().x;
-    let mut x = rect.center().x - content_w * 0.5;
+    let x = rect.center().x - content_w * 0.5;
 
-    if let Some(tex) = icon {
-        let img_rect = Rect::from_min_size(
-            Pos2::new(x, rect.center().y - icon_h * 0.5),
-            Vec2::new(icon_w, icon_h),
-        );
-        let tint = if enabled {
-            Color32::WHITE
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 110)
-        };
-        p.image(
-            tex.id(),
-            img_rect,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            tint,
-        );
-        x += icon_w + gap;
-    }
+    let icon_rect = Rect::from_min_size(
+        Pos2::new(x, rect.center().y - icon_h * 0.5),
+        Vec2::new(icon_w, icon_h),
+    );
+    paint_toolbar_icon(p, icon_rect, icon, response.hovered(), enabled);
 
-    let text_pos = Pos2::new(x, rect.center().y - text_galley.size().y * 0.5);
+    let text_pos = Pos2::new(x + icon_w + gap, rect.center().y - text_galley.size().y * 0.5);
     p.galley(text_pos, text_galley, fg);
     response
 }

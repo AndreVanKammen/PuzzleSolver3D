@@ -21,6 +21,9 @@ pub enum FileEvent {
     BurrToolsExported {
         name: String,
     },
+    Exported {
+        name: String,
+    },
     Error(String),
 }
 
@@ -311,6 +314,73 @@ impl FileDialogBridge {
                                 .lock()
                                 .unwrap()
                                 .push(FileEvent::BurrToolsExported { name });
+                        }
+                        Err(e) => {
+                            inbox
+                                .lock()
+                                .unwrap()
+                                .push(FileEvent::Error(format!("Failed to export {name}: {e}")));
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+            });
+        }
+    }
+
+    pub fn save_exported_file(
+        &self,
+        ctx: &egui::Context,
+        default_name: String,
+        filter_name: &'static str,
+        extensions: &'static [&'static str],
+        bytes: Vec<u8>,
+    ) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let inbox = self.inbox.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_file_name(&default_name)
+                    .add_filter(filter_name, extensions)
+                    .save_file()
+                {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| path.display().to_string());
+                    match std::fs::write(&path, &bytes) {
+                        Ok(()) => {
+                            inbox.lock().unwrap().push(FileEvent::Exported { name });
+                        }
+                        Err(e) => {
+                            inbox
+                                .lock()
+                                .unwrap()
+                                .push(FileEvent::Error(format!("Failed to export {name}: {e}")));
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+            });
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            let inbox = self.inbox.clone();
+            let ctx = ctx.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                if let Some(handle) = rfd::AsyncFileDialog::new()
+                    .set_file_name(&default_name)
+                    .add_filter(filter_name, extensions)
+                    .save_file()
+                    .await
+                {
+                    let name = handle.file_name();
+                    match handle.write(&bytes).await {
+                        Ok(()) => {
+                            inbox.lock().unwrap().push(FileEvent::Exported { name });
                         }
                         Err(e) => {
                             inbox

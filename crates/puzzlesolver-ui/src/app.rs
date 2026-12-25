@@ -8,7 +8,11 @@ use puzzlesolver_core::{
     GeneratorOptions, GeneratorSearchMode, GeneratorStats, GeneratorWorkloadWarning, Int3D, Puzzle,
     PuzzleSolution, RefineOptions, SavedCameraPose, VoxelGrid, MAX_PIECES, OUT_OF_PUZ_POS,
 };
-use puzzlesolver_io::{is_burrtools_bytes, parse_puz_bytes};
+use puzzlesolver_io::{
+    export_puzzle_glb, export_puzzle_stl, generate_cut_sheet_html, is_burrtools_bytes,
+    parse_puz_bytes, GltfAnimationSpec, GltfCameraSample, GltfExportOptions, GltfMaterialSpec,
+    GltfTimelineSample, StlExportOptions, StlLayout,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use puzzlesolver_io::serialize_puz_bytes;
 #[cfg(target_arch = "wasm32")]
@@ -24,8 +28,12 @@ use crate::generator_runner::{GeneratorRunner, RefineRunner};
 use crate::icons::{
     camera_icon_button, checkbox_row_info, checkbox_tile, full_slider,
     full_slider_info, icon_label_button, info_icon, media_button, nav_icon_button,
-    nav_icon_toggle_button, nav_tab_button, toggle_button, toolbar_button, toolbar_button_flipped,
-    AppIcons, MediaIcon, NavIcon, MOBILE_BREAKPOINT,
+    nav_icon_toggle_button, nav_tab_button, toggle_button, toolbar_icon_button,
+    AppIcons, MediaIcon, NavIcon, ToolbarIcon, MOBILE_BREAKPOINT,
+};
+use crate::maker_panel::{
+    show_maker_panel, MakerAction, MakerGltfAnimChoice, MakerGltfMaterial, MakerState,
+    MakerStlTarget,
 };
 use crate::movie::{
     draw_easing_preview, format_timecode, EaseType, MovieSelection, MovieTimeline,
@@ -239,6 +247,7 @@ enum AppMode {
     Pieces,
     Solutions,
     Movie,
+    Maker,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,6 +296,9 @@ pub struct PuzzleSolverApp {
     movie_export_status: Option<(String, bool)>,
     #[cfg(not(target_arch = "wasm32"))]
     active_export: Option<ActiveMovieExport>,
+
+    // Maker section state (Woodworking, STL 3D printing, Blender/Unreal glTF export)
+    maker: MakerState,
 
     // Solver state
     solver_runner: Option<SolverRunner>,
@@ -407,6 +419,7 @@ impl PuzzleSolverApp {
             movie_export_status: None,
             #[cfg(not(target_arch = "wasm32"))]
             active_export: None,
+            maker: MakerState::default(),
             solver_runner: None,
             status_message: "Ready".to_string(),
             gen_options,
@@ -1000,6 +1013,9 @@ impl PuzzleSolverApp {
                 }
                 FileEvent::BurrToolsExported { name } => {
                     self.status_message = format!("Exported BurrTools file {name}");
+                }
+                FileEvent::Exported { name } => {
+                    self.status_message = format!("Exported {name}");
                 }
                 FileEvent::Error(msg) => self.status_message = msg,
             }
@@ -2298,6 +2314,35 @@ impl PuzzleSolverApp {
                     self.puzzle.effective_result_without_cage()
                 }
             }
+            AppMode::Maker => {
+                opts.piece_visible = [true; MAX_PIECES];
+                opts.exploded = 0.0;
+                opts.show_result_overlay = false;
+                if self.maker.isolate_piece {
+                    if let Some(pi) = self.maker.selected_piece {
+                        if let Some(p) = self.puzzle.pieces.get(pi) {
+                            p.clone()
+                        } else {
+                            self.puzzle.effective_result_without_cage()
+                        }
+                    } else {
+                        self.puzzle.effective_result_without_cage()
+                    }
+                } else {
+                    opts.highlight_piece = self.maker.selected_piece.map(|i| (i + 1) as u8);
+                    if let Some(sol) = self.puzzle.solutions.get(self.selected_solution) {
+                        cage_overlay = self.puzzle.aligned_cage(sol.grid.max);
+                        sol.grid.clone()
+                    } else if self.puzzle.result.count_nonzero() > 0 {
+                        cage_overlay = self.puzzle.aligned_cage(self.puzzle.result.max);
+                        self.puzzle.effective_result_without_cage()
+                    } else if let Some(p) = self.puzzle.pieces.first() {
+                        p.clone()
+                    } else {
+                        self.puzzle.effective_result_without_cage()
+                    }
+                }
+            }
         };
 
         let hover_editable = match self.mode {
@@ -2584,6 +2629,7 @@ impl PuzzleSolverApp {
                     ui.selectable_value(&mut self.mode, AppMode::Pieces, "Pieces");
                     ui.selectable_value(&mut self.mode, AppMode::Solutions, "Solutions");
                     ui.selectable_value(&mut self.mode, AppMode::Movie, "Movie");
+                    ui.selectable_value(&mut self.mode, AppMode::Maker, "Maker");
                     ui.separator();
                     ui.checkbox(&mut self.show_view_panel, "View Settings Panel");
                     if ui.button("Reset Camera").clicked() {
@@ -2608,9 +2654,9 @@ impl PuzzleSolverApp {
 
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.horizontal(|ui| {
-                if toolbar_button(
+                if toolbar_icon_button(
                     ui,
-                    self.icons.tb_result.as_ref(),
+                    ToolbarIcon::Result,
                     "Result",
                     self.mode == AppMode::Result,
                     true,
@@ -2620,9 +2666,9 @@ impl PuzzleSolverApp {
                 {
                     self.mode = AppMode::Result;
                 }
-                if toolbar_button(
+                if toolbar_icon_button(
                     ui,
-                    self.icons.tb_pieces.as_ref(),
+                    ToolbarIcon::Placements,
                     "Placements",
                     self.mode == AppMode::Placements,
                     true,
@@ -2632,9 +2678,9 @@ impl PuzzleSolverApp {
                 {
                     self.mode = AppMode::Placements;
                 }
-                if toolbar_button(
+                if toolbar_icon_button(
                     ui,
-                    self.icons.tb_pieces.as_ref(),
+                    ToolbarIcon::Generate,
                     "Generate",
                     self.mode == AppMode::Generate,
                     true,
@@ -2644,9 +2690,9 @@ impl PuzzleSolverApp {
                 {
                     self.mode = AppMode::Generate;
                 }
-                if toolbar_button(
+                if toolbar_icon_button(
                     ui,
-                    self.icons.tb_pieces.as_ref(),
+                    ToolbarIcon::Pieces,
                     "Pieces",
                     self.mode == AppMode::Pieces,
                     true,
@@ -2656,9 +2702,9 @@ impl PuzzleSolverApp {
                 {
                     self.mode = AppMode::Pieces;
                 }
-                if toolbar_button(
+                if toolbar_icon_button(
                     ui,
-                    self.icons.tb_solve.as_ref(),
+                    ToolbarIcon::Solutions,
                     "Solutions",
                     self.mode == AppMode::Solutions,
                     true,
@@ -2668,9 +2714,9 @@ impl PuzzleSolverApp {
                 {
                     self.mode = AppMode::Solutions;
                 }
-                if toolbar_button(
+                if toolbar_icon_button(
                     ui,
-                    self.icons.tb_solve.as_ref(),
+                    ToolbarIcon::Movie,
                     "Movie",
                     self.mode == AppMode::Movie,
                     true,
@@ -2681,9 +2727,21 @@ impl PuzzleSolverApp {
                     self.mode = AppMode::Movie;
                     self.ensure_movie_populated();
                 }
+                if toolbar_icon_button(
+                    ui,
+                    ToolbarIcon::Maker,
+                    "Maker",
+                    self.mode == AppMode::Maker,
+                    true,
+                )
+                .on_hover_text("Woodworking cut sheets, watertight 3D printing STL export, and Blender / Unreal Engine glTF export with animation")
+                .clicked()
+                {
+                    self.mode = AppMode::Maker;
+                }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if toolbar_button(ui, self.icons.tb_info.as_ref(), "Info", false, true)
+                    if toolbar_icon_button(ui, ToolbarIcon::Info, "Info", false, true)
                         .on_hover_text("View or edit puzzle notes and description")
                         .clicked()
                     {
@@ -2693,21 +2751,15 @@ impl PuzzleSolverApp {
                     let can_redo = self.can_redo_active();
                     let redo_tip =
                         format!("Redo ({})  [Ctrl+Shift+Z / Ctrl+Y]", self.redo_stack.len());
-                    if toolbar_button_flipped(
-                        ui,
-                        self.icons.tb_undo.as_ref(),
-                        "Redo",
-                        false,
-                        can_redo,
-                    )
-                    .on_hover_text(redo_tip)
-                    .clicked()
+                    if toolbar_icon_button(ui, ToolbarIcon::Redo, "Redo", false, can_redo)
+                        .on_hover_text(redo_tip)
+                        .clicked()
                     {
                         self.apply_redo_active();
                     }
                     let can_undo = self.can_undo_active();
                     let undo_tip = format!("Undo ({})  [Ctrl+Z]", self.undo_stack.len());
-                    if toolbar_button(ui, self.icons.tb_undo.as_ref(), "Undo", false, can_undo)
+                    if toolbar_icon_button(ui, ToolbarIcon::Undo, "Undo", false, can_undo)
                         .on_hover_text(undo_tip)
                         .clicked()
                     {
@@ -5695,6 +5747,224 @@ impl PuzzleSolverApp {
         }
     }
 
+    fn show_maker_section_panel(&mut self, ui: &mut egui::Ui) {
+        let has_solution = !self.puzzle.solutions.is_empty();
+        let has_movie = !self.movie.is_empty();
+        let movie_duration = self.movie.duration;
+        let action = show_maker_panel(
+            ui,
+            &mut self.maker,
+            &self.puzzle,
+            has_solution,
+            has_movie,
+            movie_duration,
+        );
+        if let Some(act) = action {
+            let ctx = ui.ctx().clone();
+            let base_name = self
+                .puzzle_name
+                .strip_suffix(".puz")
+                .or_else(|| self.puzzle_name.strip_suffix(".xmpuzzle"))
+                .unwrap_or(&self.puzzle_name)
+                .to_string();
+            let colors: Vec<[u8; 3]> = (1..=MAX_PIECES as u8)
+                .map(|id| {
+                    let c = piece_color(id);
+                    [c.r(), c.g(), c.b()]
+                })
+                .collect();
+            let cage_rgb = [CAGE_COLOR.r(), CAGE_COLOR.g(), CAGE_COLOR.b()];
+
+            match act {
+                MakerAction::ExportCutSheet => {
+                    let html = generate_cut_sheet_html(
+                        &self.puzzle,
+                        &base_name,
+                        self.maker.wood_voxel_size_mm,
+                        self.maker.wood_unit,
+                        &colors,
+                    );
+                    self.files.save_exported_file(
+                        &ctx,
+                        format!("{base_name}_cut_sheet.html"),
+                        "HTML Cut Sheet",
+                        &["html", "htm"],
+                        html.into_bytes(),
+                    );
+                    self.status_message = "Preparing printable workshop cut sheet…".to_string();
+                }
+                MakerAction::ExportStl => {
+                    let layout = match self.maker.stl_target {
+                        MakerStlTarget::PrintBed => StlLayout::PrintBed {
+                            spacing_mm: self.maker.stl_bed_spacing_mm,
+                            auto_orient_flat: self.maker.stl_auto_orient_flat,
+                        },
+                        MakerStlTarget::SelectedPiece => StlLayout::SelectedPiece {
+                            piece_index: self.maker.selected_piece.unwrap_or(0),
+                            auto_orient_flat: self.maker.stl_auto_orient_flat,
+                        },
+                        MakerStlTarget::Assembled => StlLayout::Assembled,
+                    };
+                    let sol_idx = if !self.puzzle.solutions.is_empty() {
+                        Some(self.selected_solution.min(self.puzzle.solutions.len() - 1))
+                    } else {
+                        None
+                    };
+                    let opts = StlExportOptions {
+                        voxel_size_mm: self.maker.stl_voxel_size_mm,
+                        margin_mm: self.maker.stl_margin_mm,
+                        chamfer_mm: self.maker.stl_chamfer_mm,
+                        solid_pieces: self.maker.stl_solid_pieces,
+                        include_cage: self.maker.stl_include_cage,
+                        layout,
+                    };
+                    match export_puzzle_stl(&self.puzzle, sol_idx, &opts) {
+                        Ok((bytes, stats)) => {
+                            self.status_message = format!(
+                                "STL ready: {} part(s), {} tris ({:.1} × {:.1} × {:.1} mm)",
+                                stats.piece_count,
+                                stats.triangle_count,
+                                stats.size_mm[0],
+                                stats.size_mm[1],
+                                stats.size_mm[2],
+                            );
+                            let suffix = match self.maker.stl_target {
+                                MakerStlTarget::PrintBed => "print_bed".to_string(),
+                                MakerStlTarget::SelectedPiece => {
+                                    format!("piece_{}", self.maker.selected_piece.unwrap_or(0) + 1)
+                                }
+                                MakerStlTarget::Assembled => "assembled".to_string(),
+                            };
+                            self.files.save_exported_file(
+                                &ctx,
+                                format!("{base_name}_{suffix}.stl"),
+                                "STL 3D Mesh",
+                                &["stl"],
+                                bytes,
+                            );
+                        }
+                        Err(e) => {
+                            self.status_message = format!("STL export failed: {e}");
+                        }
+                    }
+                }
+                MakerAction::ExportGltf => {
+                    let sol_idx = if !self.puzzle.solutions.is_empty() {
+                        Some(self.selected_solution.min(self.puzzle.solutions.len() - 1))
+                    } else {
+                        None
+                    };
+                    let wood_assets: Vec<(&str, &[u8])> = WOOD_TEXTURES
+                        .iter()
+                        .map(|w| (w.name, w.png_bytes))
+                        .collect();
+                    let materials = match self.maker.gltf_material {
+                        MakerGltfMaterial::WoodTextures => GltfMaterialSpec::WoodTextures {
+                            wood_pngs: &wood_assets,
+                            single_wood_index: if self.maker.gltf_per_piece_wood {
+                                None
+                            } else {
+                                Some(self.maker.gltf_wood_index)
+                            },
+                            tint_amount: self.maker.gltf_wood_tint,
+                            piece_colors: &colors,
+                            cage_color: cage_rgb,
+                        },
+                        MakerGltfMaterial::SolidColors => GltfMaterialSpec::SolidColors {
+                            piece_colors: &colors,
+                            cage_color: cage_rgb,
+                        },
+                    };
+                    let animation = match self.maker.gltf_anim {
+                        MakerGltfAnimChoice::Disassembly if sol_idx.is_some() => {
+                            GltfAnimationSpec::Disassembly {
+                                solution_index: sol_idx.unwrap(),
+                                seconds_per_step: self.maker.gltf_seconds_per_step,
+                                fps: self.maker.gltf_fps,
+                                smooth_ease: self.maker.gltf_smooth_ease,
+                                hide_removed_pieces: self.maker.gltf_hide_removed,
+                            }
+                        }
+                        MakerGltfAnimChoice::Movie if sol_idx.is_some() && !self.movie.is_empty() => {
+                            let dur = self.movie.duration.max(0.2);
+                            let rate = self.maker.gltf_fps.clamp(10, 60) as f32;
+                            let count = ((dur * rate).ceil() as usize).max(2);
+                            let mut samples = Vec::with_capacity(count + 1);
+                            for i in 0..=count {
+                                let t = dur * (i as f32 / count as f32);
+                                let step_progress = self.movie.evaluate_step(t);
+                                let camera = if self.maker.gltf_include_camera {
+                                    self.movie.evaluate_camera(t).map(|(orient, dist, target)| {
+                                        let forward_back = orient * vec3(0.0, 0.0, 1.0);
+                                        let pos = target + forward_back * dist;
+                                        GltfCameraSample {
+                                            position: [pos.x, pos.y, pos.z],
+                                            rotation_xyzw: [
+                                                orient.v.x, orient.v.y, orient.v.z, orient.s,
+                                            ],
+                                        }
+                                    })
+                                } else {
+                                    None
+                                };
+                                samples.push(GltfTimelineSample {
+                                    time: t,
+                                    step_progress,
+                                    camera,
+                                });
+                            }
+                            GltfAnimationSpec::Movie {
+                                solution_index: sol_idx.unwrap(),
+                                clip_name: "Movie".to_string(),
+                                samples,
+                                include_camera: self.maker.gltf_include_camera,
+                                fov_y_rad: 45.0_f32.to_radians(),
+                                hide_removed_pieces: self.maker.gltf_hide_removed,
+                            }
+                        }
+                        _ => GltfAnimationSpec::None,
+                    };
+                    let opts = GltfExportOptions {
+                        preset: self.maker.gltf_preset,
+                        voxel_size_mm: self.maker.gltf_voxel_size_mm,
+                        margin_mm: self.maker.gltf_margin_mm,
+                        chamfer_mm: self.maker.gltf_chamfer_mm,
+                        solid_pieces: self.maker.gltf_solid_pieces,
+                        include_cage: self.maker.gltf_include_cage,
+                        solution_index: sol_idx,
+                        materials,
+                        animation,
+                    };
+                    match export_puzzle_glb(&self.puzzle, &opts) {
+                        Ok((bytes, stats)) => {
+                            self.status_message = format!(
+                                "glTF ready: {} mesh(es), {} tris, {} anim sample(s), {:.1} KB",
+                                stats.mesh_count,
+                                stats.triangle_count,
+                                stats.animation_samples,
+                                stats.bytes_len as f32 / 1024.0,
+                            );
+                            let tag = match self.maker.gltf_preset {
+                                puzzlesolver_io::GltfTargetPreset::Blender => "blender",
+                                puzzlesolver_io::GltfTargetPreset::UnrealEngine => "unreal",
+                            };
+                            self.files.save_exported_file(
+                                &ctx,
+                                format!("{base_name}_{tag}.glb"),
+                                "glTF 2.0 Binary",
+                                &["glb"],
+                                bytes,
+                            );
+                        }
+                        Err(e) => {
+                            self.status_message = format!("glTF export failed: {e}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn show_mobile_bottom_nav(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let pal = UiPalette::from_ui(ui);
         egui::Panel::bottom("mobile_nav")
@@ -5817,6 +6087,18 @@ impl PuzzleSolverApp {
                                     }
                                 });
                                 ui.separator();
+                                if ui.button("Movie editor").clicked() {
+                                    self.mode = AppMode::Movie;
+                                    self.ensure_movie_populated();
+                                    self.mobile_show_view = false;
+                                    ui.close();
+                                }
+                                if ui.button("Maker (Woodworking / STL / 3D)…").clicked() {
+                                    self.mode = AppMode::Maker;
+                                    self.mobile_show_view = false;
+                                    ui.close();
+                                }
+                                ui.separator();
                                 if ui.button("Info…").clicked() {
                                     self.info_draft = self.puzzle.info.join("\n");
                                     self.show_info_window = true;
@@ -5854,7 +6136,7 @@ impl PuzzleSolverApp {
                             );
                         if nav_tab_button(
                             ui,
-                            self.icons.tb_pieces.as_ref(),
+                            ToolbarIcon::Pieces,
                             "Design",
                             Vec2::new(tab_w, btn_h),
                             design_selected,
@@ -5873,7 +6155,7 @@ impl PuzzleSolverApp {
                         }
                         if nav_tab_button(
                             ui,
-                            self.icons.tb_pieces.as_ref(),
+                            ToolbarIcon::Generate,
                             "Generate",
                             Vec2::new(tab_w, btn_h),
                             !self.mobile_show_view && self.mode == AppMode::Generate,
@@ -5886,7 +6168,7 @@ impl PuzzleSolverApp {
                         }
                         if nav_tab_button(
                             ui,
-                            self.icons.tb_solve.as_ref(),
+                            ToolbarIcon::Solutions,
                             "Solutions",
                             Vec2::new(tab_w, btn_h),
                             !self.mobile_show_view && self.mode == AppMode::Solutions,
@@ -5923,7 +6205,7 @@ impl PuzzleSolverApp {
                             .max(56.0);
                         if nav_tab_button(
                             ui,
-                            self.icons.tb_pieces.as_ref(),
+                            ToolbarIcon::Pieces,
                             "Pieces",
                             Vec2::new(tab_w, btn_h),
                             !self.mobile_show_view && self.mode == AppMode::Pieces,
@@ -5936,7 +6218,7 @@ impl PuzzleSolverApp {
                         }
                         if nav_tab_button(
                             ui,
-                            self.icons.tb_result.as_ref(),
+                            ToolbarIcon::Result,
                             "Result",
                             Vec2::new(tab_w, btn_h),
                             !self.mobile_show_view && self.mode == AppMode::Result,
@@ -5949,7 +6231,7 @@ impl PuzzleSolverApp {
                         }
                         if nav_tab_button(
                             ui,
-                            self.icons.tb_pieces.as_ref(),
+                            ToolbarIcon::Placements,
                             "Places",
                             Vec2::new(tab_w, btn_h),
                             !self.mobile_show_view && self.mode == AppMode::Placements,
@@ -7391,7 +7673,8 @@ impl eframe::App for PuzzleSolverApp {
                                 AppMode::Placements => self.show_placements_panel(ui),
                                 AppMode::Generate => self.show_generate_panel(ui),
                                 AppMode::Solutions => self.show_solutions_panel(ui),
-                        AppMode::Movie => self.show_movie_panel(ui),
+                                AppMode::Movie => self.show_movie_panel(ui),
+                                AppMode::Maker => self.show_maker_section_panel(ui),
                             }
                         }
                         ui.add_space(10.0);
@@ -7441,6 +7724,7 @@ impl eframe::App for PuzzleSolverApp {
                         AppMode::Generate => self.show_generate_panel(ui),
                         AppMode::Solutions => self.show_solutions_panel(ui),
                         AppMode::Movie => self.show_movie_panel(ui),
+                        AppMode::Maker => self.show_maker_section_panel(ui),
                     });
                 });
 

@@ -31,7 +31,6 @@ pub struct CriticalPathAnalysis {
 /// Configuration for critical-path-guided small-change refinement (`refine_to_unique`).
 #[derive(Debug, Clone)]
 pub struct RefineOptions {
-    pub outer_limits: bool,
     pub require_connected: bool,
     pub notchable_only: bool,
     pub allow_empty: bool,
@@ -50,7 +49,6 @@ pub struct RefineOptions {
 impl Default for RefineOptions {
     fn default() -> Self {
         Self {
-            outer_limits: true,
             require_connected: true,
             notchable_only: false,
             allow_empty: true,
@@ -146,15 +144,16 @@ pub fn effective_result_grid(puzzle: &Puzzle, solution: &PuzzleSolution) -> Voxe
     strip_cage(union)
 }
 
-/// Build the outer-limits `edge` grid matching `result_shape`.
+/// Build the `Must contain` (`edge`) grid matching `result_shape`.
 pub fn effective_edge_grid(puzzle: &Puzzle, result_shape: &VoxelGrid) -> VoxelGrid {
-    let mut edge = if puzzle.edge_edited
-        && puzzle.edge.max == result_shape.max
-        && puzzle.edge.count_nonzero() > 0
-    {
-        puzzle.edge.clone()
+    let mut edge = if puzzle.edge_edited {
+        if puzzle.edge.max == result_shape.max {
+            puzzle.edge.clone()
+        } else {
+            puzzle.edge.resized(result_shape.max)
+        }
     } else {
-        result_shape.default_edge_grid(true)
+        result_shape.default_edge_grid(false)
     };
     if let Some(cg) = puzzle.aligned_cage(result_shape.max) {
         for (dst, &c) in edge.data.iter_mut().zip(cg.data.iter()) {
@@ -176,7 +175,6 @@ pub fn verify_solution_uniqueness(
     result_shape: &VoxelGrid,
     edge_shape: Option<&VoxelGrid>,
     cage_shape: Option<&VoxelGrid>,
-    outer_limits: bool,
     stop_after_easier: bool,
     max_solver_steps: usize,
 ) -> UniquenessReport {
@@ -185,7 +183,6 @@ pub fn verify_solution_uniqueness(
         result_shape,
         edge_shape,
         cage_shape,
-        outer_limits,
         stop_after_easier,
         max_solver_steps,
         None,
@@ -200,7 +197,6 @@ pub fn verify_solution_uniqueness_cancellable(
     result_shape: &VoxelGrid,
     edge_shape: Option<&VoxelGrid>,
     cage_shape: Option<&VoxelGrid>,
-    outer_limits: bool,
     stop_after_easier: bool,
     max_solver_steps: usize,
     cancel: Option<&AtomicBool>,
@@ -237,7 +233,7 @@ pub fn verify_solution_uniqueness_cancellable(
         tmp.edge = edge.clone();
         tmp.edge_edited = true;
     } else {
-        tmp.edge = result_shape.default_edge_grid(true);
+        tmp.edge = result_shape.default_edge_grid(false);
         tmp.edge_edited = false;
     }
     if let Some(cage) = cage_shape {
@@ -246,7 +242,6 @@ pub fn verify_solution_uniqueness_cancellable(
     tmp.options = SolveOptions {
         save_solutions: true,
         disassemble: true,
-        outer_limits,
         allow_doubles: false,
         scan_for_placement: false,
     };
@@ -822,7 +817,6 @@ pub fn refine_to_unique(
         result_shape,
         edge_shape,
         active_cage,
-        options.outer_limits,
         false,
         options.max_solver_steps,
         Some(cancel),
@@ -881,7 +875,7 @@ pub fn refine_to_unique(
 
     let edge_grid = edge_shape
         .cloned()
-        .unwrap_or_else(|| result_shape.default_edge_grid(true));
+        .unwrap_or_else(|| result_shape.default_edge_grid(false));
     let max_depth = options.max_edits.clamp(1, 3);
     let max_cands = options.max_candidates_per_depth.max(16);
     let beam_width = 5usize;
@@ -951,7 +945,7 @@ pub fn refine_to_unique(
                     if parent.cp.critical_voxels[vidx] {
                         continue;
                     }
-                    if options.outer_limits && edge_grid.data[vidx] != 0 {
+                    if edge_grid.data[vidx] != 0 {
                         continue;
                     }
                     edits.push((2, vidx, 0));
@@ -1030,7 +1024,6 @@ pub fn refine_to_unique(
                     result_shape,
                     edge_shape,
                     active_cage,
-                    options.outer_limits,
                     false,
                     options.max_solver_steps,
                     Some(cancel),

@@ -837,7 +837,6 @@ pub fn is_duplicate_solution(existing: &[PuzzleSolution], candidate: &VoxelGrid)
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SolveOptions {
-    pub outer_limits: bool,
     pub disassemble: bool,
     pub allow_doubles: bool,
     pub save_solutions: bool,
@@ -847,7 +846,6 @@ pub struct SolveOptions {
 impl Default for SolveOptions {
     fn default() -> Self {
         Self {
-            outer_limits: true,
             disassemble: true,
             allow_doubles: false,
             save_solutions: true,
@@ -1063,6 +1061,17 @@ impl Puzzle {
         if !self.edge_edited {
             self.edge = self.effective_result_without_cage().default_edge_grid(false);
         }
+    }
+
+    /// Mark `Must contain` (`edge`) as explicitly empty so no voxels are required to be filled.
+    pub fn clear_must_contain(&mut self) {
+        let target = if self.result.max.x > 0 && self.result.max.y > 0 && self.result.max.z > 0 {
+            self.result.max
+        } else {
+            self.edge.max
+        };
+        self.edge = VoxelGrid::new(target);
+        self.edge_edited = true;
     }
 
     /// Returns `true` when this puzzle defines at least one immovable cage voxel.

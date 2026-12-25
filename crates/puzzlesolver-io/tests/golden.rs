@@ -185,7 +185,6 @@ fn regression_altekube_outer_limits_has_no_outer_holes() {
 
     let mut puzzle =
         parse_puz_file(test_data_path("altekube desgin Jerry J.puz")).expect("parse altekube");
-    puzzle.options.outer_limits = true;
     puzzle.options.disassemble = false;
     puzzle.options.save_solutions = true;
 
@@ -293,7 +292,6 @@ fn generator_produces_valid_disassemblable_notchable_6_piece_burrs() {
     assert_eq!(puzzle.placement_volumes.len(), 6);
 
     let opts = GeneratorOptions {
-        outer_limits: true,
         require_connected: true,
         disassemble_only: true,
         notchable_only: true,
@@ -353,7 +351,6 @@ fn cutler_general_solid_6_piece_burr() {
     puzzle.placement_volumes = puzzle.generate_placements_from_solution(0, true);
 
     let opts = GeneratorOptions {
-        outer_limits: true,
         require_connected: true,
         disassemble_only: true,
         notchable_only: false,
@@ -417,7 +414,6 @@ fn cutler_holey_notchable_6_piece_burr() {
 
     for max_empty in [1usize, 2, 3, 4, 32] {
         let opts = GeneratorOptions {
-            outer_limits: true,
             require_connected: true,
             disassemble_only: true,
             notchable_only: true,
@@ -477,7 +473,6 @@ fn cutler_holey_notchable_full_parallel() {
     puzzle.placement_volumes = puzzle.generate_placements_from_solution(0, true);
 
     let opts = GeneratorOptions {
-        outer_limits: true,
         require_connected: true,
         disassemble_only: true,
         notchable_only: true,
@@ -600,7 +595,6 @@ fn bumped_placement_accepts_16_overlap_voxels() {
         p.placement_volumes[2].set(x, y, z, 3);
     }
     let opts = GeneratorOptions {
-        outer_limits: true,
         require_connected: true,
         disassemble_only: true,
         notchable_only: false,

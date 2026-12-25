@@ -19,14 +19,14 @@ Location: `crates/puzzlesolver-core/src/{types.rs, analysis.rs, solver.rs}`, dri
 1. **Piece Analysis (`analyze_puzzle_inner`):**
    - Generates up to 24 unique rotations per piece (deduplicated by `RotationOffsets::check_equal`).
    - Scans legal grid translations against `result` and optional `placement_volumes` restriction (`puzzle.placement_volumes`).
-   - Enforces `outer_limits` (populates `edge_offsets` for voxels that must be covered) and tracks `empty_room = result_blocks - piece_blocks`.
+   - Enforces required `Must contain` (`Puzzle.edge`) voxels (populates `edge_offsets`, defaulting to the outer shell when `!edge_edited`) and tracks `empty_room = result_blocks - piece_blocks`.
    - When `puzzle.has_cage()` is true, masks cage voxels out of `result_offsets` and `edge_offsets`, stores `cage_ro: Option<RotationOffsets>` on `AnalysisResult`, and restricts `result_symmetry` (Rule 4) to rotations that also preserve `puzzle.cage`.
    - Groups identical pieces and sorts by ascending placement count (most-constrained first).
 2. **Assembly Search (`IncrementalSolver`):**
    - Iterative DFS backtracking over packed `u64` bitboards (`PieceBitInfo.bits`).
    - Checks overlap with bitwise AND and places with bitwise OR.
    - Tracks `piece_mask` (already placed pieces) and `empty_room` budget.
-   - **Critical `outer_limits` leaf check:** at `p_left == 0`, required `edge_offsets` must still be verified — never skip the required-voxel check on the final piece placement (fixed bug from `8c2bd04`, tested by `outer_limits_rejects_leaf_placement_with_outer_hole` and `regression_altekube_outer_limits_has_no_outer_holes`).
+   - **Critical `edge_offsets` leaf check:** at `p_left == 0`, required `edge_offsets` must still be verified — never skip the required-voxel check on the final piece placement (fixed bug from `8c2bd04`, tested by `outer_limits_rejects_leaf_placement_with_outer_hole` and `regression_altekube_outer_limits_has_no_outer_holes`).
 3. **Disassembly Search (`Disassembler::disassemble`):**
    - Level-by-level BFS (`tree_depth += 1`) over relative piece positions (anchored at the first **active** piece `piece1_index` with `!out_of_puzzle && sub_move_level == 0`).
    - **Exact closed-subset move enumeration (BurrTools-compatible):** for each of the 6 axis directions, runs a backward 0-gap BFS from `piece1_index` to eliminate anchor-blocked pieces immediately, compresses the remaining unconstrained pieces into strongly connected components (`u32` bitmask transitive closure), and enumerates **all** non-empty 0-closed subsets (single-SCC closures first, then multi-SCC unions via fixed-stack DFS, capped only for pathological `>12`-SCC loose states). This finds simultaneous same-direction moves of non-touching pieces (e.g. `burr_L12_1.puz` solving at its true BurrTools Level 10 instead of L11.2/L12), fixes the legacy `collect_move_group` mid-DFS `max_move_len` corruption bug, deduplicates complementary partitions `(S, dir)` vs `(A\S, -dir)` canonically (flipping to the smaller half `move_count <= pieces_remaining / 2` for animation and splits), and prefers smaller-`move_count` exits (e.g. 1-piece exits over multi-piece splits) at the same BFS depth.
@@ -50,7 +50,7 @@ Location: `crates/puzzlesolver-core/src/{types.rs, analysis.rs, solver.rs}`, dri
 ## Invariants (Do Not Break)
 - `offset(x, y, z) = max.x * (max.y * z + y) + x` across `types.rs`, `analysis.rs`, and `solver.rs`.
 - `do_rot(rot, p, max)` expects **`max`** (not `max - 1`).
-- `outer_limits` must be checked on leaf placement (`p_left == 0`) as well as internal nodes.
+- Required `edge_offsets` (`Must contain`) must be checked on leaf placement (`p_left == 0`) as well as internal nodes.
 - Rule 4 symmetry pruning must verify `placements_invariant_under_rot` when placements are defined.
 - `SolverRunner` must stay non-blocking on both native and `wasm32` (`step_budget` yields regularly).
 - `generate_placements_from_pieces` runs unrestricted analysis, groups placements by bounding box, and OR's occupied voxels together (does not OR literal pieces).

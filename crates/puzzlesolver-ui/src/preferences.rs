@@ -47,7 +47,6 @@ impl SolvingPreferences {
 pub struct GeneratingPreferences {
     pub search_mode: GeneratorSearchMode,
     pub start_from_solution: bool,
-    pub outer_limits: bool,
     pub disassemble_only: bool,
     pub notchable_only: bool,
     pub max_notchable_combinations: usize,
@@ -77,7 +76,6 @@ impl GeneratingPreferences {
         Self {
             search_mode: opts.search_mode,
             start_from_solution: opts.start_from_solution,
-            outer_limits: opts.outer_limits,
             disassemble_only: opts.disassemble_only,
             notchable_only: opts.notchable_only,
             max_notchable_combinations: opts.max_notchable_combinations,
@@ -100,7 +98,6 @@ impl GeneratingPreferences {
     pub fn apply_to(&self, opts: &mut GeneratorOptions) {
         opts.search_mode = self.search_mode;
         opts.start_from_solution = self.start_from_solution;
-        opts.outer_limits = self.outer_limits;
         opts.require_connected = true;
         opts.disassemble_only = self.disassemble_only;
         opts.notchable_only = self.notchable_only;
@@ -247,10 +244,6 @@ impl AppPreferences {
             self.solving.default_options.disassemble
         ));
         out.push_str(&format!(
-            "outer_limits = {}\n",
-            self.solving.default_options.outer_limits
-        ));
-        out.push_str(&format!(
             "allow_doubles = {}\n",
             self.solving.default_options.allow_doubles
         ));
@@ -263,10 +256,6 @@ impl AppPreferences {
         out.push_str(&format!(
             "start_from_solution = {}\n",
             self.generating.start_from_solution
-        ));
-        out.push_str(&format!(
-            "outer_limits = {}\n",
-            self.generating.outer_limits
         ));
         out.push_str(&format!(
             "disassemble_only = {}\n",
@@ -390,11 +379,6 @@ impl AppPreferences {
                             prefs.solving.default_options.disassemble = b;
                         }
                     }
-                    "outer_limits" => {
-                        if let Some(b) = parse_bool(val) {
-                            prefs.solving.default_options.outer_limits = b;
-                        }
-                    }
                     "allow_doubles" => {
                         if let Some(b) = parse_bool(val) {
                             prefs.solving.default_options.allow_doubles = b;
@@ -411,11 +395,6 @@ impl AppPreferences {
                     "start_from_solution" => {
                         if let Some(b) = parse_bool(val) {
                             prefs.generating.start_from_solution = b;
-                        }
-                    }
-                    "outer_limits" => {
-                        if let Some(b) = parse_bool(val) {
-                            prefs.generating.outer_limits = b;
                         }
                     }
                     "disassemble_only" => {
@@ -716,7 +695,6 @@ mod tests {
         prefs.solving.keep_easiest_solutions = 25;
         prefs.solving.keep_hardest_solutions = 75;
         prefs.solving.max_threads = 12;
-        prefs.solving.default_options.outer_limits = false;
         prefs.solving.default_options.allow_doubles = true;
 
         prefs.generating.search_mode = GeneratorSearchMode::HillClimb;

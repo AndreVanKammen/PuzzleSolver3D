@@ -128,9 +128,6 @@ pub struct GeneratorOptions {
     /// Seed Hill-climb from an existing solution and mutate it to discover higher-level or
     /// cleaner (fewer exposed faces / holes / notches) variants.
     pub start_from_solution: bool,
-    /// Every voxel in the target's `edge` grid ("What must be filled") covered by the placement
-    /// union must be assigned to a piece (no outer holes).
-    pub outer_limits: bool,
     /// Require every generated piece to form a single 6-connected 3D component.
     pub require_connected: bool,
     /// Reject assemblies that cannot be disassembled via BFS shift moves.
@@ -183,7 +180,6 @@ impl Default for GeneratorOptions {
         Self {
             search_mode: GeneratorSearchMode::Auto,
             start_from_solution: false,
-            outer_limits: true,
             require_connected: true,
             disassemble_only: true,
             notchable_only: true,
@@ -670,24 +666,22 @@ pub fn checkpoint_fingerprint(puzzle: &Puzzle, options: &GeneratorOptions) -> u6
     } else {
         mix(&[0u8]);
     }
-    if options.outer_limits {
-        let res_shape = if puzzle.result.max == max && puzzle.result.count_nonzero() > 0 {
-            puzzle.result.clone()
-        } else {
-            let mut u = VoxelGrid::new(max);
-            for pv in &active {
-                for (i, &v) in pv.data.iter().enumerate() {
-                    if v != 0 {
-                        u.data[i] = 1;
-                    }
+    let res_shape = if puzzle.result.max == max && puzzle.result.count_nonzero() > 0 {
+        puzzle.result.clone()
+    } else {
+        let mut u = VoxelGrid::new(max);
+        for pv in &active {
+            for (i, &v) in pv.data.iter().enumerate() {
+                if v != 0 {
+                    u.data[i] = 1;
                 }
             }
-            u
-        };
-        let edge = effective_edge_grid(puzzle, &res_shape);
-        for &v in &edge.data {
-            mix(&[u8::from(v != 0)]);
         }
+        u
+    };
+    let edge = effective_edge_grid(puzzle, &res_shape);
+    for &v in &edge.data {
+        mix(&[u8::from(v != 0)]);
     }
     mix(&[match options.search_mode {
         GeneratorSearchMode::Auto => 0,
@@ -697,7 +691,6 @@ pub fn checkpoint_fingerprint(puzzle: &Puzzle, options: &GeneratorOptions) -> u6
     }]);
     mix(&[
         u8::from(options.start_from_solution),
-        u8::from(options.outer_limits),
         u8::from(options.require_connected),
         u8::from(options.disassemble_only),
         u8::from(options.notchable_only),
@@ -1049,29 +1042,29 @@ impl IncrementalGenerator {
             .as_ref()
             .map(|cg| RotationOffsets::new(cg, max, 0, 0));
 
-        let mut edge_grid = if options.outer_limits {
-            if puzzle.edge_edited && puzzle.edge.max == max {
+        let mut edge_grid = if puzzle.edge_edited {
+            if puzzle.edge.max == max {
                 puzzle.edge.clone()
             } else {
-                let mut union = VoxelGrid::new(max);
-                for pv in &active {
-                    for (dst, &src) in union.data.iter_mut().zip(pv.data.iter()) {
-                        if src != 0 {
-                            *dst = 1;
-                        }
-                    }
-                }
-                if let Some(ref cg) = aligned_cage {
-                    for (dst, &c) in union.data.iter_mut().zip(cg.data.iter()) {
-                        if c != 0 {
-                            *dst = 0;
-                        }
-                    }
-                }
-                union.default_edge_grid(false)
+                puzzle.edge.resized(max)
             }
         } else {
-            VoxelGrid::new(max)
+            let mut union = VoxelGrid::new(max);
+            for pv in &active {
+                for (dst, &src) in union.data.iter_mut().zip(pv.data.iter()) {
+                    if src != 0 {
+                        *dst = 1;
+                    }
+                }
+            }
+            if let Some(ref cg) = aligned_cage {
+                for (dst, &c) in union.data.iter_mut().zip(cg.data.iter()) {
+                    if c != 0 {
+                        *dst = 0;
+                    }
+                }
+            }
+            union.default_edge_grid(false)
         };
         if let Some(ref cg) = aligned_cage {
             for (dst, &c) in edge_grid.data.iter_mut().zip(cg.data.iter()) {
@@ -1144,8 +1137,7 @@ impl IncrementalGenerator {
         let mut required_mask = vec![0u64; ov_words.max(1)];
         for (bit, &off) in ov_offsets.iter().enumerate() {
             let seed_is_empty = seed_occ_mapped.as_ref().is_some_and(|occ| occ[off] == 0);
-            let req = !options.allow_empty
-                || (options.outer_limits && edge_grid.data[off] != 0 && !seed_is_empty);
+            let req = !options.allow_empty || (edge_grid.data[off] != 0 && !seed_is_empty);
             if req {
                 required_mask[bit / 64] |= 1u64 << (bit % 64);
             }
@@ -1348,8 +1340,7 @@ impl IncrementalGenerator {
                 .iter()
                 .map(|&off| {
                     let seed_is_empty = seed_occ_mapped.as_ref().is_some_and(|occ| occ[off] == 0);
-                    !options.allow_empty
-                        || (options.outer_limits && edge_grid.data[off] != 0 && !seed_is_empty)
+                    !options.allow_empty || (edge_grid.data[off] != 0 && !seed_is_empty)
                 })
                 .collect();
 
@@ -3720,7 +3711,6 @@ impl IncrementalGenerator {
             res_grid,
             self.verify_edge_grid.as_ref(),
             cage_grid,
-            self.options.outer_limits,
             self.options.reject_easier_solutions,
             DEFAULT_UNIQUENESS_MAX_STEPS,
             self.cancel.as_deref(),
@@ -3748,7 +3738,6 @@ impl IncrementalGenerator {
                 .as_deref()
                 .map_or(&[], Vec::as_slice);
             let ropts = RefineOptions {
-                outer_limits: self.options.outer_limits,
                 require_connected: self.options.require_connected,
                 notchable_only: self.options.notchable_only,
                 allow_empty: self.options.allow_empty,
@@ -6509,7 +6498,7 @@ fn is_connected_offsets(
 
 /// Mutate a tournament-selected high-level constructive elite by editing 1-3 overlap voxels
 /// (for non-notchable) or re-slicing 1 slot (for notchable) while preserving connectivity,
-/// `outer_limits`, and `max_empty_ov`. Returns `(succeeded, parent_level)`.
+/// required `edge` voxels (`required_mask`), and `max_empty_ov`. Returns `(succeeded, parent_level)`.
 fn try_mutate_constructive(
     state: &mut ConstructiveState,
     max: Int3D,
@@ -7181,13 +7170,13 @@ mod tests {
         // Raising max_notchable_combinations (>4,096 exercises lazy RotationOffsets caching)
         // and max_empty_voxels (>32) succeeds and steps cleanly.
         let raised = GeneratorOptions {
-            outer_limits: false,
             allow_empty: true,
             max_empty_voxels: 64,
             max_notchable_combinations: 100_000,
             max_saved: 5,
             ..Default::default()
         };
+        puzzle.clear_must_contain();
         let mut gen = IncrementalGenerator::new(&puzzle, raised)
             .expect("raised notchable limit should initialize");
         let _ = gen.step_budget(200);
@@ -7438,9 +7427,9 @@ mod tests {
         puzzle.result = result;
         puzzle.cage = cage.clone();
         puzzle.placement_volumes = vec![p1, p2];
+        puzzle.clear_must_contain();
 
         let opts = GeneratorOptions {
-            outer_limits: false,
             require_connected: true,
             disassemble_only: true,
             notchable_only: false,
@@ -7495,7 +7484,7 @@ mod tests {
             verify.pieces = extract_pieces_from_solution(sol);
             verify.result = puzzle.result.clone();
             verify.cage = cage.clone();
-            verify.options.outer_limits = false;
+            verify.clear_must_contain();
             verify.options.disassemble = true;
             let rep = crate::solver::solve_puzzle(&verify).expect("verify caged solution");
             assert!(
@@ -7538,7 +7527,6 @@ mod tests {
         // First grab a valid L1/L2 notchable holey burr as our starting seed.
         let seed_opts = GeneratorOptions {
             search_mode: GeneratorSearchMode::Exhaustive,
-            outer_limits: true,
             require_connected: true,
             disassemble_only: true,
             notchable_only: true,
@@ -7565,7 +7553,6 @@ mod tests {
         let evolve_opts = GeneratorOptions {
             search_mode: GeneratorSearchMode::Auto,
             start_from_solution: true,
-            outer_limits: true,
             require_connected: true,
             disassemble_only: true,
             notchable_only: true,
@@ -7652,10 +7639,10 @@ mod tests {
         let mut cpuzzle = Puzzle::new();
         cpuzzle.result = cres;
         cpuzzle.placement_volumes = vec![cp1, cp2];
+        cpuzzle.clear_must_contain();
         let copts = GeneratorOptions {
             search_mode: GeneratorSearchMode::Auto,
             start_from_solution: true,
-            outer_limits: false,
             require_connected: true,
             disassemble_only: true,
             notchable_only: false,

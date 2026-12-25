@@ -423,11 +423,9 @@ impl IncrementalSolver {
             vec![0u64; num_words]
         } else {
             let mut pf = vec![!0u64; num_words];
-            if puzzle.options.outer_limits {
-                for &off in &analysis.edge_offsets {
-                    let bit = offset_to_bit[off as usize];
-                    pf[bit / 64] &= !(1u64 << (bit % 64));
-                }
+            for &off in &analysis.edge_offsets {
+                let bit = offset_to_bit[off as usize];
+                pf[bit / 64] &= !(1u64 << (bit % 64));
             }
             pf
         };
@@ -2529,8 +2527,7 @@ mod tests {
         puzzle.options.save_solutions = true;
         puzzle.options.allow_doubles = true;
 
-        // outer_limits = true -> 8 corner orientations, ALL with fully filled outer shell.
-        puzzle.options.outer_limits = true;
+        // Default (!edge_edited) -> outer shell required -> 8 corner orientations, ALL with fully filled outer shell.
         let mut solver = IncrementalSolver::new(&puzzle).expect("init solver");
         assert_eq!(solver.step_budget(10_000), StepStatus::Finished);
         assert_eq!(solver.solutions.len(), 8);
@@ -2538,13 +2535,13 @@ mod tests {
             for &off in &solver.analysis.edge_offsets {
                 assert_ne!(
                     sol.grid.data[off as usize], 0,
-                    "outer shell voxel {off} must be filled when outer_limits is enabled"
+                    "outer shell voxel {off} must be filled when Must contain covers the outer shell"
                 );
             }
         }
 
-        // outer_limits = false -> all 16 placements accepted (8 closed + 8 with an outer hole).
-        puzzle.options.outer_limits = false;
+        // Cleared Must contain -> all 16 placements accepted (8 closed + 8 with an outer hole).
+        puzzle.clear_must_contain();
         let mut solver_open = IncrementalSolver::new(&puzzle).expect("init open solver");
         assert_eq!(solver_open.step_budget(10_000), StepStatus::Finished);
         assert_eq!(solver_open.solutions.len(), 16);
@@ -2885,8 +2882,8 @@ mod tests {
         sealed.pieces.push(piece.clone());
         sealed.result = result.clone();
         sealed.cage = cage.clone();
+        sealed.clear_must_contain();
         sealed.options = SolveOptions {
-            outer_limits: false,
             disassemble: true,
             allow_doubles: false,
             save_solutions: true,
@@ -2958,7 +2955,6 @@ mod tests {
         puz.result = result;
         puz.cage = cage;
         puz.options = SolveOptions {
-            outer_limits: false,
             disassemble: true,
             allow_doubles: false,
             save_solutions: true,

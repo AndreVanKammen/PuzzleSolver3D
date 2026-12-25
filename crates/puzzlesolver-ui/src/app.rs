@@ -58,8 +58,6 @@ const INFO_SOLVE_SAVE: &str =
     "Store found solutions so they can be inspected and animated in Play mode. Turn off to count solutions faster with minimal memory.";
 const INFO_SOLVE_DISASSEMBLE: &str =
     "Run disassembly analysis on each assembled configuration to filter out locked (non-disassemblable) assemblies and measure move level.";
-const INFO_SOLVE_OUTER_LIMITS: &str =
-    "Require every voxel on the outer boundary of the Result shape to be filled by pieces (no gaps on the exterior surface).";
 const INFO_SOLVE_ALLOW_DOUBLES: &str =
     "Include rotated or symmetric equivalent assemblies instead of filtering out duplicates.";
 
@@ -69,8 +67,6 @@ const INFO_GEN_START_FROM_SOLUTION: &str =
     "Start guided Hill-climb evolution from an existing solution instead of from scratch. Anchors the elite pool on the chosen solution and applies both level-raising mutations and face-reducing cleanup edits (filling unwanted holes/dents and trimming protruding bumps) to discover higher-level or cleaner variants.";
 const INFO_GEN_SEED: &str =
     "Deterministic random seed ('lucky number') used by Random search order, Sampled, and Hill-climb modes. Re-running with the same seed and settings reproduces the same search; click New for a fresh seed.";
-const INFO_GEN_OUTER_LIMITS: &str =
-    "Require all outer-surface voxels of the placement union to be filled (only interior overlap voxels may be left empty).";
 const INFO_GEN_DISASSEMBLE: &str =
     "Only accept assemblies that can be fully disassembled by sliding pieces apart (filters out permanently locked puzzles).";
 const INFO_GEN_NOTCHABLE: &str =
@@ -2826,7 +2822,7 @@ impl PuzzleSolverApp {
                 true,
             )
             .on_hover_text(
-                "Voxels that must be filled by movable pieces when Outer Limits is enabled",
+                "Voxels that must be filled by movable pieces (defaults to the outer shell of the Result shape; clear to allow exterior holes)",
             )
             .clicked()
             {
@@ -2893,9 +2889,61 @@ impl PuzzleSolverApp {
                 if target_max.x > 0
                     && target_max.y > 0
                     && target_max.z > 0
-                    && self.puzzle.edge.max != target_max
+                    && (!self.puzzle.edge_edited || self.puzzle.edge.max != target_max)
                 {
-                    self.puzzle.edge = self.puzzle.edge.resized(target_max);
+                    self.puzzle.edge = if self.puzzle.edge_edited {
+                        self.puzzle.edge.resized(target_max)
+                    } else {
+                        self.puzzle
+                            .effective_result_without_cage()
+                            .default_edge_grid(false)
+                    };
+                }
+                if editable {
+                    let gap = 5.0;
+                    let bw = ((ui.available_width() - gap * 2.0) / 3.0).floor().max(56.0);
+                    let bh = if is_mobile { 34.0 } else { 24.0 };
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        if ui
+                            .add_sized([bw, bh], egui::Button::new("Outer shell"))
+                            .on_hover_text(
+                                "Reset Must contain to the outer boundary of the Result shape",
+                            )
+                            .clicked()
+                        {
+                            self.push_snapshot(self.capture_snapshot());
+                            self.puzzle.edge_edited = false;
+                            self.puzzle.edge = self
+                                .puzzle
+                                .effective_result_without_cage()
+                                .default_edge_grid(false);
+                        }
+                        if ui
+                            .add_sized([bw, bh], egui::Button::new("Fill all"))
+                            .on_hover_text(
+                                "Require every voxel of the effective Result shape to be filled",
+                            )
+                            .clicked()
+                        {
+                            self.push_snapshot(self.capture_snapshot());
+                            let mut filled = self.puzzle.effective_result_without_cage();
+                            filled.force_color(2);
+                            self.puzzle.edge = filled;
+                            self.puzzle.edge_edited = true;
+                        }
+                        if ui
+                            .add_sized([bw, bh], egui::Button::new("Clear"))
+                            .on_hover_text(
+                                "Require no specific voxels (allow empty spaces anywhere)",
+                            )
+                            .clicked()
+                        {
+                            self.push_snapshot(self.capture_snapshot());
+                            self.puzzle.clear_must_contain();
+                        }
+                    });
+                    ui.add_space(4.0);
                 }
                 let cage_hint = self.puzzle.aligned_cage(self.puzzle.edge.max);
                 if self.editor.show_with_hint(
@@ -3017,7 +3065,7 @@ impl PuzzleSolverApp {
             ui.add_space(4.0);
             let stats = &self.puzzle.stats;
             let hint = if stats.solutions_assembled == 0 {
-                "Checked all piece placements, but no valid assembly fits the result volume. Try disabling 'Outer limits of result must be filled' or checking piece and result dimensions."
+                "Checked all piece placements, but no valid assembly fits the result volume. Try clearing 'Must contain' in Result or checking piece and result dimensions."
                     .to_string()
             } else if stats.solutions_disassembled == 0 && self.puzzle.options.disassemble {
                 let diag = stats.disasm_diag;
@@ -3089,13 +3137,6 @@ impl PuzzleSolverApp {
                         &mut self.puzzle.options.disassemble,
                         "Solve disassembly",
                         INFO_SOLVE_DISASSEMBLE,
-                        compact,
-                    );
-                    checkbox_row_info(
-                        ui,
-                        &mut self.puzzle.options.outer_limits,
-                        "Outer limits of result must be filled",
-                        INFO_SOLVE_OUTER_LIMITS,
                         compact,
                     );
                     checkbox_row_info(
@@ -3560,13 +3601,6 @@ impl PuzzleSolverApp {
             }
             checkbox_row_info(
                 ui,
-                &mut self.gen_options.outer_limits,
-                "Outer limits must be filled",
-                INFO_GEN_OUTER_LIMITS,
-                compact,
-            );
-            checkbox_row_info(
-                ui,
                 &mut self.gen_options.disassemble_only,
                 "Disassemblable only",
                 INFO_GEN_DISASSEMBLE,
@@ -3964,7 +3998,6 @@ impl PuzzleSolverApp {
                                 refine_puzzle,
                                 sol,
                                 self.selected_generated,
-                                self.gen_options.outer_limits,
                                 true,
                             ));
                         }
@@ -3985,7 +4018,6 @@ impl PuzzleSolverApp {
                             .cloned()
                         {
                             let ropts = RefineOptions {
-                                outer_limits: self.gen_options.outer_limits,
                                 require_connected: true,
                                 notchable_only: self.gen_options.notchable_only,
                                 allow_empty: self.gen_options.allow_empty,
@@ -5433,13 +5465,6 @@ impl PuzzleSolverApp {
                 );
                 checkbox_row_info(
                     ui,
-                    &mut self.prefs_draft.solving.default_options.outer_limits,
-                    "Outer limits of result must be filled",
-                    INFO_SOLVE_OUTER_LIMITS,
-                    compact,
-                );
-                checkbox_row_info(
-                    ui,
                     &mut self.prefs_draft.solving.default_options.allow_doubles,
                     "Allow symmetric / mirrored solutions",
                     INFO_SOLVE_ALLOW_DOUBLES,
@@ -5613,13 +5638,6 @@ impl PuzzleSolverApp {
 
                 ui.add_space(6.0);
                 ui.spacing_mut().item_spacing.y = 4.0;
-                checkbox_row_info(
-                    ui,
-                    &mut self.prefs_draft.generating.outer_limits,
-                    "Outer limits must be filled",
-                    INFO_GEN_OUTER_LIMITS,
-                    compact,
-                );
                 checkbox_row_info(
                     ui,
                     &mut self.prefs_draft.generating.disassemble_only,

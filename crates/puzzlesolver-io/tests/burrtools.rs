@@ -152,10 +152,21 @@ fn imports_all_10_cube_examples_with_expected_reports() {
         assert_eq!(puz.result.max, Int3D::new(6, 6, 5));
         assert_eq!(puz.solutions.len(), 1);
         assert!(puz.solutions[0].shifts.len() > 1);
+        assert!(puz.info_popup);
         assert!(rep
             .adapted()
             .any(|n| n.feature.contains("Immovable Cage")));
         verify_solution_placements_reconstruct_grid(&puz, "AlPackino");
+
+        // Roundtrip info_popup through export and re-import.
+        let (rt_bytes, _) =
+            export_burrtools_with_report(&puz, &BurrToolsExportOptions::default()).unwrap();
+        let rt_doc = parse_burrtools_bytes(&rt_bytes).unwrap();
+        assert!(rt_doc.comment_popup);
+        let (rt_puz, _) =
+            import_burrtools_problem(&rt_doc, &BurrToolsImportOptions::default_for_problem(&rt_doc, 0))
+                .unwrap();
+        assert!(rt_puz.info_popup);
 
         // Importing without cage extraction keeps "Box" weight=2 cleanly (no omission note).
         let (puz_nc, rep_nc) = import_burrtools_problem(
@@ -296,6 +307,7 @@ fn imports_all_10_cube_examples_with_expected_reports() {
         assert_eq!(puz.result.max, Int3D::new(8, 8, 8));
         assert_eq!(puz.solutions.len(), 1);
         assert_eq!(puz.solutions[0].shifts.len(), 109);
+        assert!(puz.info_popup);
         assert!(rep
             .adapted()
             .any(|n| n.feature.contains("Immovable Cage")));
@@ -314,7 +326,7 @@ fn imports_all_10_cube_examples_with_expected_reports() {
         assert_eq!(puz_no_cage.pieces.len(), 7);
     }
 
-    // 10. SolidSixPieceBurrs: FromSolution range import + separationInfo omitted
+    // 10. SolidSixPieceBurrs: FromSolution range import + separationInfo preserved
     {
         let doc = parse_burrtools_file(bt_dir().join("SolidSixPieceBurrs.xmpuzzle")).unwrap();
         let opts = BurrToolsImportOptions::default_for_problem(&doc, 0);
@@ -323,11 +335,24 @@ fn imports_all_10_cube_examples_with_expected_reports() {
         assert_eq!(puz.pieces.len(), 6);
         assert_eq!(puz.result.max, Int3D::new(6, 6, 6));
         assert!(!puz.solutions.is_empty());
+        assert!(puz.solutions[0].separation_info.is_some());
         assert!(rep.omitted().any(|n| n.feature.contains("range")));
         assert!(rep
-            .omitted()
+            .adapted()
             .any(|n| n.feature.contains("Move-count-only")));
         verify_solution_placements_reconstruct_grid(&puz, "SolidSixPieceBurrs");
+
+        // Export and re-import preserves <separationInfo> level summary.
+        let expected_sep_info = puz.solutions[0].separation_info.clone();
+        let (rt_bytes, _) =
+            export_burrtools_with_report(&puz, &BurrToolsExportOptions::default()).unwrap();
+        let rt_doc = parse_burrtools_bytes(&rt_bytes).unwrap();
+        let (rt_puz, _) = import_burrtools_problem(
+            &rt_doc,
+            &BurrToolsImportOptions::default_for_problem(&rt_doc, 0),
+        )
+        .unwrap();
+        assert_eq!(rt_puz.solutions[0].separation_info, expected_sep_info);
     }
 }
 

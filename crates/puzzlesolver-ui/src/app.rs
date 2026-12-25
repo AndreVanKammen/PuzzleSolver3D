@@ -457,6 +457,9 @@ impl PuzzleSolverApp {
         self.render_options.show_cage = true;
         self.render_options.exploded = self.prefs.view.exploded;
         self.info_draft = self.puzzle.info.join("\n");
+        if self.puzzle.info_popup && !self.puzzle.info.is_empty() {
+            self.show_info_window = true;
+        }
         self.editor.z_layer = 0;
         self.clear_history();
         self.mode = if has_solutions || self.puzzle.solve_analyzed {
@@ -4341,12 +4344,20 @@ impl PuzzleSolverApp {
             });
         }
 
-        let (num_steps, level_str) = {
+        let (num_steps, level_str, sep_info) = {
             let sol = &self.puzzle.solutions[self.selected_solution];
-            (sol.positions.len(), sol.shift_level_string())
+            (
+                sol.positions.len(),
+                sol.shift_level_string(),
+                sol.separation_info.clone(),
+            )
         };
         if !level_str.is_empty() {
             ui.weak(format!("Shift levels: {level_str}"));
+        } else if let Some(ref info) = sep_info {
+            ui.weak(format!(
+                "Separation info: {info} (assembly only — re-solve for moves)"
+            ));
         }
 
         ui.separator();
@@ -5992,14 +6003,17 @@ impl PuzzleSolverApp {
                             .desired_width(f32::INFINITY)
                             .desired_rows(8),
                     );
-                    if ui.button("Store").clicked() {
-                        self.puzzle.info = self
-                            .info_draft
-                            .lines()
-                            .map(ToString::to_string)
-                            .collect();
-                        self.status_message = "Stored puzzle info".to_string();
-                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Store").clicked() {
+                            self.puzzle.info = self
+                                .info_draft
+                                .lines()
+                                .map(ToString::to_string)
+                                .collect();
+                            self.status_message = "Stored puzzle info".to_string();
+                        }
+                        ui.checkbox(&mut self.puzzle.info_popup, "Show automatically on load");
+                    });
                 });
             self.show_info_window = open;
         }

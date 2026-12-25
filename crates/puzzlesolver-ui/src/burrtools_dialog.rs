@@ -1,9 +1,9 @@
 use eframe::egui::{self, Color32, RichText};
 use puzzlesolver_core::Puzzle;
 use puzzlesolver_io::{
-    export_burrtools_with_report, grid_type_name, import_burrtools_problem, parse_burrtools_bytes,
-    BurrToolsDocument, BurrToolsError, BurrToolsExportOptions, BurrToolsImportOptions,
-    CompatibilityKind, ConversionReport, RangeImportMode,
+    cage_candidate_slots, export_burrtools_with_report, grid_type_name, import_burrtools_problem,
+    parse_burrtools_bytes, BurrToolsDocument, BurrToolsError, BurrToolsExportOptions,
+    BurrToolsImportOptions, CompatibilityKind, ConversionReport, RangeImportMode,
 };
 
 fn suggested_stem(file_name: &str) -> String {
@@ -269,6 +269,63 @@ impl BurrToolsImportDialog {
                         .changed()
                 {
                     changed = true;
+                }
+
+                let cage_candidates = cage_candidate_slots(doc, self.options.problem_index);
+                if !cage_candidates.is_empty() && !prob.has_variable_ranges() {
+                    let format_candidate = |slot_idx: usize, shape_id: usize| {
+                        let sh = &doc.shapes[shape_id];
+                        let name_part = sh
+                            .name
+                            .as_deref()
+                            .filter(|n| !n.trim().is_empty())
+                            .map(|n| format!(" \"{n}\""))
+                            .unwrap_or_default();
+                        let weight_part = if sh.weight > 1 {
+                            format!(" (weight {})", sh.weight)
+                        } else {
+                            String::new()
+                        };
+                        format!("Piece #{}{name_part}{weight_part}", slot_idx + 1)
+                    };
+                    let current_text = match self.options.cage_slot {
+                        None => "None (all movable pieces)".to_string(),
+                        Some(cs) => cage_candidates
+                            .iter()
+                            .find(|&&(s, _)| s == cs)
+                            .map(|&(s, sid)| format_candidate(s, sid))
+                            .unwrap_or_else(|| format!("Piece #{}", cs + 1)),
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label("Immovable Cage:");
+                        egui::ComboBox::from_id_salt("bt_import_cage_slot")
+                            .selected_text(current_text)
+                            .show_ui(ui, |ui| {
+                                if ui
+                                    .selectable_value(
+                                        &mut self.options.cage_slot,
+                                        None,
+                                        "None (all movable pieces)",
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                                for &(slot_idx, shape_id) in &cage_candidates {
+                                    let lbl = format_candidate(slot_idx, shape_id);
+                                    if ui
+                                        .selectable_value(
+                                            &mut self.options.cage_slot,
+                                            Some(slot_idx),
+                                            lbl,
+                                        )
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                }
+                            });
+                    });
                 }
 
                 if changed {

@@ -1,7 +1,7 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use puzzlesolver_core::{Int3D, VoxelGrid, MAX_DIM};
 
-use crate::icons::{glyph_button, toggle_button, AppIcons};
+use crate::icons::{glyph_button, info_icon, is_mobile_ui, toggle_button, AppIcons};
 use crate::palette::{darken_color, piece_color};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -266,7 +266,7 @@ impl EditorState {
             self.z_layer = grid.max.z - 1;
         }
 
-        let is_mobile = ui.ctx().content_rect().width() < 750.0;
+        let is_mobile = is_mobile_ui(ui);
 
         // Z-layer bar (label + readout on top, full-width slider with −/+ buttons below)
         let max_z = (grid.max.z - 1).max(0);
@@ -286,7 +286,12 @@ impl EditorState {
                 } else {
                     Vec2::new(28.0, 24.0)
                 };
-                if ui.add_sized(step_sz, egui::Button::new("−")).clicked() && self.z_layer > 0 {
+                if ui
+                    .add_sized(step_sz, egui::Button::new("−"))
+                    .on_hover_text("Previous Z layer")
+                    .clicked()
+                    && self.z_layer > 0
+                {
                     self.z_layer -= 1;
                 }
                 let slider_w = (ui.available_width() - step_sz.x - gap).max(60.0);
@@ -296,7 +301,12 @@ impl EditorState {
                     ui.spacing_mut().slider_rail_height = if is_mobile { 10.0 } else { 7.0 };
                     ui.add(egui::Slider::new(&mut self.z_layer, 0..=max_z).show_value(false));
                 });
-                if ui.add_sized(step_sz, egui::Button::new("+")).clicked() && self.z_layer < max_z {
+                if ui
+                    .add_sized(step_sz, egui::Button::new("+"))
+                    .on_hover_text("Next Z layer")
+                    .clicked()
+                    && self.z_layer < max_z
+                {
                     self.z_layer += 1;
                 }
             });
@@ -316,6 +326,7 @@ impl EditorState {
                     self.draw_mode == DrawMode::Set,
                     true,
                 )
+                .on_hover_text("Tap or drag on the grid to add blocks")
                 .clicked()
                 {
                     self.draw_mode = DrawMode::Set;
@@ -327,6 +338,7 @@ impl EditorState {
                     self.draw_mode == DrawMode::Clear,
                     true,
                 )
+                .on_hover_text("Tap or drag on the grid to remove blocks")
                 .clicked()
                 {
                     self.draw_mode = DrawMode::Clear;
@@ -535,75 +547,92 @@ impl EditorState {
 
         // Size controls
         if allow_resize {
-            ui.label(egui::RichText::new("Dimensions").strong());
-            let mut sx = grid.max.x;
-            let mut sy = grid.max.y;
-            let mut sz = grid.max.z;
-            let max_d = MAX_DIM as i16;
-            let mut changed = false;
-            let mut resize_active = false;
+            const INFO_DIMS: &str =
+                "Set the X × Y × Z voxel bounding size of this grid, or click Crop to trim empty outer layers.";
+            egui::CollapsingHeader::new(egui::RichText::new("Dimensions").strong())
+                .id_salt("editor_dims")
+                .default_open(true)
+                .show(ui, |ui| {
+                    let mut sx = grid.max.x;
+                    let mut sy = grid.max.y;
+                    let mut sz = grid.max.z;
+                    let max_d = MAX_DIM as i16;
+                    let mut changed = false;
+                    let mut resize_active = false;
 
-            let gap = 6.0;
-            let crop_w = if is_mobile { 58.0 } else { 52.0 };
-            let input_h = if is_mobile { 34.0 } else { 26.0 };
-            let cell_w = ((ui.available_width() - crop_w - gap * 3.0) / 3.0)
-                .floor()
-                .max(48.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                ui.vertical(|ui| {
-                    ui.weak("X");
-                    let r = ui
-                        .add_sized([cell_w, input_h], egui::DragValue::new(&mut sx).range(1..=max_d));
-                    changed |= r.changed();
-                    resize_active |= r.dragged() || r.has_focus();
-                });
-                ui.vertical(|ui| {
-                    ui.weak("Y");
-                    let r = ui
-                        .add_sized([cell_w, input_h], egui::DragValue::new(&mut sy).range(1..=max_d));
-                    changed |= r.changed();
-                    resize_active |= r.dragged() || r.has_focus();
-                });
-                ui.vertical(|ui| {
-                    ui.weak("Z");
-                    let r = ui
-                        .add_sized([cell_w, input_h], egui::DragValue::new(&mut sz).range(1..=max_d));
-                    changed |= r.changed();
-                    resize_active |= r.dragged() || r.has_focus();
-                });
-                ui.vertical(|ui| {
-                    ui.weak(" ");
-                    if ui
-                        .add_sized([crop_w, input_h], egui::Button::new("Crop"))
-                        .on_hover_text("Remove empty outer layers around the shape")
-                        .clicked()
-                    {
-                        let before = grid.clone();
-                        if grid.trim() {
-                            self.pending_undo_grid = Some(before);
-                            self.z_layer = self.z_layer.min(grid.max.z - 1);
-                            sx = grid.max.x;
-                            sy = grid.max.y;
-                            sz = grid.max.z;
-                            modified = true;
+                    let gap = 6.0;
+                    let crop_w = if is_mobile { 58.0 } else { 52.0 };
+                    let input_h = if is_mobile { 34.0 } else { 26.0 };
+                    let cell_w = ((ui.available_width() - crop_w - gap * 3.0) / 3.0)
+                        .floor()
+                        .max(48.0);
+                    ui.horizontal(|ui| {
+                        info_icon(ui, INFO_DIMS);
+                        ui.label(egui::RichText::new("Size (X × Y × Z)").weak())
+                            .on_hover_text(INFO_DIMS);
+                    });
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        ui.vertical(|ui| {
+                            ui.weak("X");
+                            let r = ui.add_sized(
+                                [cell_w, input_h],
+                                egui::DragValue::new(&mut sx).range(1..=max_d),
+                            );
+                            changed |= r.changed();
+                            resize_active |= r.dragged() || r.has_focus();
+                        });
+                        ui.vertical(|ui| {
+                            ui.weak("Y");
+                            let r = ui.add_sized(
+                                [cell_w, input_h],
+                                egui::DragValue::new(&mut sy).range(1..=max_d),
+                            );
+                            changed |= r.changed();
+                            resize_active |= r.dragged() || r.has_focus();
+                        });
+                        ui.vertical(|ui| {
+                            ui.weak("Z");
+                            let r = ui.add_sized(
+                                [cell_w, input_h],
+                                egui::DragValue::new(&mut sz).range(1..=max_d),
+                            );
+                            changed |= r.changed();
+                            resize_active |= r.dragged() || r.has_focus();
+                        });
+                        ui.vertical(|ui| {
+                            ui.weak(" ");
+                            if ui
+                                .add_sized([crop_w, input_h], egui::Button::new("Crop"))
+                                .on_hover_text("Remove empty outer layers around the shape")
+                                .clicked()
+                            {
+                                let before = grid.clone();
+                                if grid.trim() {
+                                    self.pending_undo_grid = Some(before);
+                                    self.z_layer = self.z_layer.min(grid.max.z - 1);
+                                    sx = grid.max.x;
+                                    sy = grid.max.y;
+                                    sz = grid.max.z;
+                                    modified = true;
+                                }
+                            }
+                        });
+                    });
+
+                    if changed {
+                        if !self.resize_undo_pushed {
+                            self.pending_undo_grid = Some(grid.clone());
+                            self.resize_undo_pushed = true;
                         }
+                        *grid = grid.resized(Int3D::new(sx, sy, sz));
+                        self.z_layer = self.z_layer.min(sz - 1);
+                        modified = true;
+                    }
+                    if !resize_active {
+                        self.resize_undo_pushed = false;
                     }
                 });
-            });
-
-            if changed {
-                if !self.resize_undo_pushed {
-                    self.pending_undo_grid = Some(grid.clone());
-                    self.resize_undo_pushed = true;
-                }
-                *grid = grid.resized(Int3D::new(sx, sy, sz));
-                self.z_layer = self.z_layer.min(sz - 1);
-                modified = true;
-            }
-            if !resize_active {
-                self.resize_undo_pushed = false;
-            }
             ui.add_space(4.0);
         }
 
@@ -622,7 +651,15 @@ impl EditorState {
             .num_columns(4)
             .spacing([6.0, if is_mobile { 6.0 } else { 4.0 }])
             .show(ui, |ui| {
-                ui.label("Sym:");
+                ui.horizontal(|ui| {
+                    info_icon(
+                        ui,
+                        "Mirror painted voxels across the center of the selected axis (X, Y, or Z)",
+                    );
+                    ui.label("Sym:").on_hover_text(
+                        "Mirror painted voxels across the center of the selected axis (X, Y, or Z)",
+                    );
+                });
                 if glyph_button(ui, icons.sym_x.as_ref(), tool_sz, "X", self.sym_x, true)
                     .on_hover_text("Symmetry along X axis")
                     .clicked()
@@ -643,7 +680,15 @@ impl EditorState {
                 }
                 ui.end_row();
 
-                ui.label("Line:");
+                ui.horizontal(|ui| {
+                    info_icon(
+                        ui,
+                        "Extrude painted voxels through the full span of the selected axis (X, Y, or Z)",
+                    );
+                    ui.label("Line:").on_hover_text(
+                        "Extrude painted voxels through the full span of the selected axis (X, Y, or Z)",
+                    );
+                });
                 if glyph_button(ui, icons.stream_x.as_ref(), tool_sz, "X", self.stream_x, true)
                     .on_hover_text("Fill line along X axis")
                     .clicked()
@@ -668,12 +713,14 @@ impl EditorState {
         ui.add_space(if is_mobile { 8.0 } else { 4.0 });
 
         // Transform controls matching original PuzzEditFrame icons & axis alignment
-        ui.label(egui::RichText::new("Transform").strong());
-
         let mut move_delta: Option<(i16, i16, i16)> = None;
         let mut rot_idx: Option<u8> = None;
         let mut mirror_axis: Option<u8> = None;
 
+        egui::CollapsingHeader::new(egui::RichText::new("Transform").strong())
+            .id_salt("editor_transform")
+            .default_open(true)
+            .show(ui, |ui| {
         if is_mobile {
             // At most 3 items per row with generous touch height.
             let gap = 6.0;
@@ -689,11 +736,14 @@ impl EditorState {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 ui.add_sized([axis_w, half_btn.y], egui::Label::new("X"));
-                if glyph_button(ui, icons.move_left.as_ref(), half_btn, "−X", false, true).clicked()
+                if glyph_button(ui, icons.move_left.as_ref(), half_btn, "−X", false, true)
+                    .on_hover_text("Move −X (left)")
+                    .clicked()
                 {
                     move_delta = Some((-1, 0, 0));
                 }
                 if glyph_button(ui, icons.move_right.as_ref(), half_btn, "+X", false, true)
+                    .on_hover_text("Move +X (right)")
                     .clicked()
                 {
                     move_delta = Some((1, 0, 0));
@@ -702,10 +752,15 @@ impl EditorState {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 ui.add_sized([axis_w, half_btn.y], egui::Label::new("Y"));
-                if glyph_button(ui, icons.move_up.as_ref(), half_btn, "−Y", false, true).clicked() {
+                if glyph_button(ui, icons.move_up.as_ref(), half_btn, "−Y", false, true)
+                    .on_hover_text("Move −Y (up)")
+                    .clicked()
+                {
                     move_delta = Some((0, -1, 0));
                 }
-                if glyph_button(ui, icons.move_down.as_ref(), half_btn, "+Y", false, true).clicked()
+                if glyph_button(ui, icons.move_down.as_ref(), half_btn, "+Y", false, true)
+                    .on_hover_text("Move +Y (down)")
+                    .clicked()
                 {
                     move_delta = Some((0, 1, 0));
                 }
@@ -714,11 +769,14 @@ impl EditorState {
                 ui.spacing_mut().item_spacing.x = gap;
                 ui.add_sized([axis_w, half_btn.y], egui::Label::new("Z"));
                 if glyph_button(ui, icons.move_front.as_ref(), half_btn, "−Z", false, true)
+                    .on_hover_text("Move −Z (front)")
                     .clicked()
                 {
                     move_delta = Some((0, 0, -1));
                 }
-                if glyph_button(ui, icons.move_back.as_ref(), half_btn, "+Z", false, true).clicked()
+                if glyph_button(ui, icons.move_back.as_ref(), half_btn, "+Z", false, true)
+                    .on_hover_text("Move +Z (back)")
+                    .clicked()
                 {
                     move_delta = Some((0, 0, 1));
                 }
@@ -729,11 +787,14 @@ impl EditorState {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 ui.add_sized([axis_w, half_btn.y], egui::Label::new("X"));
-                if glyph_button(ui, icons.rot_x_up.as_ref(), half_btn, "X+", false, true).clicked()
+                if glyph_button(ui, icons.rot_x_up.as_ref(), half_btn, "X+", false, true)
+                    .on_hover_text("Rotate X+")
+                    .clicked()
                 {
                     rot_idx = Some(12);
                 }
                 if glyph_button(ui, icons.rot_x_down.as_ref(), half_btn, "X−", false, true)
+                    .on_hover_text("Rotate X−")
                     .clicked()
                 {
                     rot_idx = Some(4);
@@ -743,11 +804,13 @@ impl EditorState {
                 ui.spacing_mut().item_spacing.x = gap;
                 ui.add_sized([axis_w, half_btn.y], egui::Label::new("Y"));
                 if glyph_button(ui, icons.rot_y_left.as_ref(), half_btn, "Y−", false, true)
+                    .on_hover_text("Rotate Y−")
                     .clicked()
                 {
                     rot_idx = Some(16);
                 }
                 if glyph_button(ui, icons.rot_y_right.as_ref(), half_btn, "Y+", false, true)
+                    .on_hover_text("Rotate Y+")
                     .clicked()
                 {
                     rot_idx = Some(22);
@@ -757,11 +820,13 @@ impl EditorState {
                 ui.spacing_mut().item_spacing.x = gap;
                 ui.add_sized([axis_w, half_btn.y], egui::Label::new("Z"));
                 if glyph_button(ui, icons.rot_z_left.as_ref(), half_btn, "Z−", false, true)
+                    .on_hover_text("Rotate Z−")
                     .clicked()
                 {
                     rot_idx = Some(3);
                 }
                 if glyph_button(ui, icons.rot_z_right.as_ref(), half_btn, "Z+", false, true)
+                    .on_hover_text("Rotate Z+")
                     .clicked()
                 {
                     rot_idx = Some(1);
@@ -772,13 +837,22 @@ impl EditorState {
             ui.weak("Mirror");
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                if glyph_button(ui, icons.mirror_x.as_ref(), third_btn, "X", false, true).clicked() {
+                if glyph_button(ui, icons.mirror_x.as_ref(), third_btn, "X", false, true)
+                    .on_hover_text("Mirror along X axis")
+                    .clicked()
+                {
                     mirror_axis = Some(0);
                 }
-                if glyph_button(ui, icons.mirror_y.as_ref(), third_btn, "Y", false, true).clicked() {
+                if glyph_button(ui, icons.mirror_y.as_ref(), third_btn, "Y", false, true)
+                    .on_hover_text("Mirror along Y axis")
+                    .clicked()
+                {
                     mirror_axis = Some(1);
                 }
-                if glyph_button(ui, icons.mirror_z.as_ref(), third_btn, "Z", false, true).clicked() {
+                if glyph_button(ui, icons.mirror_z.as_ref(), third_btn, "Z", false, true)
+                    .on_hover_text("Mirror along Z axis")
+                    .clicked()
+                {
                     mirror_axis = Some(2);
                 }
             });
@@ -925,6 +999,7 @@ impl EditorState {
                     ui.end_row();
                 });
         }
+        });
 
         if let Some((dx, dy, dz)) = move_delta {
             let before = grid.clone();

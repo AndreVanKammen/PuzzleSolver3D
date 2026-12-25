@@ -11,7 +11,7 @@ pub use analysis::{
 pub use generator::{
     canonical_move_signature, check_generator_workload, checkpoint_fingerprint,
     coalesce_exact_cover_items, coalesce_first_move_items, extract_pieces_from_solution,
-    first_piece_shift_level, orient_piece_canonical, pack_solution_rank, solution_piece_faces,
+    first_piece_shift_level, max_variable_empty_voxels, orient_piece_canonical, pack_solution_rank, solution_piece_faces,
     solution_quality_key, solution_rank_u64, ExactCoverWorkItem, FirstMoveWorkItem,
     GeneratorCheckpoint, GeneratorCheckpointKind, GeneratorOptions, GeneratorSearchMode,
     GeneratorStats, GeneratorWorkloadWarning, IncrementalGenerator, CHECKPOINT_TOTAL_WEIGHT,

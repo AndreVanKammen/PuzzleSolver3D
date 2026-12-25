@@ -1267,6 +1267,10 @@ impl Disassembler {
         let mut current_pos = [Int3D::ZERO; MAX_PIECES];
         let mut cage_present = analysis.cage_ro.is_some();
         let mut cage_sub_level = 0u8;
+        let mut piece_weights = [1u32; MAX_PIECES];
+        for (i, p) in analysis.pieces.iter().enumerate().take(piece_count) {
+            piece_weights[i] = p.weight.max(1);
+        }
 
         // If no cage is present and every piece belongs to the same non-zero disassembly group,
         // the entire assembly is already considered complete (BurrTools semantics).
@@ -1514,6 +1518,7 @@ impl Disassembler {
                                 piece1_index,
                                 piece_count,
                                 &inactive,
+                                &piece_weights,
                                 cage_active,
                                 analysis.result_max,
                                 stats,
@@ -1629,6 +1634,7 @@ impl Disassembler {
                                 piece1_index,
                                 piece_count,
                                 &inactive,
+                                &piece_weights,
                                 cage_active,
                                 analysis.result_max,
                                 stats,
@@ -1665,6 +1671,7 @@ impl Disassembler {
                                                 piece1_index,
                                                 piece_count,
                                                 &inactive,
+                                                &piece_weights,
                                                 cage_active,
                                                 analysis.result_max,
                                                 stats,
@@ -1905,6 +1912,7 @@ impl Disassembler {
         piece1_index: usize,
         piece_count: usize,
         inactive: &[bool; MAX_PIECES],
+        piece_weights: &[u32; MAX_PIECES],
         cage_active: bool,
         result_max: Int3D,
         stats: &mut PuzzleStats,
@@ -1916,7 +1924,21 @@ impl Disassembler {
         let s_count = s_mask.count_ones() as usize;
         let stay_mask = active_mask & !s_mask;
         let stay_count = active_len - s_count;
-        let (move_mask, move_angle, move_count) = if cage_active || s_count <= stay_count {
+        let sum_weight = |mut m: u32| -> u64 {
+            let mut w = 0u64;
+            while m != 0 {
+                let i = m.trailing_zeros() as usize;
+                m &= m - 1;
+                w += piece_weights[i] as u64;
+            }
+            w
+        };
+        let s_weight = sum_weight(s_mask);
+        let stay_weight = sum_weight(stay_mask);
+        let (move_mask, move_angle, move_count) = if cage_active
+            || s_weight < stay_weight
+            || (s_weight == stay_weight && s_count <= stay_count)
+        {
             (s_mask, angle, s_count)
         } else {
             (stay_mask, -angle, stay_count)
@@ -2702,6 +2724,7 @@ mod tests {
                 canonical_index: idx,
                 group_count: 1,
                 disasm_group: 0,
+                weight: 1,
             });
             placements.push(PiecePlacement {
                 offset: 0,
@@ -2801,6 +2824,7 @@ mod tests {
                 canonical_index: idx,
                 group_count: 1,
                 disasm_group: 0,
+                weight: 1,
             });
             placements.push(PiecePlacement {
                 offset: 0,
@@ -3002,6 +3026,7 @@ mod tests {
                     canonical_index: i + 1,
                     group_count: 1,
                     disasm_group: 0,
+                    weight: 1,
                 });
                 placements.push(PiecePlacement {
                     offset: 0,
@@ -3093,6 +3118,7 @@ mod tests {
                     canonical_index: i + 1,
                     group_count: 1,
                     disasm_group: groups[i],
+                    weight: 1,
                 });
                 pls.push(PiecePlacement {
                     offset: 0,
@@ -3125,5 +3151,57 @@ mod tests {
             .expect("free piece 3 exits and remaining group [1, 1] completes");
         assert_eq!(shifts.len(), 2);
         assert_eq!(shifts[1].pieces, vec![3]);
+    }
+
+    #[test]
+    fn piece_weight_keeps_heavy_piece_stationary() {
+        // Two pieces: piece 1 (heavy, weight 10) at x=0, piece 2 (light, weight 1) at x=1.
+        // Piece 2 should move away rather than piece 1 moving.
+        let max = Int3D::new(3, 1, 1);
+        let mut a = VoxelGrid::new(max);
+        a.set(0, 0, 0, 1);
+        let mut b = VoxelGrid::new(max);
+        b.set(1, 0, 0, 2);
+
+        let mut analyzed = Vec::new();
+        let mut pls = Vec::new();
+        for (i, (g, w)) in [(&a, 10u32), (&b, 1u32)].iter().enumerate() {
+            let ro = RotationOffsets::new(g, max, 0, 0);
+            let bc = ro.offsets.len();
+            let mut rotations: [Option<RotationOffsets>; 24] = std::array::from_fn(|_| None);
+            rotations[0] = Some(ro);
+            analyzed.push(crate::analysis::AnalyzedPiece {
+                rotations,
+                placements: Vec::new(),
+                block_count: bc,
+                color: (i + 1) as u8,
+                canonical_index: i + 1,
+                group_count: 1,
+                disasm_group: 0,
+                weight: *w,
+            });
+            pls.push(PiecePlacement {
+                offset: 0,
+                rotation: 0,
+            });
+        }
+        let analysis = AnalysisResult {
+            result_max: max,
+            result_offsets: Vec::new(),
+            edge_offsets: Vec::new(),
+            empty_room: 0,
+            cage_ro: None,
+            pieces: analyzed,
+            sorted_indices: vec![0, 1],
+            result_symmetry: [false; 24],
+        };
+        let mut disasm = Disassembler::new();
+        let mut stats = PuzzleStats::default();
+        let shifts = disasm
+            .disassemble(&analysis, &pls, 2, &mut stats)
+            .expect("2 pieces separate");
+        assert_eq!(shifts.len(), 3);
+        assert_eq!(shifts[1].pieces, vec![2], "lighter piece #2 must exit first");
+        assert_eq!(shifts[2].pieces, vec![1], "last piece #1 exits last");
     }
 }

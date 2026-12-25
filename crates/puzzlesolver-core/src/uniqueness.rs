@@ -348,6 +348,7 @@ fn disassemble_assembled_grid(
             canonical_index: pi,
             group_count: 1,
             disasm_group: 0,
+            weight: 1,
         });
         placements.push(PiecePlacement {
             offset: 0,

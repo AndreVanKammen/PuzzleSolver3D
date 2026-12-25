@@ -144,6 +144,8 @@ pub struct AnalyzedPiece {
     pub group_count: usize,
     /// Disassembly group ID (`0` = independent; pieces sharing a non-zero group stay assembled together).
     pub disasm_group: u16,
+    /// Piece weight (`1` = default; heavier subsets stay stationary during disassembly).
+    pub weight: u32,
     pub block_count: usize,
     /// Deduplicated rotations (up to 24); identical orientations are `None`.
     pub rotations: [Option<RotationOffsets>; 24],
@@ -319,6 +321,7 @@ fn analyze_puzzle_inner(
         }
 
         let cur_disasm_group = puzzle.piece_group(cur);
+        let cur_weight = puzzle.piece_weight(cur);
         let mut canonical_index = cur + 1;
         let mut rotations: [Option<RotationOffsets>; 24] = std::array::from_fn(|_| None);
         let mut block_count = 0usize;
@@ -333,6 +336,7 @@ fn analyze_puzzle_inner(
                     let prev_piece = &analyzed[prev];
                     if prev_piece.canonical_index != prev + 1
                         || prev_piece.disasm_group != cur_disasm_group
+                        || prev_piece.weight != cur_weight
                     {
                         continue;
                     }
@@ -415,6 +419,7 @@ fn analyze_puzzle_inner(
             canonical_index,
             group_count,
             disasm_group: cur_disasm_group,
+            weight: cur_weight,
             block_count,
             rotations,
             placements,

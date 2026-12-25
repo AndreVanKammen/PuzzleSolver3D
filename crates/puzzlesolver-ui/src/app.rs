@@ -8,9 +8,12 @@ use puzzlesolver_core::{
     GeneratorOptions, GeneratorSearchMode, GeneratorStats, GeneratorWorkloadWarning, Int3D, Puzzle,
     PuzzleSolution, RefineOptions, SavedCameraPose, VoxelGrid, MAX_PIECES, OUT_OF_PUZ_POS,
 };
-use puzzlesolver_io::{parse_puz_bytes, serialize_puz_bytes};
+use puzzlesolver_io::{is_burrtools_bytes, parse_puz_bytes, serialize_puz_bytes};
 use three_d::{vec3, InnerSpace};
 
+use crate::burrtools_dialog::{
+    BurrToolsExportDialog, BurrToolsImportDialog, ExportDialogAction, ImportDialogAction,
+};
 use crate::editor_2d::EditorState;
 use crate::file_dialog::{FileDialogBridge, FileEvent};
 use crate::generator_runner::{GeneratorRunner, RefineRunner};
@@ -20,6 +23,14 @@ use crate::icons::{
     nav_icon_toggle_button, nav_tab_button, toggle_button, toolbar_button, toolbar_button_flipped,
     AppIcons, MediaIcon, NavIcon,
 };
+use crate::movie::{
+    draw_easing_preview, format_timecode, EaseType, MovieSelection, MovieTimeline,
+};
+use crate::movie_export::{
+    ffmpeg_available, ExportFormat, ExportQuality, MovieExportSettings, ResolutionPreset,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::movie_export::ActiveMovieExport;
 use crate::palette::{contrast_text, piece_color, CAGE_COLOR, CAGE_COLOR_ID};
 use crate::preferences::{
     AppPreferences, GeneratingPreferences, SolvingPreferences, ViewPreferences,
@@ -147,6 +158,7 @@ enum AppMode {
     Generate,
     Pieces,
     Solutions,
+    Movie,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -187,6 +199,14 @@ pub struct PuzzleSolverApp {
     auto_cam_moving: bool,
     auto_cam_settled_step: Option<usize>,
 
+    // Movie editor timeline & export
+    movie: MovieTimeline,
+    show_movie_export: bool,
+    movie_export_settings: MovieExportSettings,
+    movie_export_status: Option<(String, bool)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    active_export: Option<ActiveMovieExport>,
+
     // Solver state
     solver_runner: Option<SolverRunner>,
     status_message: String,
@@ -216,6 +236,8 @@ pub struct PuzzleSolverApp {
     prefs_tab: PrefsTab,
     resize_draft: [i16; 3],
     info_draft: String,
+    burrtools_import_dialog: Option<BurrToolsImportDialog>,
+    burrtools_export_dialog: Option<BurrToolsExportDialog>,
 
     // Mobile navigation state
     mobile_design_submode: bool,
@@ -278,6 +300,12 @@ impl PuzzleSolverApp {
             auto_cam_speed: 1.0,
             auto_cam_moving: false,
             auto_cam_settled_step: None,
+            movie: MovieTimeline::default(),
+            show_movie_export: false,
+            movie_export_settings: MovieExportSettings::default(),
+            movie_export_status: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            active_export: None,
             solver_runner: None,
             status_message: "Ready".to_string(),
             gen_options,
@@ -312,6 +340,8 @@ impl PuzzleSolverApp {
             camera: OrbitCamera::default(),
             render_options,
             files: FileDialogBridge::default(),
+            burrtools_import_dialog: None,
+            burrtools_export_dialog: None,
             last_mode_for_cam: AppMode::Pieces,
             last_cam_grid_max: Int3D::ZERO,
         };
@@ -339,7 +369,18 @@ impl PuzzleSolverApp {
             .save_puz(ctx, self.puzzle_name.clone(), bytes);
     }
 
+    fn flush_movie_into_puzzle(&mut self) {
+        if !self.movie.is_empty() {
+            if let Some(sol_idx) = self.movie.source_solution_idx {
+                if let Some(sol) = self.puzzle.solutions.get_mut(sol_idx) {
+                    sol.movie = Some(self.movie.to_saved_data());
+                }
+            }
+        }
+    }
+
     fn serialize_current_puzzle_bytes(&mut self) -> Vec<u8> {
+        self.flush_movie_into_puzzle();
         self.puzzle.generator_options = Some(self.gen_options.clone());
         let has_gen_activity = !self.puzzle.generated_solutions.is_empty()
             || self.gen_stats.checked > 0
@@ -350,7 +391,19 @@ impl PuzzleSolverApp {
         serialize_puz_bytes(&self.puzzle)
     }
 
-    fn load_puz_bytes(&mut self, name: String, path: Option<PathBuf>, bytes: &[u8]) {
+    fn open_burrtools_import_dialog(&mut self, name: String, bytes: &[u8]) {
+        self.burrtools_import_dialog = Some(BurrToolsImportDialog::from_bytes(name, bytes));
+    }
+
+    fn open_burrtools_export_dialog(&mut self) {
+        self.flush_movie_into_puzzle();
+        self.burrtools_export_dialog = Some(BurrToolsExportDialog::new(
+            &self.puzzle_name,
+            self.puzzle.clone(),
+        ));
+    }
+
+    fn stop_background_runners(&mut self) {
         if let Some(mut runner) = self.solver_runner.take() {
             runner.stop();
         }
@@ -360,86 +413,93 @@ impl PuzzleSolverApp {
         if let Some(mut runner) = self.refine_runner.take() {
             runner.stop();
         }
+    }
+
+    fn apply_loaded_puzzle(&mut self, name: String, path: Option<PathBuf>, puz: Puzzle) {
+        let has_solutions = !puz.solutions.is_empty();
+        let has_generated = !puz.generated_solutions.is_empty();
+        let has_gen_state = puz.generator_state.is_some();
+        self.puzzle = puz;
+        self.puzzle_name = name.clone();
+        self.puzzle_path = path;
+        self.selected_piece = 0;
+        self.selected_placement = 0;
+        self.selected_solution = 0;
+        self.selected_generated = 0;
+        self.show_pieces_grid = false;
+        if let Some(opts) = &self.puzzle.generator_options {
+            self.gen_options = opts.clone();
+            self.gen_options.require_connected = true;
+            self.gen_options.deduplicate = true;
+            self.gen_options.max_non_notchable_voxels = MAX_NON_NOTCHABLE_VOXELS_LIMIT;
+        }
+        self.gen_stats = self.puzzle.generator_stats.clone().unwrap_or_default();
+        self.gen_active_threads = 0;
+        self.gen_active_seed = None;
+        self.gen_error = None;
+        self.pending_gen_warning = None;
+        self.gen_finished_empty = false;
+        self.refine_status = None;
+        self.play_progress = 0.0;
+        self.is_playing = false;
+        self.play_pause_timer = 0.0;
+        self.movie.clear();
+        self.render_options.piece_visible = [true; MAX_PIECES];
+        self.render_options.show_cage = true;
+        self.render_options.exploded = self.prefs.view.exploded;
+        self.info_draft = self.puzzle.info.join("\n");
+        self.editor.z_layer = 0;
+        self.clear_history();
+        self.mode = if has_solutions || self.puzzle.solve_analyzed {
+            AppMode::Solutions
+        } else if has_generated || has_gen_state {
+            AppMode::Generate
+        } else {
+            AppMode::Pieces
+        };
+        if !matches!(
+            self.mode,
+            AppMode::Pieces | AppMode::Result | AppMode::Placements
+        ) {
+            self.mobile_design_submode = false;
+        }
+        if let Some(sol) = self.puzzle.solutions.first() {
+            self.camera.reset_for_grid(&sol.grid);
+        } else if let Some(sol) = self.puzzle.generated_solutions.first() {
+            self.camera.reset_for_grid(&sol.grid);
+        } else if self.puzzle.result.max.x > 0 {
+            self.camera.reset_for_grid(&self.puzzle.result);
+        }
+        let default_dist = self.camera.distance;
+        for sol in &mut self.puzzle.solutions {
+            populate_default_cameras(sol, default_dist);
+        }
+        self.status_message = if has_gen_state {
+            format!(
+                "Loaded {name} ({} generated, paused at {:.1}% — ready to Continue)",
+                self.puzzle.generated_solutions.len(),
+                self.gen_stats.progress as f32 / 1000.0,
+            )
+        } else if has_generated {
+            format!(
+                "Loaded {name} ({} pieces, {} solutions, {} generated)",
+                self.puzzle.pieces.len(),
+                self.puzzle.solutions.len(),
+                self.puzzle.generated_solutions.len()
+            )
+        } else {
+            format!(
+                "Loaded {name} ({} pieces, {} solutions)",
+                self.puzzle.pieces.len(),
+                self.puzzle.solutions.len()
+            )
+        };
+    }
+
+    fn load_puz_bytes(&mut self, name: String, path: Option<PathBuf>, bytes: &[u8]) {
+        self.stop_background_runners();
         match parse_puz_bytes(bytes) {
-            Ok(puz) => {
-                let has_solutions = !puz.solutions.is_empty();
-                let has_generated = !puz.generated_solutions.is_empty();
-                let has_gen_state = puz.generator_state.is_some();
-                self.puzzle = puz;
-                self.puzzle_name = name.clone();
-                self.puzzle_path = path;
-                self.selected_piece = 0;
-                self.selected_placement = 0;
-                self.selected_solution = 0;
-                self.selected_generated = 0;
-                self.show_pieces_grid = false;
-                if let Some(opts) = &self.puzzle.generator_options {
-                    self.gen_options = opts.clone();
-                    self.gen_options.require_connected = true;
-                    self.gen_options.deduplicate = true;
-                    self.gen_options.max_non_notchable_voxels = MAX_NON_NOTCHABLE_VOXELS_LIMIT;
-                }
-                self.gen_stats = self.puzzle.generator_stats.clone().unwrap_or_default();
-                self.gen_active_threads = 0;
-                self.gen_active_seed = None;
-                self.gen_error = None;
-                self.pending_gen_warning = None;
-                self.gen_finished_empty = false;
-                self.refine_status = None;
-                self.play_progress = 0.0;
-                self.is_playing = false;
-                self.play_pause_timer = 0.0;
-                self.render_options.piece_visible = [true; MAX_PIECES];
-                self.render_options.show_cage = true;
-                self.render_options.exploded = self.prefs.view.exploded;
-                self.info_draft = self.puzzle.info.join("\n");
-                self.editor.z_layer = 0;
-                self.clear_history();
-                self.mode = if has_solutions || self.puzzle.solve_analyzed {
-                    AppMode::Solutions
-                } else if has_generated || has_gen_state {
-                    AppMode::Generate
-                } else {
-                    AppMode::Pieces
-                };
-                if !matches!(
-                    self.mode,
-                    AppMode::Pieces | AppMode::Result | AppMode::Placements
-                ) {
-                    self.mobile_design_submode = false;
-                }
-                if let Some(sol) = self.puzzle.solutions.first() {
-                    self.camera.reset_for_grid(&sol.grid);
-                } else if let Some(sol) = self.puzzle.generated_solutions.first() {
-                    self.camera.reset_for_grid(&sol.grid);
-                } else if self.puzzle.result.max.x > 0 {
-                    self.camera.reset_for_grid(&self.puzzle.result);
-                }
-                let default_dist = self.camera.distance;
-                for sol in &mut self.puzzle.solutions {
-                    populate_default_cameras(sol, default_dist);
-                }
-                self.status_message = if has_gen_state {
-                    format!(
-                        "Loaded {name} ({} generated, paused at {:.1}% — ready to Continue)",
-                        self.puzzle.generated_solutions.len(),
-                        self.gen_stats.progress as f32 / 1000.0,
-                    )
-                } else if has_generated {
-                    format!(
-                        "Loaded {name} ({} pieces, {} solutions, {} generated)",
-                        self.puzzle.pieces.len(),
-                        self.puzzle.solutions.len(),
-                        self.puzzle.generated_solutions.len()
-                    )
-                } else {
-                    format!(
-                        "Loaded {name} ({} pieces, {} solutions)",
-                        self.puzzle.pieces.len(),
-                        self.puzzle.solutions.len()
-                    )
-                };
-            }
+            Ok(puz) => self.apply_loaded_puzzle(name, path, puz),
             Err(err) => {
                 self.status_message = format!("Error loading {name}: {err}");
             }
@@ -475,6 +535,7 @@ impl PuzzleSolverApp {
         self.refine_status = None;
         self.play_progress = 0.0;
         self.is_playing = false;
+        self.movie.clear();
         self.info_draft.clear();
         self.clear_history();
         self.editor.z_layer = 0;
@@ -500,6 +561,7 @@ impl PuzzleSolverApp {
         self.selected_solution = 0;
         self.play_progress = 0.0;
         self.is_playing = false;
+        self.movie.clear();
         self.status_message = "Cleared solver results".to_string();
     }
 
@@ -511,6 +573,7 @@ impl PuzzleSolverApp {
         self.selected_solution = 0;
         self.play_progress = 0.0;
         self.is_playing = false;
+        self.movie.clear();
 
         // Trim pieces and result before solving (matching TrimAllObjects in PuzzSolveFrame.pas).
         for (i, piece) in self.puzzle.pieces.iter_mut().enumerate() {
@@ -555,11 +618,17 @@ impl PuzzleSolverApp {
                     }
                     self.status_message = format!("Saved {name}");
                 }
+                FileEvent::BurrToolsOpened { name, bytes } => {
+                    self.open_burrtools_import_dialog(name, &bytes);
+                }
+                FileEvent::BurrToolsExported { name } => {
+                    self.status_message = format!("Exported BurrTools file {name}");
+                }
                 FileEvent::Error(msg) => self.status_message = msg,
             }
         }
 
-        // Drag-and-drop .puz files
+        // Drag-and-drop .puz / .xmpuzzle files
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         for file in dropped {
             let name = file
@@ -567,13 +636,22 @@ impl PuzzleSolverApp {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| file.path().display().to_string());
+            let lower = name.to_ascii_lowercase();
+            let looks_bt_name = lower.ends_with(".xmpuzzle") || lower.ends_with(".xml");
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let path = Some(file.path().to_path_buf());
-                if let Ok(bytes) = file.bytes() {
-                    self.load_puz_bytes(name, path, &bytes);
-                } else if let Ok(bytes) = std::fs::read(file.path()) {
-                    self.load_puz_bytes(name, path, &bytes);
+                let loaded = file
+                    .bytes()
+                    .ok()
+                    .map(|b| b.to_vec())
+                    .or_else(|| std::fs::read(file.path()).ok());
+                if let Some(bytes) = loaded {
+                    if looks_bt_name || is_burrtools_bytes(&bytes) {
+                        self.open_burrtools_import_dialog(name, &bytes);
+                    } else {
+                        self.load_puz_bytes(name, path, &bytes);
+                    }
                 }
             }
             #[cfg(target_arch = "wasm32")]
@@ -584,7 +662,11 @@ impl PuzzleSolverApp {
                 wasm_bindgen_futures::spawn_local(async move {
                     match file_clone.bytes_async().await {
                         Ok(bytes) => {
-                            files_bridge.push_opened(name, bytes);
+                            if looks_bt_name || is_burrtools_bytes(&bytes) {
+                                files_bridge.push_burrtools_opened(name, bytes);
+                            } else {
+                                files_bridge.push_opened(name, bytes);
+                            }
                         }
                         Err(err) => {
                             files_bridge.push_error(format!("Drop read failed: {err}"));
@@ -820,6 +902,570 @@ impl PuzzleSolverApp {
 
     /// Smoothly transition the camera to the saved (or default automatic) angle for the current move.
     /// Sets `self.auto_cam_moving` so assembly/disassembly pauses while the camera is repositioning.
+    fn rebuild_movie_from_solution(&mut self) {
+        if let Some(sol) = self.puzzle.solutions.get(self.selected_solution) {
+            let default_dist = {
+                let g = &sol.grid;
+                let m = g.max.x.max(g.max.y).max(g.max.z).max(2) as f32;
+                m * 2.3 + 2.0
+            };
+            self.movie.populate_from_solution(
+                self.selected_solution,
+                sol,
+                default_dist,
+                compute_auto_camera_pose,
+            );
+            self.movie.apply_camera_to(&mut self.camera);
+        } else {
+            self.movie.clear();
+        }
+    }
+
+    fn ensure_movie_populated(&mut self) {
+        if self.puzzle.solutions.is_empty() {
+            if !self.movie.is_empty() {
+                self.movie.clear();
+            }
+            return;
+        }
+        if self.selected_solution >= self.puzzle.solutions.len() {
+            self.selected_solution = self.puzzle.solutions.len() - 1;
+        }
+        if self.movie.is_empty() || self.movie.source_solution_idx != Some(self.selected_solution) {
+            if let Some(saved) = self.puzzle.solutions[self.selected_solution].movie.clone() {
+                self.movie.load_from_saved(self.selected_solution, &saved);
+                self.movie.apply_camera_to(&mut self.camera);
+            } else {
+                self.rebuild_movie_from_solution();
+            }
+        }
+    }
+
+    fn show_movie_panel(&mut self, ui: &mut egui::Ui) {
+        let is_mobile = ui.ctx().content_rect().width() < MOBILE_BREAKPOINT;
+        let compact = !is_mobile;
+        let sol_count = self.puzzle.solutions.len();
+        if sol_count == 0 {
+            ui.weak("No solutions available yet. Solve a puzzle or open a solved .puz file to use the Movie Editor.");
+            return;
+        }
+        if self.selected_solution >= sol_count {
+            self.selected_solution = sol_count - 1;
+        }
+        if sol_count > 1 {
+            let mut idx_1based = self.selected_solution + 1;
+            let txt = format!("{idx_1based} / {sol_count}");
+            if full_slider(ui, "Solution", Some(&txt), &mut idx_1based, 1..=sol_count, compact)
+                .changed()
+            {
+                self.selected_solution = idx_1based - 1;
+                self.rebuild_movie_from_solution();
+            }
+        } else {
+            ui.horizontal(|ui| {
+                ui.label("Solution");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.weak("1 / 1");
+                });
+            });
+        }
+
+        let max_step = self.puzzle.solutions[self.selected_solution]
+            .positions
+            .len()
+            .saturating_sub(1) as f32;
+
+        ui.add_space(4.0);
+        if ui
+            .button("Rebuild from solution")
+            .on_hover_text("Automatically populate camera and disassembly keyframes from the selected solution")
+            .clicked()
+        {
+            self.rebuild_movie_from_solution();
+        }
+
+        ui.separator();
+        ui.label(RichText::new("Playback").strong());
+        ui.label(
+            RichText::new(format!(
+                "{} / {}",
+                format_timecode(self.movie.playhead),
+                format_timecode(self.movie.duration)
+            ))
+            .monospace(),
+        );
+        checkbox_row(ui, &mut self.movie.looping, "Loop", compact);
+        let spd_txt = format!("{:.2}×", self.movie.speed);
+        full_slider(
+            ui,
+            "Speed",
+            Some(&spd_txt),
+            &mut self.movie.speed,
+            0.25..=4.0,
+            compact,
+        );
+        ui.horizontal(|ui| {
+            ui.label("Duration (s)");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.movie.duration)
+                        .range(1.0..=300.0)
+                        .speed(0.1)
+                        .max_decimals(2),
+                );
+            });
+        });
+
+        ui.separator();
+        ui.label(RichText::new("Clips & Export").strong());
+        ui.horizontal(|ui| {
+            if ui
+                .button("+ Cam Clip")
+                .on_hover_text("Add a camera clip at the playhead (or double-click the Camera track)")
+                .clicked()
+            {
+                self.movie
+                    .add_camera_clip_at(self.movie.playhead, &self.camera);
+            }
+            if ui
+                .button("Export…")
+                .on_hover_text("Export movie to MP4, WebM, GIF, or PNG sequence")
+                .clicked()
+            {
+                self.show_movie_export = true;
+            }
+        });
+
+        ui.separator();
+        ui.label(RichText::new("Selected").strong());
+        let mut jump_cam: Option<(usize, bool)> = None;
+        let mut do_delete = false;
+
+        if self.movie.multi_select_count() > 1 {
+            let n = self.movie.multi_select_count();
+            ui.label(format!("{n} clips selected"));
+            ui.weak("Shift+Click or Ctrl+Click clips on the timeline to toggle selection.");
+            if ui.button(format!("Delete {n} selected (Del)")).clicked() {
+                do_delete = true;
+            }
+        } else {
+        match self.movie.selected {
+            Some(sel @ (MovieSelection::CameraStart(i) | MovieSelection::CameraEnd(i) | MovieSelection::CameraBody(i)))
+                if i < self.movie.camera_clips.len() =>
+            {
+                let can_del = self.movie.camera_clips.len() > 1;
+                let (min_s, max_e) = self.movie.camera_clip_bounds(i);
+                let role = match sel {
+                    MovieSelection::CameraStart(_) => format!("Camera clip #{} (Start)", i + 1),
+                    MovieSelection::CameraEnd(_) => format!("Camera clip #{} (End)", i + 1),
+                    _ => format!("Camera clip #{}", i + 1),
+                };
+                ui.colored_label(Color32::from_rgb(80, 168, 255), role);
+                if matches!(sel, MovieSelection::CameraStart(_) | MovieSelection::CameraEnd(_)) {
+                    ui.weak("Orbit/zoom the 3D view to update this camera point.");
+                }
+                let c = &mut self.movie.camera_clips[i];
+                let mut changed_bounds = false;
+                ui.horizontal(|ui| {
+                    ui.label("Start (s)");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        changed_bounds |= ui
+                            .add(
+                                egui::DragValue::new(&mut c.start)
+                                    .range(min_s..=max_e)
+                                    .speed(0.05)
+                                    .max_decimals(2),
+                            )
+                            .changed();
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.label("End (s)");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        changed_bounds |= ui
+                            .add(
+                                egui::DragValue::new(&mut c.end)
+                                    .range(min_s..=max_e)
+                                    .speed(0.05)
+                                    .max_decimals(2),
+                            )
+                            .changed();
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Easing");
+                    egui::ComboBox::from_id_salt("movie_cam_ease")
+                        .selected_text(c.ease.label())
+                        .show_ui(ui, |ui| {
+                            for e in EaseType::ALL {
+                                ui.selectable_value(&mut c.ease, e, e.label());
+                            }
+                        });
+                });
+                draw_easing_preview(ui, c.ease, Vec2::new(ui.available_width().max(120.0), 46.0));
+                if let Some((_, is_start)) = sel.is_camera_point() {
+                    let pose = if is_start { c.start_pose } else { c.end_pose };
+                    ui.weak(format!(
+                        "yaw {:.2}  pitch {:.2}  dist {:.1}",
+                        pose.yaw(),
+                        pose.pitch(),
+                        pose.distance()
+                    ));
+                    if ui.button("Jump to point").clicked() {
+                        jump_cam = Some((i, is_start));
+                    }
+                }
+                if changed_bounds {
+                    self.movie.clamp_camera_clip(i);
+                }
+                ui.add_space(2.0);
+                if ui
+                    .add_enabled(can_del, egui::Button::new("Delete clip (Del)"))
+                    .clicked()
+                {
+                    do_delete = true;
+                }
+            }
+            Some(sel @ (MovieSelection::StepStart(i) | MovieSelection::StepEnd(i) | MovieSelection::StepBody(i)))
+                if i < self.movie.step_clips.len() =>
+            {
+                let can_del = self.movie.step_clips.len() > 1;
+                let (min_s, max_e) = self.movie.step_clip_bounds(i);
+                let role = match sel {
+                    MovieSelection::StepStart(_) => format!("Disassembly #{} (Start)", i + 1),
+                    MovieSelection::StepEnd(_) => format!("Disassembly #{} (End)", i + 1),
+                    _ => format!("Disassembly #{}", i + 1),
+                };
+                ui.colored_label(Color32::from_rgb(242, 166, 73), role);
+                let c = &mut self.movie.step_clips[i];
+                let mut changed_bounds = false;
+                ui.horizontal(|ui| {
+                    ui.label("Start (s)");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        changed_bounds |= ui
+                            .add(
+                                egui::DragValue::new(&mut c.start)
+                                    .range(min_s..=max_e)
+                                    .speed(0.05)
+                                    .max_decimals(2),
+                            )
+                            .changed();
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.label("End (s)");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        changed_bounds |= ui
+                            .add(
+                                egui::DragValue::new(&mut c.end)
+                                    .range(min_s..=max_e)
+                                    .speed(0.05)
+                                    .max_decimals(2),
+                            )
+                            .changed();
+                    });
+                });
+                let from_txt = format!("{:.2} / {:.0}", c.from_step, max_step);
+                full_slider(
+                    ui,
+                    "From step",
+                    Some(&from_txt),
+                    &mut c.from_step,
+                    0.0..=max_step.max(1.0),
+                    compact,
+                );
+                let to_txt = format!("{:.2} / {:.0}", c.to_step, max_step);
+                full_slider(
+                    ui,
+                    "To step",
+                    Some(&to_txt),
+                    &mut c.to_step,
+                    0.0..=max_step.max(1.0),
+                    compact,
+                );
+                ui.horizontal(|ui| {
+                    ui.label("Easing");
+                    egui::ComboBox::from_id_salt("movie_step_ease")
+                        .selected_text(c.ease.label())
+                        .show_ui(ui, |ui| {
+                            for e in EaseType::ALL {
+                                ui.selectable_value(&mut c.ease, e, e.label());
+                            }
+                        });
+                });
+                draw_easing_preview(ui, c.ease, Vec2::new(ui.available_width().max(120.0), 46.0));
+                if changed_bounds {
+                    self.movie.clamp_step_clip(i);
+                }
+                ui.add_space(2.0);
+                if ui
+                    .add_enabled(can_del, egui::Button::new("Delete clip (Del)"))
+                    .clicked()
+                {
+                    do_delete = true;
+                }
+            }
+            _ => {
+                ui.weak("Click a diamond or clip bar on the timeline to edit it. Shift+Click to multi-select, double-click the Camera track to add a clip, double-click a diamond or press Delete to remove.");
+            }
+        }
+        }
+
+        if let Some((i, is_start)) = jump_cam {
+            if let Some(c) = self.movie.camera_clips.get(i) {
+                self.movie.playhead = if is_start { c.start } else { c.end };
+                self.movie.is_playing = false;
+                self.movie.apply_camera_to(&mut self.camera);
+            }
+        }
+        if do_delete {
+            self.movie.delete_selected();
+        }
+    }
+
+    fn show_movie_export_dialog(&mut self, ctx: &egui::Context) {
+        if !self.show_movie_export {
+            return;
+        }
+        let mut open = self.show_movie_export;
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut close_clicked = false;
+        let has_ffmpeg = ffmpeg_available();
+        #[cfg(not(target_arch = "wasm32"))]
+        let exporting = self.active_export.is_some();
+        #[cfg(target_arch = "wasm32")]
+        let exporting = false;
+
+        egui::Window::new("Export Movie")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(360.0)
+            .show(ctx, |ui| {
+                ui.add_enabled_ui(!exporting, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Format");
+                        egui::ComboBox::from_id_salt("export_format")
+                            .selected_text(self.movie_export_settings.format.label())
+                            .width(200.0)
+                            .show_ui(ui, |ui| {
+                                for f in ExportFormat::ALL {
+                                    ui.selectable_value(
+                                        &mut self.movie_export_settings.format,
+                                        f,
+                                        f.label(),
+                                    );
+                                }
+                            });
+                    });
+
+                    ui.horizontal(|ui| {
+                        ui.label("Resolution");
+                        let cur = self.movie_export_settings.preset;
+                        egui::ComboBox::from_id_salt("export_res")
+                            .selected_text(cur.label())
+                            .width(200.0)
+                            .show_ui(ui, |ui| {
+                                for p in ResolutionPreset::ALL {
+                                    if ui.selectable_label(cur == p, p.label()).clicked() {
+                                        self.movie_export_settings.apply_preset(p);
+                                    }
+                                }
+                            });
+                    });
+
+                    if self.movie_export_settings.preset == ResolutionPreset::Custom {
+                        ui.horizontal(|ui| {
+                            ui.label("Width × Height");
+                            ui.add(
+                                egui::DragValue::new(&mut self.movie_export_settings.width)
+                                    .range(64..=4096)
+                                    .speed(2),
+                            );
+                            ui.label("×");
+                            ui.add(
+                                egui::DragValue::new(&mut self.movie_export_settings.height)
+                                    .range(64..=4096)
+                                    .speed(2),
+                            );
+                        });
+                    }
+
+                    ui.horizontal(|ui| {
+                        ui.label("Frame rate");
+                        for fps in [24u32, 30, 60] {
+                            ui.selectable_value(
+                                &mut self.movie_export_settings.fps,
+                                fps,
+                                format!("{fps} fps"),
+                            );
+                        }
+                    });
+
+                    if self.movie_export_settings.format.uses_ffmpeg()
+                        && !matches!(self.movie_export_settings.format, ExportFormat::Gif)
+                    {
+                        ui.horizontal(|ui| {
+                            ui.label("Quality");
+                            for q in ExportQuality::ALL {
+                                ui.selectable_value(
+                                    &mut self.movie_export_settings.quality,
+                                    q,
+                                    q.label(),
+                                );
+                            }
+                        });
+                    }
+
+                    ui.separator();
+                    let (w, h) = self.movie_export_settings.clamped_dims();
+                    let frames = self.movie_export_settings.total_frames(self.movie.duration);
+                    ui.weak(format!(
+                        "{w}×{h} @ {} fps  •  {:.2}s  •  {} frames",
+                        self.movie_export_settings.fps, self.movie.duration, frames
+                    ));
+
+                    #[cfg(target_arch = "wasm32")]
+                    ui.colored_label(
+                        Color32::from_rgb(245, 190, 90),
+                        "Movie export is available in the native desktop build.",
+                    );
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if self.movie_export_settings.format.uses_ffmpeg() && !has_ffmpeg {
+                        ui.colored_label(
+                            Color32::from_rgb(245, 190, 90),
+                            "ffmpeg was not found on PATH. Choose PNG Sequence or install ffmpeg.",
+                        );
+                    }
+                    let _ = has_ffmpeg;
+                });
+
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(ref exp) = self.active_export {
+                    ui.add_space(6.0);
+                    let frac = exp.current_frame as f32 / exp.total_frames.max(1) as f32;
+                    ui.add(
+                        egui::ProgressBar::new(frac)
+                            .text(format!(
+                                "Rendering frame {} / {}",
+                                exp.current_frame, exp.total_frames
+                            ))
+                            .animate(true),
+                    );
+                    if ui.button("Cancel export").clicked() {
+                        if let Some(ex) = self.active_export.take() {
+                            ex.cancel();
+                        }
+                        self.movie_export_status = Some(("Export cancelled".to_string(), false));
+                    }
+                } else {
+                    ui.add_space(6.0);
+                    let can_export = !self.puzzle.solutions.is_empty()
+                        && (!self.movie_export_settings.format.uses_ffmpeg() || has_ffmpeg);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(can_export, egui::Button::new("Start Export…"))
+                            .clicked()
+                        {
+                            let stem = self
+                                .puzzle_name
+                                .trim_end_matches(".puz")
+                                .trim_end_matches(".puzzle")
+                                .to_string();
+                            let ext = self.movie_export_settings.format.extension();
+                            let default_file = format!("{stem}.{ext}");
+                            if let Some(path) = rfd::FileDialog::new()
+                                .set_file_name(&default_file)
+                                .add_filter(self.movie_export_settings.format.label(), &[ext])
+                                .save_file()
+                            {
+                                match ActiveMovieExport::start(
+                                    self.movie_export_settings.clone(),
+                                    path,
+                                    self.movie.duration,
+                                ) {
+                                    Ok(exp) => {
+                                        self.movie.is_playing = false;
+                                        self.movie_export_status = None;
+                                        self.active_export = Some(exp);
+                                    }
+                                    Err(err) => {
+                                        self.movie_export_status = Some((err, false));
+                                    }
+                                }
+                            }
+                        }
+                        if ui.button("Close").clicked() {
+                            close_clicked = true;
+                        }
+                    });
+                }
+
+                if let Some((ref msg, ok)) = self.movie_export_status {
+                    ui.add_space(4.0);
+                    let col = if ok {
+                        Color32::from_rgb(120, 220, 140)
+                    } else {
+                        Color32::from_rgb(245, 130, 110)
+                    };
+                    ui.colored_label(col, msg);
+                }
+            });
+        self.show_movie_export = open && !close_clicked;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn step_movie_export(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        let Some(ref mut exp) = self.active_export else {
+            return;
+        };
+        let Some(gl) = frame.gl().cloned() else {
+            let ex = self.active_export.take().unwrap();
+            ex.cancel();
+            self.movie_export_status = Some(("OpenGL context unavailable for export".to_string(), false));
+            return;
+        };
+        let Some(renderer) = self.renderer.as_ref() else {
+            let ex = self.active_export.take().unwrap();
+            ex.cancel();
+            self.movie_export_status = Some(("3D renderer unavailable for export".to_string(), false));
+            return;
+        };
+
+        let t = exp.current_time();
+        let w = exp.width;
+        let h = exp.height;
+        self.movie.playhead = t;
+        let mut cam_snap = self.camera.clone();
+        self.movie.apply_camera_to(&mut cam_snap);
+        let scene = self.build_scene();
+        let rgba = renderer.render_offscreen_rgba(&gl, w, h, &scene, &cam_snap);
+
+        if let Err(err) = self.active_export.as_mut().unwrap().write_frame(&rgba) {
+            if let Some(ex) = self.active_export.take() {
+                ex.cancel();
+            }
+            self.movie_export_status = Some((err, false));
+            return;
+        }
+
+        if self.active_export.as_ref().is_some_and(|e| e.is_finished()) {
+            let ex = self.active_export.take().unwrap();
+            match ex.finish() {
+                Ok(msg) => {
+                    self.status_message = msg.clone();
+                    self.movie_export_status = Some((msg, true));
+                }
+                Err(err) => {
+                    self.status_message = err.clone();
+                    self.movie_export_status = Some((err, false));
+                }
+            }
+        } else {
+            ctx.request_repaint();
+        }
+    }
+
     fn update_auto_camera(&mut self, ctx: &egui::Context) {
         self.auto_cam_moving = false;
         if !self.auto_camera || self.mode != AppMode::Solutions || self.show_pieces_grid {
@@ -1028,11 +1674,16 @@ impl PuzzleSolverApp {
                     }
                 }
             }
-            AppMode::Solutions => {
+            AppMode::Solutions | AppMode::Movie => {
                 if let Some(sol) = self.puzzle.solutions.get(self.selected_solution) {
                     if sol.positions.len() >= 2 {
                         let max_idx = sol.positions.len() - 1;
-                        let clamped = self.play_progress.clamp(0.0, max_idx as f32);
+                        let active_progress = if self.mode == AppMode::Movie && !self.movie.is_empty() {
+                            self.movie.evaluate_step(self.movie.playhead)
+                        } else {
+                            self.play_progress
+                        };
+                        let clamped = active_progress.clamp(0.0, max_idx as f32);
                         let i0 = clamped.floor() as usize;
                         let i1 = (i0 + 1).min(max_idx);
                         let frac = clamped - i0 as f32;
@@ -1358,6 +2009,15 @@ impl PuzzleSolverApp {
                         ui.close();
                     }
                     ui.separator();
+                    if ui.button("Import BurrTools (.xmpuzzle)…").clicked() {
+                        self.files.open_burrtools(&ctx);
+                        ui.close();
+                    }
+                    if ui.button("Export BurrTools (.xmpuzzle)…").clicked() {
+                        self.open_burrtools_export_dialog();
+                        ui.close();
+                    }
+                    ui.separator();
                     ui.menu_button("Samples", |ui| {
                         for sample in SAMPLE_PUZZLES {
                             if ui.button(sample.name).clicked() {
@@ -1408,6 +2068,7 @@ impl PuzzleSolverApp {
                     ui.selectable_value(&mut self.mode, AppMode::Generate, "Generate");
                     ui.selectable_value(&mut self.mode, AppMode::Pieces, "Pieces");
                     ui.selectable_value(&mut self.mode, AppMode::Solutions, "Solutions");
+                    ui.selectable_value(&mut self.mode, AppMode::Movie, "Movie");
                     ui.separator();
                     if ui.button("Reset Camera").clicked() {
                         let scene = self.build_scene();
@@ -1485,6 +2146,18 @@ impl PuzzleSolverApp {
                 .clicked()
                 {
                     self.mode = AppMode::Solutions;
+                }
+                if toolbar_button(
+                    ui,
+                    self.icons.tb_solve.as_ref(),
+                    "Movie",
+                    self.mode == AppMode::Movie,
+                    true,
+                )
+                .clicked()
+                {
+                    self.mode = AppMode::Movie;
+                    self.ensure_movie_populated();
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -4053,6 +4726,16 @@ impl PuzzleSolverApp {
                                     self.save_puzzle_as(ctx);
                                     ui.close();
                                 }
+                                ui.separator();
+                                if ui.button("Import BurrTools (.xmpuzzle)…").clicked() {
+                                    self.files.open_burrtools(ctx);
+                                    ui.close();
+                                }
+                                if ui.button("Export BurrTools (.xmpuzzle)…").clicked() {
+                                    self.open_burrtools_export_dialog();
+                                    ui.close();
+                                }
+                                ui.separator();
                                 ui.menu_button("Samples", |ui| {
                                     ui.set_min_width(180.0);
                                     ui.spacing_mut().interact_size.y = 38.0;
@@ -5227,15 +5910,66 @@ impl PuzzleSolverApp {
             }
             self.show_resize_window = open;
         }
+
+        let mut close_bt_import = false;
+        let mut imported_bt: Option<(Puzzle, String, String)> = None;
+        if let Some(ref mut dlg) = self.burrtools_import_dialog {
+            match dlg.show(ctx) {
+                ImportDialogAction::None => {}
+                ImportDialogAction::Cancel => close_bt_import = true,
+                ImportDialogAction::Confirm {
+                    puzzle,
+                    suggested_name,
+                    report_summary,
+                } => {
+                    imported_bt = Some((*puzzle, suggested_name, report_summary));
+                    close_bt_import = true;
+                }
+            }
+        }
+        if close_bt_import {
+            self.burrtools_import_dialog = None;
+        }
+        if let Some((puzzle, suggested_name, report_summary)) = imported_bt {
+            self.stop_background_runners();
+            self.apply_loaded_puzzle(suggested_name, None, puzzle);
+            self.mobile_show_view = false;
+            self.status_message = report_summary;
+        }
+
+        let mut close_bt_export = false;
+        let mut exported_bt: Option<(String, Vec<u8>)> = None;
+        if let Some(ref mut dlg) = self.burrtools_export_dialog {
+            match dlg.show(ctx) {
+                ExportDialogAction::None => {}
+                ExportDialogAction::Cancel => close_bt_export = true,
+                ExportDialogAction::Confirm {
+                    default_name,
+                    bytes,
+                } => {
+                    exported_bt = Some((default_name, bytes));
+                    close_bt_export = true;
+                }
+            }
+        }
+        if close_bt_export {
+            self.burrtools_export_dialog = None;
+        }
+        if let Some((default_name, bytes)) = exported_bt {
+            self.files.save_burrtools(ctx, default_name, bytes);
+        }
     }
 }
 
 impl eframe::App for PuzzleSolverApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_background_events(&ctx);
         self.update_auto_camera(&ctx);
         self.update_playback(&ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.step_movie_export(&ctx, frame);
+        let _ = frame;
 
         // Keyboard shortcuts: Ctrl/Cmd+S (Save), Ctrl/Cmd+Z (Undo), Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y (Redo).
         let do_save = ctx.input_mut(|i| {
@@ -5248,6 +5982,14 @@ impl eframe::App for PuzzleSolverApp {
             self.save_puzzle(&ctx);
         }
         if !ctx.egui_wants_keyboard_input() {
+            if self.mode == AppMode::Movie {
+                let do_del = ctx.input_mut(|i| {
+                    i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)
+                });
+                if do_del {
+                    self.movie.delete_selected();
+                }
+            }
             let (do_undo, do_redo) = ctx.input_mut(|i| {
                 let redo = i.consume_shortcut(&egui::KeyboardShortcut::new(
                     egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
@@ -5270,13 +6012,22 @@ impl eframe::App for PuzzleSolverApp {
             }
         }
 
+        let dt = ctx.input(|i| i.unstable_dt).min(0.05);
+        if self.mode == AppMode::Movie {
+            self.ensure_movie_populated();
+            if self.movie.tick(dt) {
+                self.movie.apply_camera_to(&mut self.camera);
+                ctx.request_repaint();
+            }
+        }
         let content_rect = ctx.content_rect();
         let is_mobile = content_rect.width() < MOBILE_BREAKPOINT;
 
         if is_mobile {
             if self.show_preferences {
                 self.show_mobile_preferences_frame(ui);
-                self.show_dialogs(&ctx, is_mobile);
+                self.show_movie_export_dialog(&ctx);
+        self.show_dialogs(&ctx, is_mobile);
                 return;
             }
             self.show_mobile_bottom_nav(ui, &ctx);
@@ -5311,6 +6062,7 @@ impl eframe::App for PuzzleSolverApp {
                                 AppMode::Placements => self.show_placements_panel(ui),
                                 AppMode::Generate => self.show_generate_panel(ui),
                                 AppMode::Solutions => self.show_solutions_panel(ui),
+                        AppMode::Movie => self.show_movie_panel(ui),
                             }
                         }
                         ui.add_space(10.0);
@@ -5359,12 +6111,45 @@ impl eframe::App for PuzzleSolverApp {
                         AppMode::Placements => self.show_placements_panel(ui),
                         AppMode::Generate => self.show_generate_panel(ui),
                         AppMode::Solutions => self.show_solutions_panel(ui),
+                        AppMode::Movie => self.show_movie_panel(ui),
                     });
                 });
 
+            if self.mode == AppMode::Movie {
+                let has_sol = !self.puzzle.solutions.is_empty();
+                let prev_ph = self.movie.playhead;
+                let mut open_export = false;
+                egui::Panel::bottom("movie_timeline")
+                    .resizable(true)
+                    .default_size(152.0)
+                    .size_range(128.0..=260.0)
+                    .frame(
+                        egui::Frame::NONE
+                            .fill(Color32::from_rgb(24, 27, 34))
+                            .inner_margin(egui::Margin::symmetric(10, 6))
+                            .stroke(Stroke::new(1.0, Color32::from_rgb(52, 56, 66))),
+                    )
+                    .show(ui, |ui| {
+                        let acts = self
+                            .movie
+                            .show_timeline_ui(ui, &self.camera, has_sol);
+                        open_export = acts.open_export;
+                    });
+                if open_export {
+                    self.show_movie_export = true;
+                }
+                if (self.movie.playhead - prev_ph).abs() > 1e-5 {
+                    self.movie.apply_camera_to(&mut self.camera);
+                }
+            }
+
             let scene = self.build_scene();
             if self.mode != self.last_mode_for_cam || scene.grid.max != self.last_cam_grid_max {
-                self.camera.reset_for_grid(&scene.grid);
+                if self.mode == AppMode::Movie && !self.movie.is_empty() {
+                    self.movie.apply_camera_to(&mut self.camera);
+                } else {
+                    self.camera.reset_for_grid(&scene.grid);
+                }
                 self.last_mode_for_cam = self.mode;
                 self.last_cam_grid_max = scene.grid.max;
             }
@@ -5385,6 +6170,11 @@ impl eframe::App for PuzzleSolverApp {
                     if let Some(ref renderer) = self.renderer {
                         if show_3d_viewport(ui, renderer, scene, &mut self.camera, avail) {
                             self.auto_camera = false;
+                            if self.mode == AppMode::Movie {
+                                self.movie.is_playing = false;
+                                // If a camera diamond is selected, save the updated view straight into it.
+                                self.movie.update_selected_camera_from_view(&self.camera);
+                            }
                         }
                     } else {
                         ui.centered_and_justified(|ui| {
@@ -5394,6 +6184,7 @@ impl eframe::App for PuzzleSolverApp {
                 });
         }
 
+        self.show_movie_export_dialog(&ctx);
         self.show_dialogs(&ctx, is_mobile);
     }
 }

@@ -28,7 +28,8 @@ pub use types::{
     count_unique_rotations, disassembly_level, disassembly_level_of_shifts,
     disassembly_stage_levels, do_rot, is_duplicate_solution, is_separation_shift, offset_for_max,
     same_object_up_to_relabeling, xyz_from_offset, DisassemblyLevel, Int3D, PiecePlacement, Puzzle,
-    PuzzleSolution, PuzzleStats, SavedCameraPose, ShiftEntry, SolveOptions, UniquenessReport,
+    PuzzleSolution, PuzzleStats, SavedCameraClip, SavedCameraPose, SavedMovieData, SavedStepClip,
+    ShiftEntry, SolveOptions, UniquenessReport,
     VoxelGrid, MAX_DATA_SIZE, MAX_DIM, MAX_MOVES_PER_PIECE, MAX_PIECES, MAX_PLACEMENTS,
     MAX_SOLUTION_STEPS_TOTAL, OUT_OF_PUZ_POS, SOLVE_ENGINE_VERSION,
 };

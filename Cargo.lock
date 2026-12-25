@@ -1979,7 +1979,9 @@ version = "0.1.0"
 name = "puzzlesolver-io"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "puzzlesolver-core",
+ "quick-xml",
 ]
 
 [[package]]

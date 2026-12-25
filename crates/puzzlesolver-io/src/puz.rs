@@ -6,8 +6,8 @@ use std::path::Path;
 use puzzlesolver_core::{
     ExactCoverWorkItem, FirstMoveWorkItem, GeneratorCheckpoint, GeneratorCheckpointKind,
     GeneratorOptions, GeneratorStats, Int3D, PiecePlacement, Puzzle, PuzzleSolution,
-    SavedCameraPose, ShiftEntry, UniquenessReport, VoxelGrid, MAX_PIECES, MAX_PLACEMENTS,
-    SOLVE_ENGINE_VERSION,
+    SavedCameraClip, SavedCameraPose, SavedMovieData, SavedStepClip, ShiftEntry, UniquenessReport,
+    VoxelGrid, MAX_PIECES, MAX_PLACEMENTS, SOLVE_ENGINE_VERSION,
 };
 
 use crate::cp1252::{decode_cp1252, encode_cp1252};
@@ -73,6 +73,13 @@ fn parse_u8(line: usize, tok: &str) -> Result<u8, ParseError> {
 
 fn parse_u16(line: usize, tok: &str) -> Result<u16, ParseError> {
     tok.trim().parse::<u16>().map_err(|_| ParseError::InvalidNumber {
+        line,
+        token: tok.to_string(),
+    })
+}
+
+fn parse_f32(line: usize, tok: &str) -> Result<f32, ParseError> {
+    tok.trim().parse::<f32>().map_err(|_| ParseError::InvalidNumber {
         line,
         token: tok.to_string(),
     })
@@ -336,8 +343,118 @@ fn read_solution_directive(
         }
     }
 
+    let mut movie: Option<SavedMovieData> = None;
+    if *cursor < lines.len() {
+        let peek_tokens: Vec<&str> = lines[*cursor]
+            .split(|c: char| c == ',' || c == ' ' || c == '\t')
+            .filter(|s| !s.is_empty())
+            .collect();
+        if peek_tokens
+            .first()
+            .is_some_and(|t| t.eq_ignore_ascii_case("MOVIE"))
+        {
+            let mline_no = *cursor + 1;
+            *cursor += 1;
+            if peek_tokens.len() < 6 {
+                return Err(ParseError::InvalidSyntax {
+                    line: mline_no,
+                    message: "MOVIE requires 5 fields: duration_ms,looping,speed_pct,cam_count,step_count".to_string(),
+                });
+            }
+            let duration_ms = parse_u64(mline_no, peek_tokens[1])? as u32;
+            let looping = parse_u8(mline_no, peek_tokens[2])? != 0;
+            let speed_pct = parse_u64(mline_no, peek_tokens[3])? as u32;
+            let cam_count = parse_usize(mline_no, peek_tokens[4])?;
+            let step_count = parse_usize(mline_no, peek_tokens[5])?;
+            let mut camera_clips = Vec::with_capacity(cam_count);
+            for _ in 0..cam_count {
+                if *cursor >= lines.len() {
+                    return Err(ParseError::UnexpectedEof {
+                        line: *cursor + 1,
+                        context: "MOVIE camera clip",
+                    });
+                }
+                let cline_no = *cursor + 1;
+                let toks: Vec<&str> = lines[*cursor]
+                    .split(|c: char| c == ',' || c == ' ' || c == '\t')
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                *cursor += 1;
+                if toks.len() < 16 || !toks[0].eq_ignore_ascii_case("C") {
+                    return Err(ParseError::InvalidSyntax {
+                        line: cline_no,
+                        message: "MOVIE camera clip expects C + 15 fields".to_string(),
+                    });
+                }
+                let start_ms = parse_u64(cline_no, toks[1])? as u32;
+                let end_ms = parse_u64(cline_no, toks[2])? as u32;
+                let ease = parse_u8(cline_no, toks[3])?;
+                let syaw = parse_f32(cline_no, toks[4])?;
+                let spitch = parse_f32(cline_no, toks[5])?;
+                let sdist = parse_f32(cline_no, toks[6])?;
+                let stx = parse_f32(cline_no, toks[7])?;
+                let sty = parse_f32(cline_no, toks[8])?;
+                let stz = parse_f32(cline_no, toks[9])?;
+                let eyaw = parse_f32(cline_no, toks[10])?;
+                let epitch = parse_f32(cline_no, toks[11])?;
+                let edist = parse_f32(cline_no, toks[12])?;
+                let etx = parse_f32(cline_no, toks[13])?;
+                let ety = parse_f32(cline_no, toks[14])?;
+                let etz = parse_f32(cline_no, toks[15])?;
+                camera_clips.push(SavedCameraClip {
+                    start_ms,
+                    end_ms,
+                    ease,
+                    start_pose: SavedCameraPose::from_f32(syaw, spitch, sdist, [stx, sty, stz]),
+                    end_pose: SavedCameraPose::from_f32(eyaw, epitch, edist, [etx, ety, etz]),
+                });
+            }
+            let mut step_clips = Vec::with_capacity(step_count);
+            for _ in 0..step_count {
+                if *cursor >= lines.len() {
+                    return Err(ParseError::UnexpectedEof {
+                        line: *cursor + 1,
+                        context: "MOVIE step clip",
+                    });
+                }
+                let sline_no = *cursor + 1;
+                let toks: Vec<&str> = lines[*cursor]
+                    .split(|c: char| c == ',' || c == ' ' || c == '\t')
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                *cursor += 1;
+                if toks.len() < 6 || !toks[0].eq_ignore_ascii_case("S") {
+                    return Err(ParseError::InvalidSyntax {
+                        line: sline_no,
+                        message: "MOVIE step clip expects S + 5 fields".to_string(),
+                    });
+                }
+                let start_ms = parse_u64(sline_no, toks[1])? as u32;
+                let end_ms = parse_u64(sline_no, toks[2])? as u32;
+                let ease = parse_u8(sline_no, toks[3])?;
+                let from_step_milli = parse_i64(sline_no, toks[4])? as i32;
+                let to_step_milli = parse_i64(sline_no, toks[5])? as i32;
+                step_clips.push(SavedStepClip {
+                    start_ms,
+                    end_ms,
+                    ease,
+                    from_step_milli,
+                    to_step_milli,
+                });
+            }
+            movie = Some(SavedMovieData {
+                duration_ms,
+                looping,
+                speed_pct,
+                camera_clips,
+                step_clips,
+            });
+        }
+    }
+
     let mut sol = PuzzleSolution::new(grid, placements, shifts);
     sol.uniqueness = uniqueness;
+    sol.movie = movie;
     sol.make_positions_from_shifts();
     Ok(sol)
 }
@@ -402,6 +519,44 @@ fn write_solution_directive(
             u8::from(u.is_unique_assembly),
             u8::from(u.has_no_easier_solution),
         ));
+    }
+    if let Some(ref m) = sol.movie {
+        out.push_str(&format!(
+            "MOVIE {},{},{},{},{}\r\n",
+            m.duration_ms,
+            u8::from(m.looping),
+            m.speed_pct,
+            m.camera_clips.len(),
+            m.step_clips.len(),
+        ));
+        for c in &m.camera_clips {
+            let st = c.start_pose.target();
+            let et = c.end_pose.target();
+            out.push_str(&format!(
+                "C,{},{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}\r\n",
+                c.start_ms,
+                c.end_ms,
+                c.ease,
+                c.start_pose.yaw(),
+                c.start_pose.pitch(),
+                c.start_pose.distance(),
+                st[0],
+                st[1],
+                st[2],
+                c.end_pose.yaw(),
+                c.end_pose.pitch(),
+                c.end_pose.distance(),
+                et[0],
+                et[1],
+                et[2],
+            ));
+        }
+        for s in &m.step_clips {
+            out.push_str(&format!(
+                "S,{},{},{},{},{}\r\n",
+                s.start_ms, s.end_ms, s.ease, s.from_step_milli, s.to_step_milli,
+            ));
+        }
     }
 }
 
@@ -1477,5 +1632,62 @@ mod tests {
         let reparsed = parse_puz_bytes(text.as_bytes()).expect("reparse CAGE");
         assert!(reparsed.has_cage());
         assert_eq!(reparsed.cage, cage);
+    }
+
+    #[test]
+    fn movie_directive_roundtrip_inside_solution() {
+        let mut p = Puzzle::new();
+        p.solve_analyzed = true;
+        let mut g = VoxelGrid::new(Int3D::new(2, 2, 2));
+        g.set(0, 0, 0, 1);
+        let mut sol = PuzzleSolution::new(
+            g,
+            vec![],
+            vec![
+                ShiftEntry {
+                    delta: Int3D::ZERO,
+                    pieces: vec![],
+                    camera: None,
+                },
+                ShiftEntry {
+                    delta: Int3D::new(1, 0, 0),
+                    pieces: vec![1],
+                    camera: None,
+                },
+            ],
+        );
+        sol.movie = Some(SavedMovieData {
+            duration_ms: 4500,
+            looping: false,
+            speed_pct: 125,
+            camera_clips: vec![SavedCameraClip {
+                start_ms: 0,
+                end_ms: 850,
+                ease: 3,
+                start_pose: SavedCameraPose::from_f32(0.5, 0.3, 12.0, [0.0, 0.0, 0.0]),
+                end_pose: SavedCameraPose::from_f32(1.2, 0.4, 10.5, [0.5, -0.25, 0.1]),
+            }],
+            step_clips: vec![SavedStepClip {
+                start_ms: 850,
+                end_ms: 1850,
+                ease: 0,
+                from_step_milli: 0,
+                to_step_milli: 1000,
+            }],
+        });
+        p.solutions.push(sol);
+
+        let bytes = serialize_puz_bytes(&p);
+        let reparsed = parse_puz_bytes(&bytes).expect("reparse MOVIE");
+        let rm = reparsed.solutions[0].movie.as_ref().expect("movie present");
+        assert_eq!(rm.duration_ms, 4500);
+        assert!(!rm.looping);
+        assert_eq!(rm.speed_pct, 125);
+        assert_eq!(rm.camera_clips.len(), 1);
+        assert_eq!(rm.camera_clips[0].end_ms, 850);
+        assert_eq!(rm.camera_clips[0].ease, 3);
+        assert!((rm.camera_clips[0].end_pose.yaw() - 1.2).abs() < 1e-3);
+        assert_eq!(rm.step_clips.len(), 1);
+        assert_eq!(rm.step_clips[0].to_step_milli, 1000);
     }
 }

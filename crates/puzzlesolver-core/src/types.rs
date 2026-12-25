@@ -673,6 +673,38 @@ pub struct UniquenessReport {
     pub has_no_easier_solution: bool,
 }
 
+/// Saved camera tween clip stored inside `.puz` `MOVIE` directive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SavedCameraClip {
+    pub start_ms: u32,
+    pub end_ms: u32,
+    /// Easing enum id: 0=Linear, 1=EaseIn, 2=EaseOut, 3=EaseInOut, 4=Step.
+    pub ease: u8,
+    pub start_pose: SavedCameraPose,
+    pub end_pose: SavedCameraPose,
+}
+
+/// Saved disassembly tween clip stored inside `.puz` `MOVIE` directive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SavedStepClip {
+    pub start_ms: u32,
+    pub end_ms: u32,
+    /// Easing enum id: 0=Linear, 1=EaseIn, 2=EaseOut, 3=EaseInOut, 4=Step.
+    pub ease: u8,
+    pub from_step_milli: i32,
+    pub to_step_milli: i32,
+}
+
+/// Saved movie timeline attached to a `PuzzleSolution` (serialized via `MOVIE`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedMovieData {
+    pub duration_ms: u32,
+    pub looping: bool,
+    pub speed_pct: u32,
+    pub camera_clips: Vec<SavedCameraClip>,
+    pub step_clips: Vec<SavedStepClip>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PuzzleSolution {
     pub grid: VoxelGrid,
@@ -684,6 +716,8 @@ pub struct PuzzleSolution {
     pub positions: Vec<[Int3D; MAX_PIECES]>,
     /// Optional uniqueness verification summary (serialized to `.puz` via `UNIQUENESS`).
     pub uniqueness: Option<UniquenessReport>,
+    /// Optional saved movie editor timeline (serialized to `.puz` via `MOVIE`).
+    pub movie: Option<SavedMovieData>,
 }
 
 impl PuzzleSolution {
@@ -694,6 +728,7 @@ impl PuzzleSolution {
             shifts,
             positions: Vec::new(),
             uniqueness: None,
+            movie: None,
         };
         sol.make_positions_from_shifts();
         sol

@@ -1,8 +1,11 @@
 mod app;
+mod burrtools_dialog;
 mod editor_2d;
 mod file_dialog;
 mod generator_runner;
 mod icons;
+mod movie;
+mod movie_export;
 mod palette;
 mod preferences;
 mod renderer_3d;

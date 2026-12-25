@@ -1,6 +1,15 @@
+pub mod burrtools;
 pub mod cp1252;
 pub mod puz;
 
+pub use burrtools::{
+    export_burrtools_with_report, grid_type_name, import_burrtools_problem, is_burrtools_bytes,
+    parse_burrtools_bytes, parse_burrtools_file, write_burrtools_file, BtColor, BtColorPair,
+    BtPlacement, BtProblem, BtProblemShape, BtSepState, BtSeparation, BtSolution, BtVoxel,
+    BtVoxelShape, BurrToolsDocument, BurrToolsError, BurrToolsExportOptions,
+    BurrToolsImportOptions, CompatibilityKind, CompatibilityNote, ConversionReport,
+    RangeImportMode, BT_ROT_MATRICES, BT_TO_PS_ROT, PS_TO_BT_ROT,
+};
 pub use cp1252::{decode_cp1252, encode_cp1252, encode_cp1252_strict};
 pub use puz::{
     parse_puz_bytes, parse_puz_file, parse_puz_str, serialize_puz, serialize_puz_bytes,

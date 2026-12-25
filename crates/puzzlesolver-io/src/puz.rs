@@ -637,6 +637,7 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
     let lines = split_puz_lines(text);
     let mut cursor = 0usize;
     let mut puzzle = Puzzle::new();
+    let mut legacy_outer_limits: Option<bool> = None;
 
     while cursor < lines.len() {
         let line_no = cursor + 1;
@@ -798,7 +799,9 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
                 for tok in tokens.iter().skip(1) {
                     if let Some((k, v)) = tok.split_once('=') {
                         match k.trim() {
-                            "outer_limits" => opts.outer_limits = parse_u8(line_no, v)? != 0,
+                            "outer_limits" => {
+                                let _ = parse_u8(line_no, v)?;
+                            }
                             "require_connected" => {
                                 opts.require_connected = parse_u8(line_no, v)? != 0
                             }
@@ -1218,7 +1221,7 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
                         message: "OPTIONS requires 4 boolean flags".to_string(),
                     });
                 }
-                puzzle.options.outer_limits = parse_u8(line_no, tokens[1])? != 0;
+                legacy_outer_limits = Some(parse_u8(line_no, tokens[1])? != 0);
                 puzzle.options.disassemble = parse_u8(line_no, tokens[2])? != 0;
                 puzzle.options.save_solutions = parse_u8(line_no, tokens[3])? != 0;
                 puzzle.options.allow_doubles = parse_u8(line_no, tokens[4])? != 0;
@@ -1230,6 +1233,10 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
                 });
             }
         }
+    }
+
+    if legacy_outer_limits == Some(false) {
+        puzzle.clear_must_contain();
     }
 
     Ok(puzzle)
@@ -1290,9 +1297,10 @@ pub fn serialize_puz(puzzle: &Puzzle) -> String {
         }
     }
 
+    let has_required_edge = !puzzle.edge_edited || puzzle.edge.count_nonzero() > 0;
     out.push_str(&format!(
         "OPTIONS {},{},{},{}\r\n",
-        u8::from(puzzle.options.outer_limits),
+        u8::from(has_required_edge),
         u8::from(puzzle.options.disassemble),
         u8::from(puzzle.options.save_solutions),
         u8::from(puzzle.options.allow_doubles),
@@ -1352,10 +1360,9 @@ pub fn serialize_puz(puzzle: &Puzzle) -> String {
 
     if let Some(opts) = &puzzle.generator_options {
         out.push_str(&format!(
-            "GENOPTIONS search_mode={},start_from_solution={},outer_limits={},require_connected={},disassemble_only={},notchable_only={},max_notchable_combinations={},max_non_notchable_voxels={},allow_empty={},max_empty_voxels={},min_piece_voxels={},min_move_level={},max_saved={},max_sample_attempts={},verify_unique={},verify_unique_min_level={},reject_easier_solutions={},auto_refine_unique={},deduplicate={},diverse_moves_only={},randomized={},seed={}\r\n",
+            "GENOPTIONS search_mode={},start_from_solution={},require_connected={},disassemble_only={},notchable_only={},max_notchable_combinations={},max_non_notchable_voxels={},allow_empty={},max_empty_voxels={},min_piece_voxels={},min_move_level={},max_saved={},max_sample_attempts={},verify_unique={},verify_unique_min_level={},reject_easier_solutions={},auto_refine_unique={},deduplicate={},diverse_moves_only={},randomized={},seed={}\r\n",
             opts.search_mode.as_str(),
             u8::from(opts.start_from_solution),
-            u8::from(opts.outer_limits),
             u8::from(opts.require_connected),
             u8::from(opts.disassemble_only),
             u8::from(opts.notchable_only),
@@ -1590,7 +1597,6 @@ mod tests {
         let opts = GeneratorOptions {
             search_mode: puzzlesolver_core::GeneratorSearchMode::HillClimb,
             start_from_solution: true,
-            outer_limits: false,
             require_connected: false,
             disassemble_only: true,
             notchable_only: false,
@@ -1908,5 +1914,29 @@ mod tests {
             reparsed.solutions[0].separation_info.as_deref(),
             Some("2 2 2 0 0 0")
         );
+    }
+
+    #[test]
+    fn legacy_options_zero_clears_must_contain_and_roundtrips() {
+        let puz_text = "\
+PIECE 1,1,1\r\n\
+A\r\n\
+RESULT 2,2,1\r\n\
+AA\r\n\
+AA\r\n\
+EDGE 2,2,1\r\n\
+BB\r\n\
+BB\r\n\
+OPTIONS 0,1,1,0\r\n\
+";
+        let parsed = parse_puz_str(puz_text).expect("parse legacy OPTIONS 0");
+        assert!(parsed.edge_edited);
+        assert_eq!(parsed.edge.count_nonzero(), 0);
+
+        let serialized = serialize_puz(&parsed);
+        assert!(serialized.contains("OPTIONS 0,1,1,0\r\n"));
+        let reparsed = parse_puz_str(&serialized).expect("reparse cleared edge");
+        assert!(reparsed.edge_edited);
+        assert_eq!(reparsed.edge.count_nonzero(), 0);
     }
 }

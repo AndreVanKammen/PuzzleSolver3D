@@ -1532,7 +1532,7 @@ pub fn import_burrtools_problem(
     } else if has_var_res && !has_fixed_res {
         report.push_adapted(
             "All-variable (+) result volume",
-            "Mapped all result voxels to optional voxels and disabled 'Outer limits'.",
+            "Mapped all result voxels to optional voxels with empty 'Must contain' requirements.",
         );
     }
 
@@ -1623,7 +1623,6 @@ pub fn import_burrtools_problem(
                             *e = 0;
                         }
                     }
-                    has_fixed_res = edge_grid.count_nonzero() > 0;
                     cage_grid = cg;
                     cage_slot_active = Some(c_slot);
                     cage_shape_id = Some(sid);
@@ -1731,7 +1730,6 @@ pub fn import_burrtools_problem(
     puzzle.edge = edge_grid;
     puzzle.cage = cage_grid;
     puzzle.edge_edited = true;
-    puzzle.options.outer_limits = has_fixed_res;
     puzzle.options.disassemble = true;
     puzzle.options.allow_doubles = false;
     puzzle.options.save_solutions = true;
@@ -2822,24 +2820,25 @@ pub fn export_burrtools_with_report(
     let effective_result = puzzle.effective_result_without_cage();
     let eff_res_blocks = effective_result.count_nonzero();
     let all_fixed = total_piece_blocks == eff_res_blocks && eff_res_blocks > 0;
-    let edge_grid = if !all_fixed && puzzle.options.outer_limits {
-        Some(if puzzle.edge_edited {
+    let edge_grid = if !all_fixed {
+        let eg = if puzzle.edge_edited {
             puzzle.edge.resized(res_max)
         } else {
             effective_result.default_edge_grid(false)
-        })
+        };
+        (eg.count_nonzero() > 0).then_some(eg)
     } else {
         None
     };
 
-    if !all_fixed && puzzle.options.outer_limits {
+    if !all_fixed && edge_grid.is_some() {
         report.push_adapted(
-            "Outer limits / Edge shell",
-            "Required outer/edge voxels were exported as fixed (#) and interior voxels as variable (+).",
+            "Must contain / Edge shell",
+            "Required 'Must contain' voxels were exported as fixed (#) and remaining result voxels as variable (+).",
         );
-    } else if !all_fixed && !puzzle.options.outer_limits {
+    } else if !all_fixed && edge_grid.is_none() {
         report.push_adapted(
-            "Outer limits disabled",
+            "Empty 'Must contain' (all optional)",
             "Exported all effective result voxels as variable (+) so empty spaces may appear anywhere.",
         );
     }

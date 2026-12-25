@@ -1687,7 +1687,6 @@ impl RefineRunner {
         puzzle: Puzzle,
         solution: PuzzleSolution,
         target_index: usize,
-        outer_limits: bool,
         require_connected: bool,
     ) -> Self {
         use std::sync::atomic::AtomicBool;
@@ -1706,7 +1705,6 @@ impl RefineRunner {
                 &res_grid,
                 Some(&edge_grid),
                 cage_grid.as_ref(),
-                outer_limits,
                 false,
                 DEFAULT_UNIQUENESS_MAX_STEPS,
                 Some(&cancel_bg),
@@ -1862,7 +1860,6 @@ enum WasmRefineJob {
         puzzle: Puzzle,
         solution: PuzzleSolution,
         target_index: usize,
-        outer_limits: bool,
         require_connected: bool,
     },
     Refine {
@@ -1885,7 +1882,6 @@ impl RefineRunner {
         puzzle: Puzzle,
         solution: PuzzleSolution,
         target_index: usize,
-        outer_limits: bool,
         require_connected: bool,
     ) -> Self {
         Self {
@@ -1893,7 +1889,6 @@ impl RefineRunner {
                 puzzle,
                 solution,
                 target_index,
-                outer_limits,
                 require_connected,
             }),
             running: true,
@@ -1943,7 +1938,6 @@ impl RefineRunner {
                 puzzle,
                 solution,
                 target_index,
-                outer_limits,
                 require_connected,
             } => {
                 let res_grid = effective_result_grid(&puzzle, &solution);
@@ -1954,7 +1948,6 @@ impl RefineRunner {
                     &res_grid,
                     Some(&edge_grid),
                     cage_grid.as_ref(),
-                    outer_limits,
                     false,
                     150_000,
                 );
@@ -2059,7 +2052,6 @@ mod tests {
         let puzzle = classic_6_piece_burr_with_placements();
 
         let opts = GeneratorOptions {
-            outer_limits: true,
             require_connected: true,
             disassemble_only: true,
             notchable_only: true,
@@ -2103,7 +2095,6 @@ mod tests {
         let bytes = std::fs::read(path).expect("read AK_design_test_from_scratch.puz");
         let puzzle = parse_puz_bytes(&bytes).expect("parse");
         let opts = GeneratorOptions {
-            outer_limits: true,
             require_connected: true,
             disassemble_only: true,
             notchable_only: true,
@@ -2160,7 +2151,6 @@ mod tests {
         let puzzle = classic_6_piece_burr_with_placements();
 
         let opts = GeneratorOptions {
-            outer_limits: true,
             require_connected: true,
             disassemble_only: true,
             notchable_only: false,
@@ -2213,7 +2203,6 @@ mod tests {
         let bytes = std::fs::read(path).expect("read dd_generate.puz");
         let puzzle = parse_puz_bytes(&bytes).expect("parse dd_generate.puz");
         let opts = GeneratorOptions {
-            outer_limits: true,
             require_connected: true,
             disassemble_only: true,
             notchable_only: false,
@@ -2249,7 +2238,6 @@ mod tests {
         // 1. Generator with inline uniqueness verification + auto-refine from official level >= 2 on max_empty = 1
         // (with min_move_level = 1 to also verify puzzles below verify_unique_min_level are ignored!).
         let opts = GeneratorOptions {
-            outer_limits: true,
             require_connected: true,
             disassemble_only: true,
             notchable_only: true,
@@ -2299,7 +2287,6 @@ mod tests {
 
         // 2. Find a holey L3+ assembly that HAS easier solutions and run critical-path refinement!
         let opts_unfiltered = GeneratorOptions {
-            outer_limits: true,
             require_connected: true,
             disassemble_only: true,
             notchable_only: true,
@@ -2334,7 +2321,6 @@ mod tests {
             let cage_grid = puzzle.aligned_cage(res_grid.max);
             let cancel = std::sync::atomic::AtomicBool::new(false);
             let ropts = RefineOptions {
-                outer_limits: true,
                 require_connected: true,
                 notchable_only: false,
                 allow_empty: true,
@@ -2370,7 +2356,6 @@ mod tests {
         let puzzle = parse_puz_bytes(&bytes).expect("parse LovesDozen.puz");
         let opts = GeneratorOptions {
             search_mode: puzzlesolver_core::GeneratorSearchMode::HillClimb,
-            outer_limits: true,
             require_connected: true,
             disassemble_only: true,
             notchable_only: false,
@@ -2472,7 +2457,6 @@ mod tests {
         let run_case = |mode: puzzlesolver_core::GeneratorSearchMode, diverse: bool| {
             let opts = GeneratorOptions {
                 search_mode: mode,
-                outer_limits: true,
                 require_connected: true,
                 disassemble_only: true,
                 notchable_only: false,
@@ -2540,7 +2524,6 @@ mod tests {
         let mut puzzle = classic_6_piece_burr_with_placements();
         let opts = GeneratorOptions {
             search_mode: puzzlesolver_core::GeneratorSearchMode::Exhaustive,
-            outer_limits: true,
             require_connected: true,
             disassemble_only: true,
             notchable_only: true,

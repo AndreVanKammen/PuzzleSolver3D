@@ -460,7 +460,6 @@ fn analyze_puzzle_inner(
                 cur,
                 &result_offsets,
                 &edge_offsets,
-                puzzle.options.outer_limits,
                 empty_room,
             ) {
                 kept.push(pl);
@@ -549,7 +548,6 @@ fn check_fill_reachability(
     fixed_piece: usize,
     result_offsets: &[u16],
     edge_offsets: &[u16],
-    outer_limits: bool,
     empty_room: usize,
 ) -> bool {
     let mut ok = true;
@@ -574,7 +572,7 @@ fn check_fill_reachability(
         }
     }
 
-    if ok && outer_limits {
+    if ok {
         for &o in edge_offsets {
             if board.data[o as usize] == 0 {
                 ok = false;

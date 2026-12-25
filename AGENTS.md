@@ -21,6 +21,7 @@ Rust workspace (native + `wasm32-unknown-unknown`) ported from a legacy Delphi 5
 ## Context Routing
 - If the task involves modifying, debugging, or extending the 3D puzzle generator, read `docs/generator.md` first before making changes.
 - If the task involves modifying, debugging, or optimizing the puzzle solver engine, read `docs/solver.md` first before making changes.
+- If the task involves modifying or extending the UI (`crates/puzzlesolver-ui`), read `docs/ui-style.md` first before making changes.
 - After completing any major feature or architectural change to the solver or generator, update the corresponding Markdown file (`docs/solver.md` or `docs/generator.md`) to keep it current.
 
 ## Global Spatial & Camera Invariants

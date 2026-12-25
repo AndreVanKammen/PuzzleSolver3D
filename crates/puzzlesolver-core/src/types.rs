@@ -1142,18 +1142,30 @@ impl Puzzle {
         let Some(sol) = self.solutions.get(sol_idx) else {
             return Vec::new();
         };
+        self.generate_placements_from_grid(&sol.grid, fill_bounds)
+    }
+
+    /// Generate one placement volume per piece present in `sol_grid`.
+    /// When `fill_bounds` is `true`, each volume is filled to the piece's axis-aligned bounding
+    /// box (clipped to `self.result` when non-empty); otherwise exact occupied voxels are copied.
+    pub fn generate_placements_from_grid(
+        &self,
+        sol_grid: &VoxelGrid,
+        fill_bounds: bool,
+    ) -> Vec<VoxelGrid> {
         let target = if self.result.max.x > 0 && self.result.max.y > 0 && self.result.max.z > 0 {
             self.result.max
         } else {
-            sol.grid.max
+            sol_grid.max
         };
         if target.x <= 0 || target.y <= 0 || target.z <= 0 {
             return Vec::new();
         }
         let clip_to_result = self.result.max == target && self.result.count_nonzero() > 0;
+        let cage = self.aligned_cage(target);
 
         let mut max_pid = 0u8;
-        for &v in &sol.grid.data {
+        for &v in &sol_grid.data {
             if v > max_pid && (v as usize) <= MAX_PIECES {
                 max_pid = v;
             }
@@ -1166,13 +1178,19 @@ impl Puzzle {
             let mut any = false;
             let mut g = VoxelGrid::new(target);
 
-            let mx = sol.grid.max.x.min(target.x);
-            let my = sol.grid.max.y.min(target.y);
-            let mz = sol.grid.max.z.min(target.z);
+            let mx = sol_grid.max.x.min(target.x);
+            let my = sol_grid.max.y.min(target.y);
+            let mz = sol_grid.max.z.min(target.z);
             for z in 0..mz {
                 for y in 0..my {
                     for x in 0..mx {
-                        if sol.grid.get(x, y, z) == pid {
+                        if sol_grid.get(x, y, z) == pid {
+                            let blocked_by_cage = cage
+                                .as_ref()
+                                .is_some_and(|cg| cg.get(x, y, z) != 0);
+                            if blocked_by_cage {
+                                continue;
+                            }
                             any = true;
                             min_p.x = min_p.x.min(x);
                             min_p.y = min_p.y.min(y);
@@ -1192,7 +1210,6 @@ impl Puzzle {
             }
             if fill_bounds {
                 let slot_color = (out.len() + 1) as u8;
-                let cage = self.aligned_cage(target);
                 for z in min_p.z..=max_p.z {
                     for y in min_p.y..=max_p.y {
                         for x in min_p.x..=max_p.x {
@@ -1341,5 +1358,45 @@ mod tests {
         assert_eq!(dl_single.first_separation, 4);
         assert_eq!(dl_single.first_split_pieces, 1);
         assert_eq!(dl_single.format_label(), "L4");
+    }
+
+    #[test]
+    fn generate_placements_from_grid_exact_and_bounds() {
+        let max = Int3D::new(3, 2, 1);
+        let mut res = VoxelGrid::new(max);
+        for y in 0..2 {
+            for x in 0..3 {
+                res.set(x, y, 0, 1);
+            }
+        }
+        let mut sol_grid = VoxelGrid::new(max);
+        // Piece 1: L-shape of 3 voxels inside a 2x2 bounding box (0..=1, 0..=1).
+        sol_grid.set(0, 0, 0, 1);
+        sol_grid.set(1, 0, 0, 1);
+        sol_grid.set(0, 1, 0, 1);
+        // Piece 2: 1 voxel at (2, 1, 0) plus one overlapping a cage voxel at (2, 0, 0).
+        sol_grid.set(2, 1, 0, 2);
+        sol_grid.set(2, 0, 0, 2);
+
+        let mut cage = VoxelGrid::new(max);
+        cage.set(2, 0, 0, 1);
+
+        let mut puz = Puzzle::new();
+        puz.result = res;
+        puz.cage = cage;
+
+        let exact = puz.generate_placements_from_grid(&sol_grid, false);
+        assert_eq!(exact.len(), 2);
+        assert_eq!(exact[0].count_nonzero(), 3);
+        assert_eq!(exact[0].get(1, 1, 0), 0);
+        assert_eq!(exact[1].count_nonzero(), 1);
+        assert_eq!(exact[1].get(2, 0, 0), 0);
+
+        let bounds = puz.generate_placements_from_grid(&sol_grid, true);
+        assert_eq!(bounds.len(), 2);
+        assert_eq!(bounds[0].count_nonzero(), 4);
+        assert_eq!(bounds[0].get(1, 1, 0), 1);
+        assert_eq!(bounds[1].count_nonzero(), 1);
+        assert_eq!(bounds[1].get(2, 0, 0), 0);
     }
 }

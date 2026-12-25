@@ -281,11 +281,65 @@ pub struct GeneratorWorkloadWarning {
 /// exhaustive enumeration is infeasible or will take an extremely long time.
 const MAX_GENERATOR_SLOTS: usize = 32;
 
+/// Compute the number of optional (non-`Must contain`) overlap voxels inside the active placement
+/// volumes that can legally be left empty when generating puzzles.
+pub fn max_variable_empty_voxels(puzzle: &Puzzle) -> usize {
+    let active: Vec<&VoxelGrid> = puzzle
+        .placement_volumes
+        .iter()
+        .filter(|pv| pv.count_nonzero() > 0)
+        .collect();
+    if active.is_empty() {
+        return 0;
+    }
+    let max = if puzzle.result.max.x > 0 && puzzle.result.max.y > 0 && puzzle.result.max.z > 0 {
+        puzzle.result.max
+    } else {
+        active[0].max
+    };
+    if active.iter().any(|pv| pv.max != max) {
+        return 0;
+    }
+    let total = VoxelGrid::calc_size(max);
+    let aligned_cage = puzzle.aligned_cage(max);
+    let mut owner_count = vec![0u8; total];
+    let mut union = VoxelGrid::new(max);
+    for pv in &active {
+        for (off, &v) in pv.data.iter().enumerate() {
+            if v != 0 && aligned_cage.as_ref().is_none_or(|cg| cg.data[off] == 0) {
+                owner_count[off] = owner_count[off].saturating_add(1);
+                union.data[off] = 1;
+            }
+        }
+    }
+    let edge_grid = if puzzle.edge_edited {
+        if puzzle.edge.max == max {
+            puzzle.edge.clone()
+        } else {
+            puzzle.edge.resized(max)
+        }
+    } else {
+        union.default_edge_grid(false)
+    };
+    owner_count
+        .iter()
+        .enumerate()
+        .filter(|&(off, &cnt)| {
+            cnt >= 2
+                && aligned_cage.as_ref().is_none_or(|cg| cg.data[off] == 0)
+                && edge_grid.data[off] == 0
+        })
+        .count()
+}
+
 pub fn check_generator_workload(
     puzzle: &Puzzle,
     options: &GeneratorOptions,
 ) -> Option<GeneratorWorkloadWarning> {
-    if options.notchable_only || options.start_from_solution {
+    if options.search_mode != GeneratorSearchMode::Exhaustive
+        || options.notchable_only
+        || options.start_from_solution
+    {
         return None;
     }
     let active: Vec<&VoxelGrid> = puzzle
@@ -336,45 +390,25 @@ pub fn check_generator_workload(
 
     let slot_count = active.len();
     if max_rem > EXHAUSTIVE_NON_NOTCHABLE_MAX_REM {
-        let is_exhaustive = options.search_mode == GeneratorSearchMode::Exhaustive;
-        let mode_note = if is_exhaustive {
-            format!(
-                "Exhaustive enumeration cannot fit in memory, so pressing Continue will switch to low-RAM Sampled search (up to {} attempts).",
-                options.max_sample_attempts
-            )
-        } else if options.search_mode == GeneratorSearchMode::HillClimb {
-            format!(
-                "Exhaustive enumeration is infeasible, so generation will run in low-RAM Hill-climb mode (up to {} attempts). Because the search space is huge, finding very high levels may still take a while.",
-                options.max_sample_attempts
-            )
-        } else {
-            format!(
-                "Exhaustive enumeration cannot fit in memory, so generation will automatically run in low-RAM Sampled mode (up to {} attempts) and only explores a tiny fraction of the search space.",
-                options.max_sample_attempts
-            )
-        };
+        let mode_note = format!(
+            "Exhaustive enumeration cannot fit in memory, so generation started in low-RAM Sampled mode (up to {} attempts).",
+            options.max_sample_attempts
+        );
         return Some(GeneratorWorkloadWarning {
             title: format!("Large non-notchable overlap (P{max_rem_slot}: {max_rem} voxels)"),
             explanation: format!(
-                "Placement P{max_rem_slot} has {max_rem} removable overlap voxels with 'Notchable only' off — up to 2^{max_rem} possible shapes for that single piece. {mode_note} For faster high-level results, use Hill-climb, enable 'Notchable only', or shrink the overlap."
+                "Placement P{max_rem_slot} has {max_rem} removable overlap voxels with 'Notchable only' off — up to 2^{max_rem} possible shapes for that single piece. {mode_note} You can stop anytime, or switch to Hill-climb for faster high-level results."
             ),
-            suggest_hill_climb: options.search_mode != GeneratorSearchMode::HillClimb,
-            force_sampled_if_exhaustive: is_exhaustive,
+            suggest_hill_climb: true,
+            force_sampled_if_exhaustive: true,
         });
     }
 
-    if options.allow_empty
-        && matches!(
-            options.search_mode,
-            GeneratorSearchMode::Auto | GeneratorSearchMode::Exhaustive
-        )
-        && max_rem >= 11
-        && slot_count >= 4
-    {
+    if options.allow_empty && max_rem >= 11 && slot_count >= 4 {
         return Some(GeneratorWorkloadWarning {
             title: "Very large non-notchable holey search space".to_string(),
             explanation: format!(
-                "{slot_count} placement slots with up to {max_rem} non-notchable overlap voxels (up to 2^{max_rem} shapes per slot) and empty voxels allowed creates billions of valid combinations. Exhaustive search can take hours before reaching high-level puzzles. Continue anyway, or switch to Hill-climb to find high-level puzzles much faster."
+                "{slot_count} placement slots with up to {max_rem} non-notchable overlap voxels (up to 2^{max_rem} shapes per slot) and empty voxels allowed creates billions of valid combinations. Exhaustive search started and can take hours before reaching high-level puzzles — stop anytime or switch to Hill-climb."
             ),
             suggest_hill_climb: true,
             force_sampled_if_exhaustive: false,
@@ -7217,6 +7251,23 @@ mod tests {
         };
         assert!(check_generator_workload(&puzzle, &opts_notch).is_none());
 
+        // Auto / Sampled / HillClimb -> no warning (only Exhaustive warns).
+        for mode in [
+            GeneratorSearchMode::Auto,
+            GeneratorSearchMode::Sampled,
+            GeneratorSearchMode::HillClimb,
+        ] {
+            let opts = GeneratorOptions {
+                notchable_only: false,
+                search_mode: mode,
+                ..Default::default()
+            };
+            assert!(
+                check_generator_workload(&puzzle, &opts).is_none(),
+                "expected no warning for mode {mode:?}"
+            );
+        }
+
         // Notchable OFF with Exhaustive -> warns and flags force_sampled_if_exhaustive.
         let opts_exh = GeneratorOptions {
             notchable_only: false,
@@ -7227,6 +7278,46 @@ mod tests {
         assert!(warn.title.contains("20 voxels"));
         assert!(warn.force_sampled_if_exhaustive);
         assert!(warn.suggest_hill_climb);
+    }
+
+    #[test]
+    fn max_variable_empty_voxels_matches_optional_overlap_count() {
+        // Classic 6-piece burr: 32 interior overlap voxels (2x4x4 = 32? Wait: 6 rods intersect in 2^3*4 = 32).
+        let max = Int3D::new(6, 6, 6);
+        let rod_bounds = [
+            ((0, 6), (2, 4), (1, 3)),
+            ((0, 6), (2, 4), (3, 5)),
+            ((1, 3), (0, 6), (2, 4)),
+            ((3, 5), (0, 6), (2, 4)),
+            ((2, 4), (1, 3), (0, 6)),
+            ((2, 4), (3, 5), (0, 6)),
+        ];
+        let mut puzzle = Puzzle::new();
+        puzzle.result = VoxelGrid::new(max);
+        for (i, &((x0, x1), (y0, y1), (z0, z1))) in rod_bounds.iter().enumerate() {
+            let mut pv = VoxelGrid::new(max);
+            for z in z0..z1 {
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        pv.set(x, y, z, (i + 1) as u8);
+                        puzzle.result.set(x, y, z, 1);
+                    }
+                }
+            }
+            puzzle.placement_volumes.push(pv);
+        }
+        // With default outer shell required: all 32 overlap voxels on the 6-piece burr are internal.
+        let with_shell = max_variable_empty_voxels(&puzzle);
+        assert_eq!(with_shell, 32);
+
+        // Clearing Must contain does not exceed total overlap count (still 32 here since all overlaps are interior).
+        puzzle.clear_must_contain();
+        assert_eq!(max_variable_empty_voxels(&puzzle), 32);
+
+        // Marking one interior overlap voxel (2, 2, 2) as required reduces max variable empty to 31.
+        puzzle.edge.set(2, 2, 2, 2);
+        puzzle.edge_edited = true;
+        assert_eq!(max_variable_empty_voxels(&puzzle), 31);
     }
 
     #[test]

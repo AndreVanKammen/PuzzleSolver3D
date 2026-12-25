@@ -1,0 +1,36 @@
+# UI Style Rules (`crates/puzzlesolver-ui`)
+
+Compact conventions for keeping PuzzleSolver3D consistent across desktop and mobile. Read this before modifying UI panels, widgets, or dialogs.
+
+## 1. Responsive Breakpoint & Sizing
+- Shared constant: `icons::MOBILE_BREAKPOINT` (`750.0`) and `icons::is_mobile_ui(ui)` — never hardcode `750.0`.
+- `compact = !is_mobile`.
+- Control heights: checkbox rows `28px` desktop / `40px` mobile; action buttons `24–30px` desktop / `36–42px` mobile; sliders `22px` desktop / `32px` mobile.
+- Standard grid/row gap: `5–6px`. Group horizontal button rows into equal-width columns filling `ui.available_width()`.
+
+## 2. Popup Dialogs
+- Always center over the app: `.anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)` and `.collapsible(false)`.
+- Dialog footer: optional secondary/reset button on the **left**; `Cancel` / `Close` + primary action on the **right** (`Layout::right_to_left`).
+- Primary action style: `RichText::new(label).color(Color32::WHITE)` with `.fill(Color32::from_rgb(24, 108, 152))`.
+- Never mutate `.open(&mut open)` inside the window closure; use a local `cancel` flag and update `open` after `.show(...)`.
+
+## 3. Collapsible Groups & Workflow
+- Wrap related option groups and statistic blocks in `egui::CollapsingHeader::new(RichText::new("...").strong()).id_salt("unique_id")`.
+- Generator splits settings into **`Generator options`**, **`Filter options`**, **`Validation options`**, and **`Progress & Statistics`** (mirrored in Preferences → Generating).
+- Keep the primary action buttons (e.g., `Start solving` / `Generate`) and playback transport above collapsible headers.
+
+## 4. Control Alignment
+- **Labels on the left, controls right-aligned on the right** via `Layout::right_to_left(Align::Center)`, `checkbox_row_info`, or `full_slider_info`.
+- Derive numeric bounds from the puzzle when possible (e.g., `Max empty voxels` caps at `max_variable_empty_voxels(&puzzle)`).
+
+## 5. Help Text & Info Icons `(i)`
+- **Desktop:** Do **not** render inline `(i)` icons. Attach `.on_hover_text(...)` / `.on_disabled_hover_text(...)` to labels, checkboxes, and **every button**.
+- **Mobile:** Render a clickable `(i)` icon at the **beginning (left)** of each option line using `icons::info_icon`, `icons::checkbox_row_info`, or `icons::full_slider_info`. It opens a tap-to-toggle `egui::Popup` (`CloseOnClickOutside`) without toggling the row's checkbox.
+- Write tooltips in plain, beginner-friendly language so woodworkers understand terms without solver jargon.
+
+## 6. Status Banners & Non-Blocking Warnings
+- **Info** (blue): fill `(24, 48, 62)`, stroke `(56, 128, 164)`, text `(198, 232, 248)`.
+- **Warning** (amber): fill `(64, 52, 24)`, stroke `(194, 152, 62)`, text `(255, 228, 168)`.
+- **Error** (red): fill `(72, 28, 30)`, stroke `(190, 76, 76)`, text `(255, 198, 198)`.
+- **Success** (green): fill `(24, 58, 42)`, stroke `(68, 168, 112)`, text `(198, 248, 218)`.
+- Workload warnings must be non-blocking when generation can be stopped anytime (no "Continue anyway" gate; offer quick alternatives like `Use Hill-climb` + `Dismiss`).

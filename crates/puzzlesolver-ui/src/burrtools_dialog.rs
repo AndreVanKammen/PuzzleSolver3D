@@ -1,10 +1,12 @@
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, Color32, RichText, Vec2};
 use puzzlesolver_core::Puzzle;
 use puzzlesolver_io::{
     cage_candidate_slots, export_burrtools_with_report, grid_type_name, import_burrtools_problem,
     parse_burrtools_bytes, BurrToolsDocument, BurrToolsError, BurrToolsExportOptions,
     BurrToolsImportOptions, CompatibilityKind, ConversionReport, RangeImportMode,
 };
+
+use crate::icons::{checkbox_row_info, info_icon};
 
 fn suggested_stem(file_name: &str) -> String {
     let lower = file_name.to_ascii_lowercase();
@@ -143,6 +145,7 @@ impl BurrToolsImportDialog {
         egui::Window::new("Import BurrTools (.xmpuzzle)")
             .open(&mut open)
             .collapsible(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .default_size([520.0, 440.0])
             .min_width(340.0)
             .show(ctx, |ui| {
@@ -154,9 +157,15 @@ impl BurrToolsImportDialog {
                     Err(err) => {
                         ui.colored_label(Color32::from_rgb(240, 100, 90), format!("{err}"));
                         ui.add_space(8.0);
-                        if ui.button("Close").clicked() {
-                            action = ImportDialogAction::Cancel;
-                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(egui::Button::new("Close").min_size(Vec2::new(72.0, 26.0)))
+                                .on_hover_text("Close this import dialog")
+                                .clicked()
+                            {
+                                action = ImportDialogAction::Cancel;
+                            }
+                        });
                         return;
                     }
                 };
@@ -171,9 +180,15 @@ impl BurrToolsImportDialog {
                         ),
                     );
                     ui.add_space(8.0);
-                    if ui.button("Close").clicked() {
-                        action = ImportDialogAction::Cancel;
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(egui::Button::new("Close").min_size(Vec2::new(72.0, 26.0)))
+                            .on_hover_text("Close this import dialog")
+                            .clicked()
+                        {
+                            action = ImportDialogAction::Cancel;
+                        }
+                    });
                     return;
                 }
 
@@ -183,36 +198,48 @@ impl BurrToolsImportDialog {
                         "This BurrTools file contains no <problem> definitions.",
                     );
                     ui.add_space(8.0);
-                    if ui.button("Close").clicked() {
-                        action = ImportDialogAction::Cancel;
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(egui::Button::new("Close").min_size(Vec2::new(72.0, 26.0)))
+                            .on_hover_text("Close this import dialog")
+                            .clicked()
+                        {
+                            action = ImportDialogAction::Cancel;
+                        }
+                    });
                     return;
                 }
 
                 let mut changed = false;
 
                 if doc.problems.len() > 1 {
+                    const INFO_BT_PROBLEM: &str =
+                        "BurrTools files can contain multiple problems; choose which one to import.";
                     ui.horizontal(|ui| {
-                        ui.label("Problem:");
-                        let current_label = problem_label(&doc.problems[self.options.problem_index], self.options.problem_index);
-                        egui::ComboBox::from_id_salt("bt_import_problem")
-                            .selected_text(current_label)
-                            .show_ui(ui, |ui| {
-                                for (i, p) in doc.problems.iter().enumerate() {
-                                    let label = problem_label(p, i);
-                                    if ui
-                                        .selectable_value(&mut self.options.problem_index, i, label)
-                                        .changed()
-                                    {
-                                        self.options = BurrToolsImportOptions::default_for_problem(doc, i);
-                                        self.sol_num_1based = match self.options.range_mode {
-                                            RangeImportMode::FromSolution(idx) => idx + 1,
-                                            RangeImportMode::FixedCounts => 1,
-                                        };
-                                        changed = true;
+                        info_icon(ui, INFO_BT_PROBLEM);
+                        ui.label("Problem").on_hover_text(INFO_BT_PROBLEM);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let current_label = problem_label(&doc.problems[self.options.problem_index], self.options.problem_index);
+                            egui::ComboBox::from_id_salt("bt_import_problem")
+                                .width(240.0)
+                                .selected_text(current_label)
+                                .show_ui(ui, |ui| {
+                                    for (i, p) in doc.problems.iter().enumerate() {
+                                        let label = problem_label(p, i);
+                                        if ui
+                                            .selectable_value(&mut self.options.problem_index, i, label)
+                                            .changed()
+                                        {
+                                            self.options = BurrToolsImportOptions::default_for_problem(doc, i);
+                                            self.sol_num_1based = match self.options.range_mode {
+                                                RangeImportMode::FromSolution(idx) => idx + 1,
+                                                RangeImportMode::FixedCounts => 1,
+                                            };
+                                            changed = true;
+                                        }
                                     }
-                                }
-                            });
+                                });
+                        });
                     });
                 } else {
                     let lbl = problem_label(&doc.problems[0], 0);
@@ -222,8 +249,14 @@ impl BurrToolsImportDialog {
                 let prob = &doc.problems[self.options.problem_index];
 
                 if prob.has_variable_ranges() {
+                    const INFO_BT_RANGES: &str =
+                        "BurrTools allows min..max piece counts per shape; import the exact pieces used in one solution or expand fixed counts.";
                     ui.add_space(4.0);
-                    ui.label(RichText::new("Variable piece ranges detected:").strong());
+                    ui.horizontal(|ui| {
+                        info_icon(ui, INFO_BT_RANGES);
+                        ui.label(RichText::new("Variable piece ranges detected").strong())
+                            .on_hover_text(INFO_BT_RANGES);
+                    });
                     let mut use_sol = matches!(self.options.range_mode, RangeImportMode::FromSolution(_));
                     if !prob.solutions.is_empty() {
                         ui.horizontal(|ui| {
@@ -267,19 +300,25 @@ impl BurrToolsImportDialog {
                     }
                 }
 
+                ui.add_space(4.0);
+                ui.spacing_mut().item_spacing.y = 4.0;
                 if !prob.solutions.is_empty()
-                    && ui
-                        .checkbox(
-                            &mut self.options.include_solutions,
-                            format!("Import solutions ({})", prob.solutions.len()),
-                        )
-                        .changed()
+                    && checkbox_row_info(
+                        ui,
+                        &mut self.options.include_solutions,
+                        format!("Import solutions ({})", prob.solutions.len()),
+                        "Include saved BurrTools assemblies and disassembly moves in the imported puzzle.",
+                        true,
+                    )
+                    .changed()
                 {
                     changed = true;
                 }
 
                 let cage_candidates = cage_candidate_slots(doc, self.options.problem_index);
                 if !cage_candidates.is_empty() && !prob.has_variable_ranges() {
+                    const INFO_BT_CAGE: &str =
+                        "Treat a stationary frame/box piece as an immovable Cage so pieces cannot pass through or overlap it.";
                     let format_candidate = |slot_idx: usize, shape_id: usize| {
                         let sh = &doc.shapes[shape_id];
                         let name_part = sh
@@ -304,34 +343,38 @@ impl BurrToolsImportDialog {
                             .unwrap_or_else(|| format!("Piece #{}", cs + 1)),
                     };
                     ui.horizontal(|ui| {
-                        ui.label("Immovable Cage:");
-                        egui::ComboBox::from_id_salt("bt_import_cage_slot")
-                            .selected_text(current_text)
-                            .show_ui(ui, |ui| {
-                                if ui
-                                    .selectable_value(
-                                        &mut self.options.cage_slot,
-                                        None,
-                                        "None (all movable pieces)",
-                                    )
-                                    .changed()
-                                {
-                                    changed = true;
-                                }
-                                for &(slot_idx, shape_id) in &cage_candidates {
-                                    let lbl = format_candidate(slot_idx, shape_id);
+                        info_icon(ui, INFO_BT_CAGE);
+                        ui.label("Immovable Cage").on_hover_text(INFO_BT_CAGE);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            egui::ComboBox::from_id_salt("bt_import_cage_slot")
+                                .width(220.0)
+                                .selected_text(current_text)
+                                .show_ui(ui, |ui| {
                                     if ui
                                         .selectable_value(
                                             &mut self.options.cage_slot,
-                                            Some(slot_idx),
-                                            lbl,
+                                            None,
+                                            "None (all movable pieces)",
                                         )
                                         .changed()
                                     {
                                         changed = true;
                                     }
-                                }
-                            });
+                                    for &(slot_idx, shape_id) in &cage_candidates {
+                                        let lbl = format_candidate(slot_idx, shape_id);
+                                        if ui
+                                            .selectable_value(
+                                                &mut self.options.cage_slot,
+                                                Some(slot_idx),
+                                                lbl,
+                                            )
+                                            .changed()
+                                        {
+                                            changed = true;
+                                        }
+                                    }
+                                });
+                        });
                     });
                 }
 
@@ -354,12 +397,15 @@ impl BurrToolsImportDialog {
                 }
 
                 ui.separator();
-                ui.horizontal(|ui| {
-                    if ui.button("Cancel").clicked() {
-                        action = ImportDialogAction::Cancel;
-                    }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let import_btn = egui::Button::new(RichText::new("Import").color(Color32::WHITE))
+                        .fill(Color32::from_rgb(24, 108, 152))
+                        .min_size(Vec2::new(80.0, 28.0));
                     if ui
-                        .add_enabled(can_import, egui::Button::new("Import"))
+                        .add_enabled(can_import, import_btn)
+                        .on_hover_text("Load the selected BurrTools problem into PuzzleSolver 3D")
+                        .on_disabled_hover_text("Fix the reported compatibility error before importing")
                         .clicked()
                     {
                         if let Some(Ok((puzzle, report))) = self.preview.take() {
@@ -386,6 +432,13 @@ impl BurrToolsImportDialog {
                                 report_summary,
                             };
                         }
+                    }
+                    if ui
+                        .add(egui::Button::new("Cancel").min_size(Vec2::new(72.0, 28.0)))
+                        .on_hover_text("Cancel import without changing the current puzzle")
+                        .clicked()
+                    {
+                        action = ImportDialogAction::Cancel;
                     }
                 });
             });
@@ -454,6 +507,7 @@ impl BurrToolsExportDialog {
         egui::Window::new("Export BurrTools (.xmpuzzle)")
             .open(&mut open)
             .collapsible(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .default_size([520.0, 440.0])
             .min_width(340.0)
             .show(ctx, |ui| {
@@ -461,12 +515,15 @@ impl BurrToolsExportDialog {
                 ui.add_space(4.0);
 
                 let mut changed = false;
-                if ui
-                    .checkbox(
-                        &mut self.options.compress,
-                        "Compress with gzip (standard .xmpuzzle)",
-                    )
-                    .changed()
+                ui.spacing_mut().item_spacing.y = 4.0;
+                if checkbox_row_info(
+                    ui,
+                    &mut self.options.compress,
+                    "Compress with gzip (standard .xmpuzzle)",
+                    "Save as a compressed .xmpuzzle archive (recommended for BurrTools). Turn off for plain readable .xml.",
+                    true,
+                )
+                .changed()
                 {
                     let stem = suggested_stem(&self.default_file_name);
                     self.default_file_name = if self.options.compress {
@@ -479,35 +536,40 @@ impl BurrToolsExportDialog {
 
                 let sol_count = self.puzzle_snapshot.solutions.len();
                 if sol_count > 0 {
-                    if ui
-                        .checkbox(
-                            &mut self.options.include_solutions,
-                            format!("Include solutions ({sol_count})"),
-                        )
-                        .changed()
-                    {
-                        changed = true;
-                    }
-                    if ui
-                        .add_enabled(
-                            self.options.include_solutions,
-                            egui::Checkbox::new(
-                                &mut self.options.include_disassembly,
-                                "Include disassembly move trees",
-                            ),
-                        )
-                        .changed()
-                    {
-                        changed = true;
-                    }
-                }
-
-                if ui
-                    .checkbox(
-                        &mut self.options.deduplicate_pieces,
-                        "Deduplicate identical piece shapes",
+                    if checkbox_row_info(
+                        ui,
+                        &mut self.options.include_solutions,
+                        format!("Include solutions ({sol_count})"),
+                        "Export solved piece placements into the BurrTools file.",
+                        true,
                     )
                     .changed()
+                    {
+                        changed = true;
+                    }
+                    ui.add_enabled_ui(self.options.include_solutions, |ui| {
+                        if checkbox_row_info(
+                            ui,
+                            &mut self.options.include_disassembly,
+                            "Include disassembly move trees",
+                            "Export step-by-step piece separation moves so BurrTools can animate disassembly.",
+                            true,
+                        )
+                        .changed()
+                        {
+                            changed = true;
+                        }
+                    });
+                }
+
+                if checkbox_row_info(
+                    ui,
+                    &mut self.options.deduplicate_pieces,
+                    "Deduplicate identical piece shapes",
+                    "Combine identical pieces into a single BurrTools shape with a count instead of repeating duplicate shapes.",
+                    true,
+                )
+                .changed()
                 {
                     changed = true;
                 }
@@ -529,12 +591,15 @@ impl BurrToolsExportDialog {
                 }
 
                 ui.separator();
-                ui.horizontal(|ui| {
-                    if ui.button("Cancel").clicked() {
-                        action = ExportDialogAction::Cancel;
-                    }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let export_btn = egui::Button::new(RichText::new("Export…").color(Color32::WHITE))
+                        .fill(Color32::from_rgb(24, 108, 152))
+                        .min_size(Vec2::new(84.0, 28.0));
                     if ui
-                        .add_enabled(can_export, egui::Button::new("Export…"))
+                        .add_enabled(can_export, export_btn)
+                        .on_hover_text("Choose a file name and save the BurrTools export")
+                        .on_disabled_hover_text("Fix the reported compatibility error before exporting")
                         .clicked()
                     {
                         if let Ok((bytes, _)) = &self.preview {
@@ -543,6 +608,13 @@ impl BurrToolsExportDialog {
                                 bytes: bytes.clone(),
                             };
                         }
+                    }
+                    if ui
+                        .add(egui::Button::new("Cancel").min_size(Vec2::new(72.0, 28.0)))
+                        .on_hover_text("Close export dialog without saving")
+                        .clicked()
+                    {
+                        action = ExportDialogAction::Cancel;
                     }
                 });
             });

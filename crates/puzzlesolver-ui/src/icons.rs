@@ -920,34 +920,43 @@ fn draw_info_badge(
     );
 }
 
-/// Compact circular `(i)` info icon that shows a hover tooltip (even inside disabled UI).
-pub fn info_icon(ui: &mut egui::Ui, tooltip: &str) -> Response {
-    let size = 15.0;
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+/// Responsive viewport width breakpoint switching between desktop and mobile layouts.
+pub const MOBILE_BREAKPOINT: f32 = 750.0;
+
+/// Returns `true` when the UI is currently rendered in the compact mobile layout.
+pub fn is_mobile_ui(ui: &egui::Ui) -> bool {
+    ui.ctx().content_rect().width() < MOBILE_BREAKPOINT
+}
+
+/// Clickable circular `(i)` info icon rendered **only** on mobile layouts (at the start of a row).
+/// On desktop, it allocates zero space and relies on hover tooltips attached to labels/controls.
+pub fn info_icon(ui: &mut egui::Ui, tooltip: &str) {
+    if !is_mobile_ui(ui) {
+        return;
+    }
+    let size = 22.0;
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let popup_open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
     draw_info_badge(
         ui.painter(),
         rect.center(),
-        6.2,
-        response.hovered(),
-        ui.is_enabled(),
+        7.5,
+        response.hovered() || popup_open,
+        true,
     );
-    response
+    let max_w = (ui.ctx().content_rect().width() - 32.0).clamp(180.0, 280.0);
+    egui::Popup::from_toggle_button_response(&response)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .width(max_w)
+        .show(|ui| {
+            ui.label(tooltip);
+        });
+    let _ = response
         .on_hover_text(tooltip)
-        .on_disabled_hover_text(tooltip)
+        .on_disabled_hover_text(tooltip);
 }
 
-/// Full-width checkbox row with the label on the left and the checkbox aligned right.
-/// Pass `compact = true` on desktop for a tighter row height.
-pub fn checkbox_row(
-    ui: &mut egui::Ui,
-    value: &mut bool,
-    label: impl Into<egui::WidgetText>,
-    compact: bool,
-) -> Response {
-    checkbox_row_impl(ui, value, label, None, compact)
-}
-
-/// Full-width checkbox row with an inline `(i)` badge and hover tooltip explaining the option.
+/// Full-width checkbox row with an inline tooltip (hover on desktop, clickable leading `(i)` on mobile).
 pub fn checkbox_row_info(
     ui: &mut egui::Ui,
     value: &mut bool,
@@ -955,33 +964,40 @@ pub fn checkbox_row_info(
     info: &str,
     compact: bool,
 ) -> Response {
-    checkbox_row_impl(ui, value, label, Some(info), compact)
-}
-
-fn checkbox_row_impl(
-    ui: &mut egui::Ui,
-    value: &mut bool,
-    label: impl Into<egui::WidgetText>,
-    info: Option<&str>,
-    compact: bool,
-) -> Response {
+    let mobile = is_mobile_ui(ui);
     let w = ui.available_width().max(120.0);
     let h = if compact { 28.0 } else { 40.0 };
     let pad_x = if compact { 10.0 } else { 12.0 };
     let box_sz = if compact { 18.0 } else { 22.0 };
-    let badge_r = if compact { 6.2 } else { 7.5 };
-    let badge_space = if info.is_some() {
-        badge_r * 2.0 + 8.0
-    } else {
-        0.0
-    };
+    let badge_r = 7.5;
+    let info_w = if mobile { 28.0 } else { 0.0 };
     let enabled = ui.is_enabled();
     let sense = if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let (rect, mut response) = ui.allocate_exact_size(Vec2::new(w, h), sense);
+    let (rect, base_resp) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+
+    let (info_resp_opt, mut response) = if mobile {
+        let info_rect = Rect::from_min_max(
+            Pos2::new(rect.left() + 4.0, rect.top()),
+            Pos2::new(rect.left() + 4.0 + info_w, rect.bottom()),
+        );
+        let toggle_rect = Rect::from_min_max(
+            Pos2::new(info_rect.right(), rect.top()),
+            rect.right_bottom(),
+        );
+        let info_id = ui.make_persistent_id(base_resp.id.with("info"));
+        let info_resp = ui.interact(info_rect, info_id, Sense::click());
+        let toggle_id = ui.make_persistent_id(base_resp.id.with("toggle"));
+        let toggle_resp = ui.interact(toggle_rect, toggle_id, sense);
+        (Some((info_rect, info_resp)), toggle_resp)
+    } else {
+        let toggle_id = ui.make_persistent_id(base_resp.id.with("toggle"));
+        let toggle_resp = ui.interact(rect, toggle_id, sense);
+        (None, toggle_resp)
+    };
 
     if enabled && response.clicked() {
         *value = !*value;
@@ -1012,10 +1028,16 @@ fn checkbox_row_impl(
     } else {
         Color32::from_rgb(132, 138, 150)
     };
-    let max_text_w = (w - pad_x * 2.0 - box_sz - badge_space - 10.0).max(40.0);
+    let text_left = if mobile {
+        rect.left() + 4.0 + info_w + 4.0
+    } else {
+        rect.left() + pad_x
+    };
+    let right_limit = rect.right() - pad_x - box_sz - 8.0;
+    let max_text_w = (right_limit - text_left).max(40.0);
     let galley = text.into_galley(ui, Some(egui::TextWrapMode::Wrap), max_text_w, egui::TextStyle::Body);
     p.galley(
-        Pos2::new(rect.left() + pad_x, rect.center().y - galley.size().y * 0.5),
+        Pos2::new(text_left, rect.center().y - galley.size().y * 0.5),
         galley,
         fg,
     );
@@ -1024,15 +1046,29 @@ fn checkbox_row_impl(
         Pos2::new(rect.right() - pad_x - box_sz * 0.5, rect.center().y),
         Vec2::splat(box_sz),
     );
-    if info.is_some() {
-        let badge_center = Pos2::new(box_rect.left() - 8.0 - badge_r, rect.center().y);
-        draw_info_badge(p, badge_center, badge_r, response.hovered(), enabled);
-    }
     draw_checkbox_mark(p, box_rect, *value, enabled);
-    if let Some(tip) = info {
-        response = response.on_hover_text(tip).on_disabled_hover_text(tip);
+
+    if let Some((info_rect, info_resp)) = info_resp_opt {
+        let popup_open =
+            egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&info_resp));
+        draw_info_badge(
+            ui.painter(),
+            info_rect.center(),
+            badge_r,
+            info_resp.hovered() || popup_open,
+            true,
+        );
+        let max_w = (ui.ctx().content_rect().width() - 32.0).clamp(180.0, 280.0);
+        egui::Popup::from_toggle_button_response(&info_resp)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .width(max_w)
+            .show(|ui| {
+                ui.label(info);
+            });
+        let _ = info_resp.on_hover_text(info).on_disabled_hover_text(info);
     }
-    response
+
+    response.on_hover_text(info).on_disabled_hover_text(info)
 }
 
 /// Compact checkbox tile for grids (label left, checkbox right).
@@ -1176,10 +1212,13 @@ fn full_slider_impl<Num: egui::emath::Numeric>(
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.horizontal(|ui| {
-            let lbl = ui.label(label);
             if let Some(tip) = info {
-                lbl.on_hover_text(tip).on_disabled_hover_text(tip);
                 info_icon(ui, tip);
+                ui.label(label)
+                    .on_hover_text(tip)
+                    .on_disabled_hover_text(tip);
+            } else {
+                ui.label(label);
             }
             if let Some(val_txt) = value_text {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

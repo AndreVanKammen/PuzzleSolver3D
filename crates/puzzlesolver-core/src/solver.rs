@@ -1275,6 +1275,18 @@ impl Disassembler {
                 }
             }
             if !any_movable {
+                stats.disasm_diag.immediately_locked += 1;
+                if stats.disasm_diag.best_removed_count == 0
+                    && stats.disasm_diag.best_locked_mask == 0
+                {
+                    let all_mask = if piece_count == 32 {
+                        u32::MAX
+                    } else {
+                        (1u32 << piece_count) - 1
+                    };
+                    stats.disasm_diag.best_locked_mask = all_mask;
+                    stats.disasm_diag.best_locked_with_cage = cage_present;
+                }
                 return None;
             }
         } else {
@@ -1688,6 +1700,25 @@ impl Disassembler {
             let Some((mut exit_idx, exit_piece_1based, escaped_all_from_cage, exit_pos)) =
                 found_exit
             else {
+                if !cancel.is_some_and(|c| c.load(AtomicOrdering::Relaxed)) {
+                    let removed_count = out_of_puzzle
+                        .iter()
+                        .take(piece_count)
+                        .filter(|&&b| b)
+                        .count() as u8;
+                    if removed_count == 0 {
+                        stats.disasm_diag.locked_with_zero_removed += 1;
+                    } else {
+                        stats.disasm_diag.partially_locked += 1;
+                    }
+                    if removed_count > stats.disasm_diag.best_removed_count
+                        || (removed_count == 0 && stats.disasm_diag.best_locked_mask == 0)
+                    {
+                        stats.disasm_diag.best_removed_count = removed_count;
+                        stats.disasm_diag.best_locked_mask = active_mask;
+                        stats.disasm_diag.best_locked_with_cage = cage_active;
+                    }
+                }
                 return None;
             };
 

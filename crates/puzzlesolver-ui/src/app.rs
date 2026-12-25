@@ -222,6 +222,8 @@ pub struct PuzzleSolverApp {
     gen_error: Option<String>,
     pending_gen_warning: Option<GeneratorWorkloadWarning>,
     gen_finished_empty: bool,
+    solve_error: Option<String>,
+    solve_finished_empty: bool,
     refine_runner: Option<RefineRunner>,
     refine_status: Option<(String, bool)>,
 
@@ -318,6 +320,8 @@ impl PuzzleSolverApp {
             gen_error: None,
             pending_gen_warning: None,
             gen_finished_empty: false,
+            solve_error: None,
+            solve_finished_empty: false,
             refine_runner: None,
             refine_status: None,
             show_info_window: false,
@@ -439,6 +443,8 @@ impl PuzzleSolverApp {
         self.gen_error = None;
         self.pending_gen_warning = None;
         self.gen_finished_empty = false;
+        self.solve_error = None;
+        self.solve_finished_empty = false;
         self.refine_status = None;
         self.play_progress = 0.0;
         self.is_playing = false;
@@ -532,6 +538,8 @@ impl PuzzleSolverApp {
         self.gen_error = None;
         self.pending_gen_warning = None;
         self.gen_finished_empty = false;
+        self.solve_error = None;
+        self.solve_finished_empty = false;
         self.refine_status = None;
         self.play_progress = 0.0;
         self.is_playing = false;
@@ -559,6 +567,8 @@ impl PuzzleSolverApp {
         self.puzzle.solve_log.clear();
         self.puzzle.piece_placements = std::array::from_fn(|_| None);
         self.selected_solution = 0;
+        self.solve_error = None;
+        self.solve_finished_empty = false;
         self.play_progress = 0.0;
         self.is_playing = false;
         self.movie.clear();
@@ -571,6 +581,8 @@ impl PuzzleSolverApp {
         self.puzzle.solve_started = true;
         self.puzzle.solve_finished = false;
         self.selected_solution = 0;
+        self.solve_error = None;
+        self.solve_finished_empty = false;
         self.play_progress = 0.0;
         self.is_playing = false;
         self.movie.clear();
@@ -578,7 +590,9 @@ impl PuzzleSolverApp {
         // Trim pieces and result before solving (matching TrimAllObjects in PuzzSolveFrame.pas).
         for (i, piece) in self.puzzle.pieces.iter_mut().enumerate() {
             if !piece.trim() {
-                self.status_message = format!("Piece {} is empty!", i + 1);
+                let msg = format!("Piece {} is empty!", i + 1);
+                self.solve_error = Some(msg.clone());
+                self.status_message = msg;
                 return;
             }
             piece.force_color((i + 1) as u8);
@@ -588,11 +602,15 @@ impl PuzzleSolverApp {
             || !self.puzzle.placement_volumes.is_empty()
         {
             if self.puzzle.effective_result_without_cage().count_nonzero() == 0 {
-                self.status_message = "Result volume is empty!".to_string();
+                let msg = "Result volume is empty!".to_string();
+                self.solve_error = Some(msg.clone());
+                self.status_message = msg;
                 return;
             }
         } else if !self.puzzle.result.trim() {
-            self.status_message = "Result volume is empty!".to_string();
+            let msg = "Result volume is empty!".to_string();
+            self.solve_error = Some(msg.clone());
+            self.status_message = msg;
             return;
         }
         self.puzzle.result.force_color(1);
@@ -698,10 +716,15 @@ impl PuzzleSolverApp {
                     }
                 }
                 if let Some(err) = upd.error {
+                    self.solve_error = Some(err.clone());
+                    self.solve_finished_empty = false;
                     self.status_message = format!("Solver error: {err}");
                     solver_done = true;
                 } else if upd.finished {
                     self.puzzle.solutions.sort_by_key(solution_difficulty_key);
+                    self.solve_error = None;
+                    self.solve_finished_empty =
+                        !upd.cancelled && self.puzzle.solutions.is_empty();
                     if upd.cancelled {
                         self.status_message = format!(
                             "Stopped ({} assembled, {} solutions)",
@@ -2876,6 +2899,73 @@ impl PuzzleSolverApp {
                     .show_percentage()
                     .animate(true),
             );
+        }
+
+        if let Some(ref err) = self.solve_error {
+            ui.add_space(4.0);
+            egui::Frame::NONE
+                .fill(Color32::from_rgb(72, 28, 30))
+                .stroke(Stroke::new(1.0, Color32::from_rgb(190, 76, 76)))
+                .corner_radius(4.0)
+                .inner_margin(egui::Margin::same(8))
+                .show(ui, |ui| {
+                    ui.colored_label(Color32::from_rgb(255, 198, 198), format!("Error: {err}"));
+                });
+        } else if self.solve_finished_empty && !running {
+            ui.add_space(4.0);
+            let stats = &self.puzzle.stats;
+            let hint = if stats.solutions_assembled == 0 {
+                "Checked all piece placements, but no valid assembly fits the result volume. Try disabling 'Outer limits of result must be filled' or checking piece and result dimensions."
+                    .to_string()
+            } else if stats.solutions_disassembled == 0 && self.puzzle.options.disassemble {
+                let diag = stats.disasm_diag;
+                let total = self.puzzle.pieces.len();
+                let locked_list: Vec<String> = (0..total.min(MAX_PIECES))
+                    .filter(|&i| (diag.best_locked_mask & (1u32 << i)) != 0)
+                    .map(|i| format!("#{}", i + 1))
+                    .collect();
+                let locked_str = locked_list.join(", ");
+                let locked_cnt = locked_list.len();
+                let asm = stats.solutions_assembled;
+                if diag.partially_locked > 0 {
+                    if diag.best_locked_with_cage {
+                        format!(
+                            "Found {asm} assemblies, but none could be completely disassembled. Up to {} of {total} pieces separated before remaining piece(s) ({locked_str}) could not escape the immovable Cage. Disable 'Solve disassembly' to inspect assembled states.",
+                            diag.best_removed_count
+                        )
+                    } else {
+                        format!(
+                            "Found {asm} assemblies, but none could be completely disassembled. Up to {} of {total} pieces separated, then {locked_cnt} piece(s) ({locked_str}) remained permanently interlocked. PuzzleSolver3D requires all movable pieces to separate (BurrTools disassembly groups are not supported — use an immovable Cage for fixed frames, or disable 'Solve disassembly' to inspect assemblies).",
+                            diag.best_removed_count
+                        )
+                    }
+                } else if diag.immediately_locked > 0 && diag.locked_with_zero_removed == 0 {
+                    format!(
+                        "Found {asm} assemblies, but every assembly is completely locked (no piece can move in any direction). Disable 'Solve disassembly' to inspect assembled states."
+                    )
+                } else if diag.locked_with_zero_removed > 0 {
+                    format!(
+                        "Found {asm} assemblies, but none could be disassembled (pieces can slide internally, but no piece or group can separate). Disable 'Solve disassembly' to inspect assembled states."
+                    )
+                } else {
+                    format!("Found {asm} assemblies, but none could be disassembled.")
+                }
+            } else if stats.solutions_disassembled > 0 && self.puzzle.solutions.is_empty() {
+                format!(
+                    "Found {} solutions, but none were saved ('Save solutions' is disabled or retention limits are set to 0 in Preferences).",
+                    stats.solutions_disassembled
+                )
+            } else {
+                "Finished with 0 solutions.".to_string()
+            };
+            egui::Frame::NONE
+                .fill(Color32::from_rgb(64, 52, 24))
+                .stroke(Stroke::new(1.0, Color32::from_rgb(194, 152, 62)))
+                .corner_radius(4.0)
+                .inner_margin(egui::Margin::same(8))
+                .show(ui, |ui| {
+                    ui.colored_label(Color32::from_rgb(255, 228, 168), hint);
+                });
         }
 
         ui.add_space(2.0);

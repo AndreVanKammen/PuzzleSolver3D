@@ -1,0 +1,12 @@
+# Rust build artifacts
+/target/
+
+# Trunk lock file
+.trunk-lock
+
+# OS / editor metadata
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.swo

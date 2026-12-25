@@ -1,9 +1,0 @@
-/home/andre/dev/Personal/PuzzleSolver3D/target/wasm32-unknown-unknown/release/build/linebender_resource_handle/3b2cdab60c9a4e35/out/linebender_resource_handle-3b2cdab60c9a4e35.d: /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/lib.rs /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/blob.rs /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/font.rs
-
-/home/andre/dev/Personal/PuzzleSolver3D/target/wasm32-unknown-unknown/release/build/linebender_resource_handle/3b2cdab60c9a4e35/out/liblinebender_resource_handle-3b2cdab60c9a4e35.rlib: /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/lib.rs /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/blob.rs /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/font.rs
-
-/home/andre/dev/Personal/PuzzleSolver3D/target/wasm32-unknown-unknown/release/build/linebender_resource_handle/3b2cdab60c9a4e35/out/liblinebender_resource_handle-3b2cdab60c9a4e35.rmeta: /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/lib.rs /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/blob.rs /home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/font.rs
-
-/home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/lib.rs:
-/home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/blob.rs:
-/home/andre/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/font.rs:

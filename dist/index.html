@@ -9,9 +9,9 @@
   <link rel="apple-touch-icon" href="./app_icon.png" />
   
 <script type="module">
-import init, * as bindings from './puzzlesolver-ui-c7f27d82e9f22bb7.js';
+import init, * as bindings from './puzzlesolver-ui-859df6d1d6c757f6.js';
 
-const wasm = await init({ module_or_path: './puzzlesolver-ui-231d325dfe9be8c1_bg.wasm' });
+const wasm = await init({ module_or_path: './puzzlesolver-ui-7592b58540087cf2_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -52,7 +52,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       pointer-events: none;
     }
   </style>
-<link rel="modulepreload" href="./puzzlesolver-ui-c7f27d82e9f22bb7.js" crossorigin="anonymous" integrity="sha384-smf4jywle/3uXB9IXS5ATm3i5wH7bMyd3mQGTgdihjKYTvAt3iCt4xBMMIuUt2az"><link rel="preload" href="./puzzlesolver-ui-231d325dfe9be8c1_bg.wasm" crossorigin="anonymous" integrity="sha384-bozOTpxQecZIySV/fYhAwSB8h1X4qzbiC6MjtMzn1KrMmrDglOQsa1v9nErhwc+0" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="./puzzlesolver-ui-859df6d1d6c757f6.js" crossorigin="anonymous" integrity="sha384-psjFsi75J6QrUuIBTPg38uxPDtbgfqsoN4g4bZqxj/EzKAK9W5BGhFm68yhCfGUr"><link rel="preload" href="./puzzlesolver-ui-7592b58540087cf2_bg.wasm" crossorigin="anonymous" integrity="sha384-U7rOmXNjvCgrmav3XiQm5uWs/TeVo/YxL21Y4J96oOjHwLwbgQRjU3Vrhldgs/a5" as="fetch" type="application/wasm"></head>
 <body>
   <canvas id="the_canvas_id"></canvas>
   <div id="loading">

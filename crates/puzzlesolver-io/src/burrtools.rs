@@ -1646,14 +1646,14 @@ pub fn import_burrtools_problem(
         );
     }
 
-    // Build PuzzleSolver3D piece grids & trim offsets.
+    // Build PuzzleSolver3D piece grids, metadata, & trim offsets.
     let mut pieces = Vec::with_capacity(selected_slots.len());
+    let mut piece_names = Vec::with_capacity(selected_slots.len());
     let mut piece_min_offsets = Vec::with_capacity(selected_slots.len());
     let mut slot_to_ps_piece: Vec<Option<u8>> = vec![None; expanded_slots.len()];
 
     let mut pieces_with_plus = 0usize;
     let mut weighted_shapes = 0usize;
-    let mut named_used_shapes = 0usize;
     let mut piece_has_color = false;
 
     for (ps_idx, &slot_idx) in selected_slots.iter().enumerate() {
@@ -1688,6 +1688,14 @@ pub fn import_burrtools_problem(
         }
         grid.force_color((ps_idx + 1) as u8);
         pieces.push(grid);
+        piece_names.push(
+            shape
+                .name
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string(),
+        );
         piece_min_offsets.push(min_p);
         slot_to_ps_piece[slot_idx] = Some((ps_idx + 1) as u8);
     }
@@ -1700,14 +1708,12 @@ pub fn import_burrtools_problem(
         if sh.weight != 1 && Some(sid) != cage_shape_id {
             weighted_shapes += 1;
         }
-        if sh.name.as_deref().is_some_and(|n| !n.trim().is_empty()) {
-            named_used_shapes += 1;
-        }
     }
 
     // 3. Build Puzzle struct.
     let mut puzzle = Puzzle::new();
     puzzle.pieces = pieces;
+    puzzle.piece_names = piece_names;
     puzzle.result = result_grid;
     puzzle.edge = edge_grid;
     puzzle.cage = cage_grid;
@@ -1926,13 +1932,6 @@ pub fn import_burrtools_problem(
         report.push_omitted(
             format!("{unused_shapes} unused library shape(s)"),
             "Shapes not referenced by the selected problem were omitted.",
-        );
-    }
-
-    if named_used_shapes > 0 {
-        report.push_omitted(
-            format!("{named_used_shapes} shape name(s)"),
-            "PuzzleSolver3D identifies pieces by number only; custom BurrTools shape names were omitted.",
         );
     }
 
@@ -2673,6 +2672,7 @@ pub fn export_burrtools_with_report(
     // Prepare trimmed movable pieces & deduplicate identical shapes up to 24 rotations.
     let mut shapes: Vec<BtVoxelShape> = Vec::new();
     let mut canon_grids: Vec<VoxelGrid> = Vec::new();
+    let mut canon_names: Vec<String> = Vec::new();
     let mut group_counts: Vec<usize> = Vec::new();
     let mut ps_piece_group: Vec<Option<usize>> = vec![None; puzzle.pieces.len()];
     let mut empty_pieces = 0usize;
@@ -2685,11 +2685,13 @@ pub fn export_burrtools_with_report(
             continue;
         }
         total_piece_blocks += trimmed.count_nonzero();
+        let pname = puzzle.piece_name(i).trim().to_string();
 
         let group_idx = if options.deduplicate_pieces {
             canon_grids
                 .iter()
-                .position(|cg| same_shape_under_rotation(cg, &trimmed))
+                .enumerate()
+                .position(|(gi, cg)| canon_names[gi] == pname && same_shape_under_rotation(cg, &trimmed))
         } else {
             None
         };
@@ -2711,14 +2713,20 @@ pub fn export_burrtools_with_report(
                     }
                 }
             }
+            let bt_name = if !pname.is_empty() {
+                pname.clone()
+            } else {
+                format!("Piece {}", gi + 1)
+            };
             shapes.push(BtVoxelShape {
                 dims: trimmed.max,
-                name: Some(format!("Piece {}", gi + 1)),
+                name: Some(bt_name),
                 weight: 1,
                 shape_type: 0,
                 voxels,
             });
             canon_grids.push(trimmed);
+            canon_names.push(pname);
             group_counts.push(1);
             ps_piece_group[i] = Some(gi);
         }

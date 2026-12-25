@@ -927,6 +927,8 @@ impl Default for PuzzleStats {
 #[derive(Debug, Clone)]
 pub struct Puzzle {
     pub pieces: Vec<VoxelGrid>,
+    /// Optional human-readable names per 0-based piece index (serialized as `PIECENAME` in `.puz`).
+    pub piece_names: Vec<String>,
     pub result: VoxelGrid,
     pub edge: VoxelGrid,
     pub edge_edited: bool,
@@ -966,6 +968,7 @@ impl Puzzle {
     pub fn new() -> Self {
         Self {
             pieces: Vec::new(),
+            piece_names: Vec::new(),
             result: VoxelGrid::default(),
             edge: VoxelGrid::default(),
             edge_edited: false,
@@ -986,6 +989,34 @@ impl Puzzle {
             info: Vec::new(),
             solve_log: Vec::new(),
         }
+    }
+
+    pub fn piece_name(&self, idx: usize) -> &str {
+        self.piece_names
+            .get(idx)
+            .map(String::as_str)
+            .unwrap_or("")
+    }
+
+    pub fn set_piece_name(&mut self, idx: usize, name: String) {
+        if self.piece_names.len() <= idx {
+            self.piece_names.resize(idx + 1, String::new());
+        }
+        self.piece_names[idx] = name;
+    }
+
+    pub fn piece_display_label(&self, idx: usize) -> String {
+        let name = self.piece_name(idx).trim();
+        if name.is_empty() {
+            format!("#{}", idx + 1)
+        } else {
+            format!("#{} {name}", idx + 1)
+        }
+    }
+
+    pub fn sync_piece_metadata(&mut self) {
+        let len = self.pieces.len();
+        self.piece_names.truncate(len);
     }
 
     pub fn ensure_edge_grid(&mut self) {

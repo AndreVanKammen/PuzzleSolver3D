@@ -131,6 +131,7 @@ const INFO_VIEW_TARGET: &str =
 #[derive(Clone, Debug)]
 struct EditorSnapshot {
     pieces: Vec<VoxelGrid>,
+    piece_names: Vec<String>,
     result: VoxelGrid,
     edge: VoxelGrid,
     edge_edited: bool,
@@ -1866,6 +1867,7 @@ impl PuzzleSolverApp {
     fn capture_snapshot(&self) -> EditorSnapshot {
         EditorSnapshot {
             pieces: self.puzzle.pieces.clone(),
+            piece_names: self.puzzle.piece_names.clone(),
             result: self.puzzle.result.clone(),
             edge: self.puzzle.edge.clone(),
             edge_edited: self.puzzle.edge_edited,
@@ -1927,6 +1929,7 @@ impl PuzzleSolverApp {
 
     fn restore_snapshot(&mut self, snap: EditorSnapshot) {
         self.puzzle.pieces = snap.pieces;
+        self.puzzle.piece_names = snap.piece_names;
         self.puzzle.result = snap.result;
         self.puzzle.edge = snap.edge;
         self.puzzle.edge_edited = snap.edge_edited;
@@ -2254,6 +2257,7 @@ impl PuzzleSolverApp {
                 let mut g = VoxelGrid::new(Int3D::new(6, 6, 6));
                 g.set(0, 0, 0, color);
                 self.puzzle.pieces.push(g);
+                self.puzzle.piece_names.resize(self.puzzle.pieces.len(), String::new());
                 self.selected_piece = self.puzzle.pieces.len() - 1;
             }
             if icon_label_button(
@@ -2272,8 +2276,13 @@ impl PuzzleSolverApp {
                 let mut clone = self.puzzle.pieces[self.selected_piece].clone();
                 let new_color = (self.puzzle.pieces.len() + 1) as u8;
                 clone.force_color(new_color);
+                let orig_name = self.puzzle.piece_name(self.selected_piece).to_string();
                 self.puzzle.pieces.push(clone);
-                self.selected_piece = self.puzzle.pieces.len() - 1;
+                let new_idx = self.puzzle.pieces.len() - 1;
+                if !orig_name.is_empty() {
+                    self.puzzle.set_piece_name(new_idx, orig_name);
+                }
+                self.selected_piece = new_idx;
             }
             if icon_label_button(
                 ui,
@@ -2287,6 +2296,10 @@ impl PuzzleSolverApp {
             {
                 self.push_snapshot(self.capture_snapshot());
                 self.puzzle.pieces.remove(self.selected_piece);
+                if self.selected_piece < self.puzzle.piece_names.len() {
+                    self.puzzle.piece_names.remove(self.selected_piece);
+                }
+                self.puzzle.sync_piece_metadata();
                 for (i, p) in self.puzzle.pieces.iter_mut().enumerate() {
                     p.force_color((i + 1) as u8);
                 }
@@ -2359,6 +2372,11 @@ impl PuzzleSolverApp {
                                 fg.linear_multiply(0.88),
                             );
 
+                            let resp = resp.on_hover_text(format!(
+                                "{} ({} voxels)",
+                                self.puzzle.piece_display_label(i),
+                                piece.count_nonzero()
+                            ));
                             if resp.clicked() {
                                 clicked_piece = Some(i);
                             }
@@ -2375,6 +2393,21 @@ impl PuzzleSolverApp {
         ui.separator();
 
         let idx = self.selected_piece;
+        if idx < self.puzzle.pieces.len() {
+            let mut name_buf = self.puzzle.piece_name(idx).to_string();
+            ui.horizontal(|ui| {
+                ui.label("Name:");
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut name_buf)
+                        .desired_width(110.0)
+                        .hint_text("Optional name"),
+                );
+                if resp.changed() {
+                    self.puzzle.set_piece_name(idx, name_buf);
+                }
+            });
+            ui.add_space(2.0);
+        }
         if let Some(piece) = self.puzzle.pieces.get_mut(idx) {
             let color = (idx + 1) as u8;
             self.editor
@@ -4412,13 +4445,17 @@ impl PuzzleSolverApp {
                 for p in row_start..row_end {
                     let c = piece_color((p + 1) as u8);
                     let label = RichText::new(format!("#{}", p + 1)).color(c).strong();
-                    checkbox_tile(
+                    let resp = checkbox_tile(
                         ui,
                         &mut self.render_options.piece_visible[p],
                         label,
                         tile_sz,
                         compact,
                     );
+                    let pname = self.puzzle.piece_name(p).trim();
+                    if !pname.is_empty() {
+                        resp.on_hover_text(format!("#{} {pname}", p + 1));
+                    }
                 }
             });
         }
@@ -5946,7 +5983,10 @@ impl PuzzleSolverApp {
             let mut apply = false;
             let max_d = puzzlesolver_core::MAX_DIM as i16;
             let target_label = if self.mode == AppMode::Pieces {
-                format!("Piece #{}", self.selected_piece + 1)
+                format!(
+                    "Piece {}",
+                    self.puzzle.piece_display_label(self.selected_piece)
+                )
             } else {
                 "Result volume".to_string()
             };

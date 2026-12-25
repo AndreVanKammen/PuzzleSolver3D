@@ -648,6 +648,23 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
                 let grid = read_grid(&lines, &mut cursor, dims, color)?;
                 puzzle.pieces.push(grid);
             }
+            "PIECENAME" => {
+                // Syntax: PIECENAME <1-based-idx>,<name>  (or space separator; preserves spaces in name).
+                let after_kw = line[tokens[0].len()..].trim_start();
+                let sep_pos = after_kw.find([',', ' ', '\t']);
+                let (idx_tok, name_part) = match sep_pos {
+                    Some(pos) => (after_kw[..pos].trim(), after_kw[pos + 1..].trim()),
+                    None => (after_kw.trim(), ""),
+                };
+                let piece_nr = parse_usize(line_no, idx_tok)?;
+                if piece_nr == 0 || piece_nr > MAX_PIECES {
+                    return Err(ParseError::LimitExceeded {
+                        line: line_no,
+                        message: format!("PIECENAME piece_nr {piece_nr} out of 1..={MAX_PIECES}"),
+                    });
+                }
+                puzzle.set_piece_name(piece_nr - 1, name_part.to_string());
+            }
             "RESULT" | "OPLOSSING" => {
                 if tokens.len() < 4 {
                     return Err(ParseError::InvalidSyntax {
@@ -1163,6 +1180,14 @@ pub fn serialize_puz(puzzle: &Puzzle) -> String {
 
     for (idx, piece) in puzzle.pieces.iter().enumerate() {
         write_grid(&mut out, "PIECE", piece, (idx + 1) as u8, "");
+    }
+
+    for idx in 0..puzzle.pieces.len() {
+        let name = puzzle.piece_name(idx).trim();
+        if !name.is_empty() {
+            let clean = name.replace(['\r', '\n'], " ");
+            out.push_str(&format!("PIECENAME {},{}\r\n", idx + 1, clean));
+        }
     }
 
     write_grid(&mut out, "RESULT", &puzzle.result, 1, "");
@@ -1689,5 +1714,25 @@ mod tests {
         assert!((rm.camera_clips[0].end_pose.yaw() - 1.2).abs() < 1e-3);
         assert_eq!(rm.step_clips.len(), 1);
         assert_eq!(rm.step_clips[0].to_step_milli, 1000);
+    }
+
+    #[test]
+    fn piece_name_directive_roundtrip() {
+        let mut p = Puzzle::new();
+        let mut piece = VoxelGrid::new(Int3D::new(2, 1, 1));
+        piece.set(0, 0, 0, 1);
+        piece.set(1, 0, 0, 1);
+        p.pieces.push(piece.clone());
+        piece.force_color(2);
+        p.pieces.push(piece);
+        p.set_piece_name(0, "Main Frame".to_string());
+        p.set_piece_name(1, "Key, Pin 2".to_string());
+        p.result = VoxelGrid::new(Int3D::new(2, 2, 1));
+
+        let bytes = serialize_puz_bytes(&p);
+        let reparsed = parse_puz_bytes(&bytes).expect("reparse PIECENAME");
+        assert_eq!(reparsed.piece_name(0), "Main Frame");
+        assert_eq!(reparsed.piece_name(1), "Key, Pin 2");
+        assert_eq!(reparsed.piece_display_label(0), "#1 Main Frame");
     }
 }

@@ -356,6 +356,8 @@ pub struct BurrToolsImportOptions {
     pub problem_index: usize,
     pub include_solutions: bool,
     pub range_mode: RangeImportMode,
+    /// Optional 0-based expanded problem slot to import as PuzzleSolver3D's fixed immovable `Cage`.
+    pub cage_slot: Option<usize>,
 }
 
 impl Default for BurrToolsImportOptions {
@@ -364,6 +366,7 @@ impl Default for BurrToolsImportOptions {
             problem_index: 0,
             include_solutions: true,
             range_mode: RangeImportMode::FixedCounts,
+            cage_slot: None,
         }
     }
 }
@@ -376,12 +379,83 @@ impl BurrToolsImportOptions {
             .filter(|p| p.has_variable_ranges() && !p.solutions.is_empty())
             .map(|_| RangeImportMode::FromSolution(0))
             .unwrap_or(RangeImportMode::FixedCounts);
+        let cage_slot = if matches!(range_mode, RangeImportMode::FromSolution(_)) {
+            None
+        } else {
+            detect_cage_slot(doc, problem_index)
+        };
         Self {
             problem_index,
             include_solutions: true,
             range_mode,
+            cage_slot,
         }
     }
+}
+
+/// Returns `(slot_idx, shape_id)` for every non-empty single-copy (`count == 1`) shape in `problem_index`
+/// that can be imported as PuzzleSolver3D's fixed immovable `Cage`.
+pub fn cage_candidate_slots(doc: &BurrToolsDocument, problem_index: usize) -> Vec<(usize, usize)> {
+    let Some(prob) = doc.problems.get(problem_index) else {
+        return Vec::new();
+    };
+    if doc.grid_type != 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut slot_idx = 0usize;
+    for ps in &prob.shapes {
+        let cnt = ps.effective_max_count();
+        if !ps.is_variable_range() && cnt == 1 {
+            if let Some(sh) = doc.shapes.get(ps.id) {
+                if sh.voxels.iter().any(|v| v.state == 1) {
+                    out.push((slot_idx, ps.id));
+                }
+            }
+        }
+        slot_idx += cnt;
+    }
+    out
+}
+
+/// Auto-detect a single-copy BurrTools piece that represents a fixed box/frame/cage.
+pub fn detect_cage_slot(doc: &BurrToolsDocument, problem_index: usize) -> Option<usize> {
+    if doc.grid_type != 0 {
+        return None;
+    }
+    let prob = doc.problems.get(problem_index)?;
+    let res_id = prob.result_id?;
+    let res_shape = doc.shapes.get(res_id)?;
+    let total_slots = prob.expanded_slot_shape_ids().len();
+    if total_slots < 2 {
+        return None;
+    }
+
+    let candidates = cage_candidate_slots(doc, problem_index);
+
+    // Priority 1: matching result dimensions (or weight > 1) and named cage/box/frame.
+    for &(slot_idx, shape_id) in &candidates {
+        let sh = &doc.shapes[shape_id];
+        let matches_dims_or_weight = sh.dims == res_shape.dims || sh.weight > 1;
+        if matches_dims_or_weight {
+            if let Some(name) = sh.name.as_deref() {
+                let lower = name.to_ascii_lowercase();
+                if lower.contains("cage") || lower.contains("box") || lower.contains("frame") {
+                    return Some(slot_idx);
+                }
+            }
+        }
+    }
+
+    // Priority 2: heavy shape (weight > 1) with full result dimensions.
+    for &(slot_idx, shape_id) in &candidates {
+        let sh = &doc.shapes[shape_id];
+        if sh.weight > 1 && sh.dims == res_shape.dims {
+            return Some(slot_idx);
+        }
+    }
+
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1098,14 +1172,132 @@ fn extract_piece_grid(shape: &BtVoxelShape) -> (Option<VoxelGrid>, Int3D, usize)
     (Some(grid), min_p, skipped_plus)
 }
 
+fn stamp_shape_at_bt_placement(
+    shape: &BtVoxelShape,
+    pl: BtPlacement,
+    res_offset: Int3D,
+    result_max: Int3D,
+) -> Option<VoxelGrid> {
+    if pl.rot >= 24 {
+        return None;
+    }
+    let m = BT_ROT_MATRICES[pl.rot as usize];
+    let mut grid = VoxelGrid::new(result_max);
+    for z in 0..shape.dims.z {
+        for y in 0..shape.dims.y {
+            for x in 0..shape.dims.x {
+                if shape.get(x, y, z).state == 1 {
+                    let rp = apply_mat(m, Int3D::new(x, y, z));
+                    let dst = Int3D::new(rp.x + pl.dx - res_offset.x, rp.y + pl.dy - res_offset.y, rp.z + pl.dz - res_offset.z);
+                    if !grid.in_bounds(dst.x, dst.y, dst.z) {
+                        return None;
+                    }
+                    grid.set(dst.x, dst.y, dst.z, 1);
+                }
+            }
+        }
+    }
+    Some(grid)
+}
+
+fn find_cage_grid_in_result(
+    cage_shape: &BtVoxelShape,
+    res_shape: &BtVoxelShape,
+    res_offset: Int3D,
+    result_grid: &VoxelGrid,
+    preferred_pl: Option<BtPlacement>,
+) -> Option<VoxelGrid> {
+    if let Some(pl) = preferred_pl {
+        if let Some(g) = stamp_shape_at_bt_placement(cage_shape, pl, res_offset, result_grid.max) {
+            return Some(g);
+        }
+    }
+
+    if cage_shape.dims == res_shape.dims {
+        let mut fits = true;
+        'check: for z in 0..cage_shape.dims.z {
+            for y in 0..cage_shape.dims.y {
+                for x in 0..cage_shape.dims.x {
+                    if cage_shape.get(x, y, z).state == 1 && res_shape.get(x, y, z).state == 0 {
+                        fits = false;
+                        break 'check;
+                    }
+                }
+            }
+        }
+        if fits {
+            let id = BtPlacement {
+                dx: 0,
+                dy: 0,
+                dz: 0,
+                rot: 0,
+            };
+            if let Some(g) = stamp_shape_at_bt_placement(cage_shape, id, res_offset, result_grid.max)
+            {
+                return Some(g);
+            }
+        }
+    }
+
+    let (maybe_trim, min_p, _) = extract_piece_grid(cage_shape);
+    let trimmed = maybe_trim?;
+    let rmax = result_grid.max;
+    for bt_rot in 0..24u8 {
+        let ps_rot = BT_TO_PS_ROT[bt_rot as usize];
+        let (c_ps, rot_max) = do_rot(ps_rot, Int3D::ZERO, trimmed.max);
+        if rot_max.x > rmax.x || rot_max.y > rmax.y || rot_max.z > rmax.z {
+            continue;
+        }
+        let r_min = apply_mat(BT_ROT_MATRICES[bt_rot as usize], min_p);
+        for oz in 0..=(rmax.z - rot_max.z) {
+            for oy in 0..=(rmax.y - rot_max.y) {
+                for ox in 0..=(rmax.x - rot_max.x) {
+                    let mut all_fit = true;
+                    'vox: for pz in 0..trimmed.max.z {
+                        for py in 0..trimmed.max.y {
+                            for px in 0..trimmed.max.x {
+                                if trimmed.get(px, py, pz) != 0 {
+                                    let (rp, _) = do_rot(ps_rot, Int3D::new(px, py, pz), trimmed.max);
+                                    if result_grid.get(ox + rp.x, oy + rp.y, oz + rp.z) == 0 {
+                                        all_fit = false;
+                                        break 'vox;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if all_fit {
+                        let pl = BtPlacement {
+                            dx: ox + c_ps.x - r_min.x + res_offset.x,
+                            dy: oy + c_ps.y - r_min.y + res_offset.y,
+                            dz: oz + c_ps.z - r_min.z + res_offset.z,
+                            rot: bt_rot,
+                        };
+                        if let Some(g) =
+                            stamp_shape_at_bt_placement(cage_shape, pl, res_offset, rmax)
+                        {
+                            return Some(g);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    None
+}
+
 fn flatten_separation(
     node: &BtSeparation,
     slot_to_ps_piece: &[Option<u8>],
+    cage_slot: Option<usize>,
     result_max: Int3D,
     cur_pos: &mut [Int3D; MAX_PIECES],
     shifts: &mut Vec<ShiftEntry>,
 ) {
     let n_pieces = node.pieces.len();
+    let cage_idx = cage_slot.and_then(|cs| node.pieces.iter().position(|&s| s == cs));
+
     for pair in node.states.windows(2) {
         let a = &pair[0];
         let b = &pair[1];
@@ -1119,12 +1311,25 @@ fn flatten_separation(
             continue;
         }
 
+        let d_cage = if let Some(cj) = cage_idx {
+            (b.dx[cj] - a.dx[cj], b.dy[cj] - a.dy[cj], b.dz[cj] - a.dz[cj])
+        } else {
+            (0, 0, 0)
+        };
+
         let mut groups: Vec<((i32, i32, i32), Vec<u8>)> = Vec::new();
         for (j, &slot) in node.pieces.iter().enumerate() {
+            if Some(j) == cage_idx {
+                continue;
+            }
             let Some(&Some(ps_nr)) = slot_to_ps_piece.get(slot) else {
                 continue;
             };
-            let d = (b.dx[j] - a.dx[j], b.dy[j] - a.dy[j], b.dz[j] - a.dz[j]);
+            let d = (
+                b.dx[j] - a.dx[j] - d_cage.0,
+                b.dy[j] - a.dy[j] - d_cage.1,
+                b.dz[j] - a.dz[j] - d_cage.2,
+            );
             if d == (0, 0, 0) {
                 continue;
             }
@@ -1190,10 +1395,10 @@ fn flatten_separation(
 
     // Recurse on separated sub-assembly (`removed`) first, then remaining (`left`).
     if let Some(ref rem) = node.removed {
-        flatten_separation(rem, slot_to_ps_piece, result_max, cur_pos, shifts);
+        flatten_separation(rem, slot_to_ps_piece, cage_slot, result_max, cur_pos, shifts);
     }
     if let Some(ref left) = node.left {
-        flatten_separation(left, slot_to_ps_piece, result_max, cur_pos, shifts);
+        flatten_separation(left, slot_to_ps_piece, cage_slot, result_max, cur_pos, shifts);
     }
 }
 
@@ -1363,6 +1568,72 @@ pub fn import_burrtools_problem(
         selected_slots.extend(0..expanded_slots.len());
     }
 
+    // Optional immovable Cage extraction (excluded from movable pieces).
+    let mut cage_slot_active: Option<usize> = None;
+    let mut cage_shape_id: Option<usize> = None;
+    let mut cage_grid = VoxelGrid::default();
+    let mut used_shape_ids = vec![false; doc.shapes.len()];
+    used_shape_ids[res_id] = true;
+
+    if let Some(c_slot) = options.cage_slot {
+        if let Some(pos) = selected_slots.iter().position(|&s| s == c_slot) {
+            if selected_slots.len() >= 2 {
+                let sid = expanded_slots[c_slot];
+                let cage_shape = doc
+                    .shapes
+                    .get(sid)
+                    .ok_or(BurrToolsError::InvalidShapeRef(sid))?;
+                let preferred_pl = prob
+                    .solutions
+                    .first()
+                    .and_then(|s| s.assembly.get(c_slot).copied().flatten());
+                let cg = find_cage_grid_in_result(
+                    cage_shape,
+                    res_shape,
+                    res_offset,
+                    &result_grid,
+                    preferred_pl,
+                )
+                .ok_or_else(|| {
+                    BurrToolsError::InvalidData(format!(
+                        "selected cage shape #{sid} does not fit inside the result volume"
+                    ))
+                })?;
+                if cg.count_nonzero() > 0 {
+                    for (r, &c) in result_grid.data.iter_mut().zip(cg.data.iter()) {
+                        if c != 0 {
+                            *r = 0;
+                        }
+                    }
+                    for (e, &c) in edge_grid.data.iter_mut().zip(cg.data.iter()) {
+                        if c != 0 {
+                            *e = 0;
+                        }
+                    }
+                    has_fixed_res = edge_grid.count_nonzero() > 0;
+                    cage_grid = cg;
+                    cage_slot_active = Some(c_slot);
+                    cage_shape_id = Some(sid);
+                    used_shape_ids[sid] = true;
+                    selected_slots.remove(pos);
+
+                    let cage_label = cage_shape
+                        .name
+                        .as_deref()
+                        .filter(|n| !n.trim().is_empty())
+                        .map(|n| format!("\"{n}\""))
+                        .unwrap_or_else(|| format!("#{sid}"));
+                    report.push_adapted(
+                        "Immovable Cage",
+                        format!(
+                            "Imported shape {cage_label} as PuzzleSolver3D's fixed immovable Cage (excluded from movable pieces)."
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
     let mut truncated_pieces = 0usize;
     if selected_slots.len() > MAX_PIECES {
         truncated_pieces = selected_slots.len() - MAX_PIECES;
@@ -1379,8 +1650,6 @@ pub fn import_burrtools_problem(
     let mut pieces = Vec::with_capacity(selected_slots.len());
     let mut piece_min_offsets = Vec::with_capacity(selected_slots.len());
     let mut slot_to_ps_piece: Vec<Option<u8>> = vec![None; expanded_slots.len()];
-    let mut used_shape_ids = vec![false; doc.shapes.len()];
-    used_shape_ids[res_id] = true;
 
     let mut pieces_with_plus = 0usize;
     let mut weighted_shapes = 0usize;
@@ -1428,7 +1697,7 @@ pub fn import_burrtools_problem(
             continue;
         }
         let sh = &doc.shapes[sid];
-        if sh.weight != 1 {
+        if sh.weight != 1 && Some(sid) != cage_shape_id {
             weighted_shapes += 1;
         }
         if sh.name.as_deref().is_some_and(|n| !n.trim().is_empty()) {
@@ -1441,6 +1710,7 @@ pub fn import_burrtools_problem(
     puzzle.pieces = pieces;
     puzzle.result = result_grid;
     puzzle.edge = edge_grid;
+    puzzle.cage = cage_grid;
     puzzle.edge_edited = true;
     puzzle.options.outer_limits = has_fixed_res;
     puzzle.options.disassemble = true;
@@ -1466,16 +1736,38 @@ pub fn import_burrtools_problem(
 
     // 4. Import solutions.
     let mut skipped_diff_subset = 0usize;
+    let mut skipped_diff_cage = 0usize;
     let mut skipped_invalid_asm = 0usize;
     let mut sep_info_only_count = 0usize;
     let mut imported_sep_trees = 0usize;
 
     if options.include_solutions && truncated_pieces == 0 {
         for sol in &prob.solutions {
-            // Check exact match between placed slots in `sol.assembly` and `selected_slots`.
+            // If a cage slot was extracted, verify this solution places the cage onto the exact same voxels.
+            if let (Some(c_slot), Some(c_sid)) = (cage_slot_active, cage_shape_id) {
+                let Some(sol_cage_pl) = sol.assembly.get(c_slot).copied().flatten() else {
+                    skipped_diff_cage += 1;
+                    continue;
+                };
+                let sol_cage_grid = stamp_shape_at_bt_placement(
+                    &doc.shapes[c_sid],
+                    sol_cage_pl,
+                    res_offset,
+                    result_max,
+                );
+                if sol_cage_grid.as_ref() != Some(&puzzle.cage) {
+                    skipped_diff_cage += 1;
+                    continue;
+                }
+            }
+
+            // Check exact match between placed movable slots in `sol.assembly` and `selected_slots`.
             let mut active_slots = Vec::new();
             let mut mismatch = false;
             for (slot_idx, placed) in sol.assembly.iter().enumerate() {
+                if Some(slot_idx) == cage_slot_active {
+                    continue;
+                }
                 if placed.is_some() {
                     if slot_idx >= slot_to_ps_piece.len() || slot_to_ps_piece[slot_idx].is_none() {
                         mismatch = true;
@@ -1560,7 +1852,14 @@ pub fn import_burrtools_problem(
                 imported_sep_trees += 1;
                 let mut sh = vec![ShiftEntry::default()];
                 let mut cur_pos = [Int3D::ZERO; MAX_PIECES];
-                flatten_separation(sep, &slot_to_ps_piece, result_max, &mut cur_pos, &mut sh);
+                flatten_separation(
+                    sep,
+                    &slot_to_ps_piece,
+                    cage_slot_active,
+                    result_max,
+                    &mut cur_pos,
+                    &mut sh,
+                );
                 sh
             } else {
                 if sol.separation_info.is_some() {
@@ -1582,8 +1881,9 @@ pub fn import_burrtools_problem(
 
     // 5. Build comprehensive compatibility report.
     report.push_summary(format!(
-        "Pieces: {}, Result: {}x{}x{}, Solutions imported: {} (with move trees: {})",
+        "Pieces: {}{}, Result: {}x{}x{}, Solutions imported: {} (with move trees: {})",
         puzzle.pieces.len(),
+        if puzzle.has_cage() { " + 1 cage" } else { "" },
         result_max.x,
         result_max.y,
         result_max.z,
@@ -1699,6 +1999,13 @@ pub fn import_burrtools_problem(
         report.push_omitted(
             format!("{skipped_diff_subset} solution(s) skipped"),
             format!("Skipped {skipped_diff_subset} solution(s) because {reason}."),
+        );
+    }
+
+    if skipped_diff_cage > 0 {
+        report.push_omitted(
+            format!("{skipped_diff_cage} solution(s) with different cage orientation"),
+            "Skipped solution(s) where the selected Cage piece was placed at a different position or orientation.",
         );
     }
 

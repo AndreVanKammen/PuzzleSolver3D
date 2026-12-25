@@ -66,6 +66,18 @@ fn verify_solution_placements_reconstruct_grid(
             rebuilt, sol.grid,
             "{label} sol {si}: reconstructed grid does not match sol.grid"
         );
+        if let Some(cage) = puzzle.aligned_cage(sol.grid.max) {
+            for z in 0..sol.grid.max.z {
+                for y in 0..sol.grid.max.y {
+                    for x in 0..sol.grid.max.x {
+                        assert!(
+                            !(cage.get(x, y, z) != 0 && sol.grid.get(x, y, z) != 0),
+                            "{label} sol {si}: piece voxel overlaps cage at ({x},{y},{z})"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -128,17 +140,21 @@ fn prisgon_cp1252_comment_decodes_cleanly() {
 
 #[test]
 fn imports_all_10_cube_examples_with_expected_reports() {
-    // 1. AlPackino: weighted shape + names + 1 solution with move tree
+    // 1. AlPackino: "Box" auto-detected as immovable Cage + 12 movable pieces + 1 solution with move tree
     {
         let doc = parse_burrtools_file(bt_dir().join("AlPackino.xmpuzzle")).unwrap();
         let (puz, rep) =
             import_burrtools_problem(&doc, &BurrToolsImportOptions::default_for_problem(&doc, 0))
                 .unwrap();
-        assert_eq!(puz.pieces.len(), 13);
+        assert!(puz.has_cage());
+        assert_eq!(puz.cage.count_nonzero(), 120);
+        assert_eq!(puz.pieces.len(), 12);
         assert_eq!(puz.result.max, Int3D::new(6, 6, 5));
         assert_eq!(puz.solutions.len(), 1);
         assert!(puz.solutions[0].shifts.len() > 1);
-        assert!(rep.omitted().any(|n| n.feature.contains("weight")));
+        assert!(rep
+            .adapted()
+            .any(|n| n.feature.contains("Immovable Cage")));
         assert!(rep.omitted().any(|n| n.feature.contains("name")));
         verify_solution_placements_reconstruct_grid(&puz, "AlPackino");
     }
@@ -149,6 +165,7 @@ fn imports_all_10_cube_examples_with_expected_reports() {
         let (puz, _) =
             import_burrtools_problem(&doc, &BurrToolsImportOptions::default_for_problem(&doc, 0))
                 .unwrap();
+        assert!(!puz.has_cage());
         assert_eq!(puz.pieces.len(), 3);
         assert_eq!(puz.result.max, Int3D::new(9, 9, 9));
         assert_eq!(puz.solutions.len(), 1);
@@ -156,15 +173,20 @@ fn imports_all_10_cube_examples_with_expected_reports() {
         verify_solution_placements_reconstruct_grid(&puz, "BigMazeNCubes");
     }
 
-    // 3. Burr-Glar
+    // 3. Burr-Glar: "frame" auto-detected as immovable Cage + 12 movable pieces
     {
         let doc = parse_burrtools_file(bt_dir().join("Burr-Glar.xmpuzzle")).unwrap();
-        let (puz, _) =
+        let (puz, rep) =
             import_burrtools_problem(&doc, &BurrToolsImportOptions::default_for_problem(&doc, 0))
                 .unwrap();
-        assert_eq!(puz.pieces.len(), 13);
+        assert!(puz.has_cage());
+        assert_eq!(puz.cage.count_nonzero(), 104);
+        assert_eq!(puz.pieces.len(), 12);
         assert_eq!(puz.result.max, Int3D::new(8, 8, 8));
         assert_eq!(puz.solutions.len(), 1);
+        assert!(rep
+            .adapted()
+            .any(|n| n.feature.contains("Immovable Cage")));
         verify_solution_placements_reconstruct_grid(&puz, "Burr-Glar");
     }
 
@@ -232,16 +254,34 @@ fn imports_all_10_cube_examples_with_expected_reports() {
         verify_solution_placements_reconstruct_grid(&puz, "DraculasDentalDesaster");
     }
 
-    // 9. PelikanBurr
+    // 9. PelikanBurr: "Cage" auto-detected as immovable Cage + 6 movable pieces
     {
         let doc = parse_burrtools_file(bt_dir().join("PelikanBurr.xmpuzzle")).unwrap();
-        let (puz, _) =
+        let (puz, rep) =
             import_burrtools_problem(&doc, &BurrToolsImportOptions::default_for_problem(&doc, 0))
                 .unwrap();
-        assert_eq!(puz.pieces.len(), 7);
+        assert!(puz.has_cage());
+        assert_eq!(puz.cage.count_nonzero(), 200);
+        assert_eq!(puz.pieces.len(), 6);
         assert_eq!(puz.result.max, Int3D::new(8, 8, 8));
         assert_eq!(puz.solutions.len(), 1);
+        assert_eq!(puz.solutions[0].shifts.len(), 109);
+        assert!(rep
+            .adapted()
+            .any(|n| n.feature.contains("Immovable Cage")));
         verify_solution_placements_reconstruct_grid(&puz, "PelikanBurr");
+
+        // Disabling cage import still imports all 7 pieces without a cage.
+        let (puz_no_cage, _) = import_burrtools_problem(
+            &doc,
+            &BurrToolsImportOptions {
+                cage_slot: None,
+                ..BurrToolsImportOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(!puz_no_cage.has_cage());
+        assert_eq!(puz_no_cage.pieces.len(), 7);
     }
 
     // 10. SolidSixPieceBurrs: FromSolution range import + separationInfo omitted
@@ -358,6 +398,12 @@ fn export_uncompressed_xml_and_roundtrip_burrtools_files() {
                 .unwrap();
 
         assert_eq!(puz2.pieces.len(), puz1.pieces.len(), "{name}: piece count");
+        assert_eq!(puz2.has_cage(), puz1.has_cage(), "{name}: has_cage mismatch");
+        assert_eq!(
+            puz2.cage.count_nonzero(),
+            puz1.cage.count_nonzero(),
+            "{name}: cage voxel count mismatch"
+        );
         assert_eq!(
             puz2.solutions.len(),
             puz1.solutions.len(),
@@ -440,7 +486,9 @@ fn export_cage_and_omitted_features_report() {
     let (reimp, _) =
         import_burrtools_problem(&doc, &BurrToolsImportOptions::default_for_problem(&doc, 0))
             .unwrap();
-    assert_eq!(reimp.pieces.len(), 2); // piece + heavy Cage shape
+    assert!(reimp.has_cage());
+    assert_eq!(reimp.cage, cage_puz.cage);
+    assert_eq!(reimp.pieces.len(), 1);
 
     // Test omitted feature reporting on export
     puz.placement_volumes.push(VoxelGrid::new(puz.result.max));

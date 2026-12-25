@@ -6,8 +6,8 @@ pub const SOLVE_ENGINE_VERSION: i32 = 3;
 pub const MAX_MOVES_PER_PIECE: usize = 10_000;
 pub const MAX_SOLUTION_STEPS_TOTAL: usize = 250;
 pub const MAX_PLACEMENTS: usize = 2_000;
-pub const MAX_PIECES: usize = 32;
-pub const MAX_DIM: usize = 24;
+pub const MAX_PIECES: usize = 64;
+pub const MAX_DIM: usize = 32;
 pub const MAX_DATA_SIZE: usize = MAX_DIM * MAX_DIM * MAX_DIM;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -597,7 +597,8 @@ impl DisassemblyLevel {
 pub fn is_separation_shift(sh: &ShiftEntry, grid_max: Int3D) -> bool {
     let d = sh.delta;
     if sh.pieces.len() == 1 {
-        d.x.abs() >= 20 || d.y.abs() >= 20 || d.z.abs() >= 20
+        let t = grid_max.x.max(grid_max.y).max(grid_max.z).max(20);
+        d.x.abs() >= t || d.y.abs() >= t || d.z.abs() >= t
     } else if sh.pieces.len() > 1 {
         let tx = grid_max.x.max(2) * 2;
         let ty = grid_max.y.max(2) * 2;
@@ -763,7 +764,7 @@ impl PuzzleSolution {
         let mut out = String::new();
         let mut last = 0usize;
         for (i, sh) in self.shifts.iter().enumerate().skip(1) {
-            if sh.delta.x.abs() > 30 || sh.delta.y.abs() > 30 || sh.delta.z.abs() > 30 {
+            if sh.delta.x.abs() > 32 || sh.delta.y.abs() > 32 || sh.delta.z.abs() > 32 {
                 if !out.is_empty() {
                     out.push('-');
                 }
@@ -864,7 +865,7 @@ pub struct DisassemblyDiagnostics {
     /// Maximum number of pieces separated before locking across failed assemblies.
     pub best_removed_count: u8,
     /// Bitmask of 0-based pieces that remained locked in that best partial attempt.
-    pub best_locked_mask: u32,
+    pub best_locked_mask: u64,
     /// True if the immovable cage was still active when the best attempt locked.
     pub best_locked_with_cage: bool,
 }

@@ -252,7 +252,14 @@ impl BurrToolsImportDialog {
                         });
                     }
                     if ui
-                        .radio_value(&mut use_sol, false, "Fixed shape counts (max 32 pieces)")
+                        .radio_value(
+                            &mut use_sol,
+                            false,
+                            format!(
+                                "Fixed shape counts (max {} pieces)",
+                                puzzlesolver_core::MAX_PIECES
+                            ),
+                        )
                         .changed()
                     {
                         self.options.range_mode = RangeImportMode::FixedCounts;

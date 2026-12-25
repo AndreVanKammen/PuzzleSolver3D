@@ -510,6 +510,35 @@ fn cube_in_cage_disassembly_reports_partial_interlocked_group() {
 }
 
 #[test]
+fn high_dim_and_40_piece_burrtools_roundtrip() {
+    let mut puz = puzzlesolver_core::Puzzle::new();
+    for i in 0..40usize {
+        let mut g = VoxelGrid::new(Int3D::new(1, 1, 1));
+        g.set(0, 0, 0, (i + 1) as u8);
+        puz.pieces.push(g);
+    }
+    let mut res = VoxelGrid::new(Int3D::new(28, 2, 1));
+    for x in 0..28 {
+        res.set(x, 0, 0, 1);
+    }
+    for x in 0..12 {
+        res.set(x, 1, 0, 1);
+    }
+    puz.result = res;
+
+    let (bytes, rep) =
+        export_burrtools_with_report(&puz, &BurrToolsExportOptions::default()).unwrap();
+    assert!(!rep.has_omissions());
+    let doc = parse_burrtools_bytes(&bytes).unwrap();
+    let (reimp, _) =
+        import_burrtools_problem(&doc, &BurrToolsImportOptions::default_for_problem(&doc, 0))
+            .unwrap();
+    assert_eq!(reimp.pieces.len(), 40);
+    assert_eq!(reimp.result.max, Int3D::new(28, 2, 1));
+    analyze_puzzle(&reimp).expect("analyze_puzzle 28x2x1 40-piece puzzle");
+}
+
+#[test]
 fn export_cage_and_omitted_features_report() {
     let mut puz = parse_puz_file(puz_dir().join("1pbb.puz")).unwrap();
 

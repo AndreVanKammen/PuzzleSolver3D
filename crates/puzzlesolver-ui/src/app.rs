@@ -3020,7 +3020,7 @@ impl PuzzleSolverApp {
                 let diag = stats.disasm_diag;
                 let total = self.puzzle.pieces.len();
                 let locked_list: Vec<String> = (0..total.min(MAX_PIECES))
-                    .filter(|&i| (diag.best_locked_mask & (1u32 << i)) != 0)
+                    .filter(|&i| (diag.best_locked_mask & (1u64 << i)) != 0)
                     .map(|i| format!("#{}", i + 1))
                     .collect();
                 let locked_str = locked_list.join(", ");

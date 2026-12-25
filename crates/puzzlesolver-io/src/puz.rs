@@ -109,25 +109,24 @@ fn parse_usize(line: usize, tok: &str) -> Result<usize, ParseError> {
 }
 
 fn decode_voxel_char(ch: char) -> u8 {
-    let up = ch.to_ascii_uppercase();
-    if up.is_ascii_uppercase() {
-        (up as u8) - b'A' + 1
-    } else if up.is_ascii_digit() {
-        27 + (up as u8) - b'0'
-    } else {
-        0
+    match ch {
+        'A'..='Z' => (ch as u8) - b'A' + 1,
+        '0'..='9' => 27 + (ch as u8) - b'0',
+        'a'..='z' => 37 + (ch as u8) - b'a',
+        '!' => 63,
+        '@' => 64,
+        _ => 0,
     }
 }
 
 fn encode_voxel_value(val: u8) -> char {
-    if val == 0 || val == 255 {
-        ' '
-    } else if val <= 26 {
-        (b'A' + val - 1) as char
-    } else if val <= 36 {
-        (b'0' + (val - 27)) as char
-    } else {
-        ' '
+    match val {
+        1..=26 => (b'A' + val - 1) as char,
+        27..=36 => (b'0' + (val - 27)) as char,
+        37..=62 => (b'a' + (val - 37)) as char,
+        63 => '!',
+        64 => '@',
+        _ => ' ',
     }
 }
 
@@ -1811,5 +1810,40 @@ mod tests {
         let reparsed = parse_puz_bytes(&bytes).expect("reparse PIECEWEIGHT");
         assert_eq!(reparsed.piece_weight(0), 10);
         assert_eq!(reparsed.piece_weight(1), 1);
+    }
+
+    #[test]
+    fn high_dim_and_64_pieces_puz_roundtrip() {
+        let mut p = Puzzle::new();
+        for i in 0..40usize {
+            let mut g = VoxelGrid::new(Int3D::new(1, 1, 1));
+            g.set(0, 0, 0, (i + 1) as u8);
+            p.pieces.push(g);
+        }
+        let mut res = VoxelGrid::new(Int3D::new(28, 2, 1));
+        for x in 0..28 {
+            res.set(x, 0, 0, 1);
+        }
+        for x in 0..12 {
+            res.set(x, 1, 0, 1);
+        }
+        p.result = res;
+
+        let mut sol_grid = VoxelGrid::new(Int3D::new(28, 2, 1));
+        for i in 0..28 {
+            sol_grid.set(i, 0, 0, (i + 1) as u8);
+        }
+        for i in 0..12 {
+            sol_grid.set(i, 1, 0, (29 + i) as u8);
+        }
+        p.solutions.push(PuzzleSolution::new(sol_grid.clone(), vec![], vec![]));
+        p.solve_analyzed = true;
+
+        let bytes = serialize_puz_bytes(&p);
+        let reparsed = parse_puz_bytes(&bytes).expect("reparse 28x2x1 / 40 pieces");
+        assert_eq!(reparsed.pieces.len(), 40);
+        assert_eq!(reparsed.result.max, Int3D::new(28, 2, 1));
+        assert_eq!(reparsed.pieces[39].get(0, 0, 0), 40);
+        assert_eq!(reparsed.solutions[0].grid, sol_grid);
     }
 }

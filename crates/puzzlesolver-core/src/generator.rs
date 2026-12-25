@@ -283,6 +283,8 @@ pub struct GeneratorWorkloadWarning {
 /// Fast pre-flight check (sub-millisecond) inspecting placement overlap sizes before starting
 /// generation. Returns `Some(warning)` when non-notchable overlaps are large enough that
 /// exhaustive enumeration is infeasible or will take an extremely long time.
+const MAX_GENERATOR_SLOTS: usize = 32;
+
 pub fn check_generator_workload(
     puzzle: &Puzzle,
     options: &GeneratorOptions,
@@ -295,7 +297,7 @@ pub fn check_generator_workload(
         .iter()
         .filter(|pv| pv.count_nonzero() > 0)
         .collect();
-    if active.is_empty() || active.len() > MAX_PIECES {
+    if active.is_empty() || active.len() > MAX_GENERATOR_SLOTS {
         return None;
     }
     let max = if puzzle.result.max.x > 0 && puzzle.result.max.y > 0 && puzzle.result.max.z > 0 {
@@ -1025,9 +1027,9 @@ impl IncrementalGenerator {
                     .to_string(),
             );
         }
-        if active.len() > MAX_PIECES {
+        if active.len() > MAX_GENERATOR_SLOTS {
             return Err(format!(
-                "Too many placement volumes ({}; max {MAX_PIECES}).",
+                "Too many placement volumes ({}; max {MAX_GENERATOR_SLOTS}).",
                 active.len()
             ));
         }
@@ -7074,7 +7076,7 @@ pub fn canonical_move_signature(shifts: &[ShiftEntry]) -> Vec<u8> {
         let ca = axis_map[a];
         // Any shift magnitude >= 25 (above MAX_DIM = 24) is an exit shift; normalize to
         // unsigned OUT_OF_PUZ_POS so arbitrary free-exit signs (+/-41 vs +/-42) match identically.
-        let cd = if val.abs() >= 25 {
+        let cd = if val.abs() > crate::MAX_DIM as i16 {
             OUT_OF_PUZ_POS
         } else {
             val * axis_sign[a]

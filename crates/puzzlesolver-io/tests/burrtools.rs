@@ -155,7 +155,6 @@ fn imports_all_10_cube_examples_with_expected_reports() {
         assert!(rep
             .adapted()
             .any(|n| n.feature.contains("Immovable Cage")));
-        assert!(rep.omitted().any(|n| n.feature.contains("name")));
         verify_solution_placements_reconstruct_grid(&puz, "AlPackino");
     }
 
@@ -197,6 +196,8 @@ fn imports_all_10_cube_examples_with_expected_reports() {
             import_burrtools_problem(&doc, &BurrToolsImportOptions::default_for_problem(&doc, 0))
                 .unwrap();
         assert_eq!(puz.pieces.len(), 6);
+        assert_eq!(puz.piece_name(0), "Frame1");
+        assert_eq!(puz.piece_name(1), "Frame2");
         assert_eq!(puz.result.max, Int3D::new(7, 7, 7));
         assert_eq!(puz.solutions.len(), 1);
         assert!(rep.omitted().any(|n| n.feature.contains("group")));

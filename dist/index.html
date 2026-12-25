@@ -2,12 +2,24 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#181a20" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f2f4f8" media="(prefers-color-scheme: light)" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PuzzleSolver 3D" />
   <title>PuzzleSolver 3D</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="./app_icon-5981e9349e2ffa71.png" integrity="sha384-pN4sqlYFQJfhLcvYXKdFCSXW65cZLm4aQI22uQQ/u7fiWt8HZCNMQ8uyUoSv96nR"/>
   
   
-  <link rel="apple-touch-icon" href="./app_icon.png" />
+  
+  
+  
+  
+  
+  <link rel="apple-touch-icon" sizes="192x192" href="./icon-192.png" />
   
 <script type="module">
 import init, * as bindings from './puzzlesolver-ui-5345c44c445195a6.js';
@@ -67,5 +79,12 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
     <strong>Loading PuzzleSolver 3D…</strong>
     <span style="opacity: 0.7; font-size: 0.9rem;">WebGL2 + WebAssembly</span>
   </div>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", function () {
+        navigator.serviceWorker.register("./sw.js").catch(function () {});
+      });
+    }
+  </script>
 </body>
 </html>

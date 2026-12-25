@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, RichText, Vec2};
+use eframe::egui::{self, RichText, Vec2};
 use puzzlesolver_core::Puzzle;
 use puzzlesolver_io::{
     cage_candidate_slots, export_burrtools_with_report, grid_type_name, import_burrtools_problem,
@@ -41,6 +41,7 @@ fn render_compatibility_report(ui: &mut egui::Ui, report: &ConversionReport, id_
         .filter(|n| n.kind == CompatibilityKind::Omitted)
         .collect();
 
+    let pal = crate::theme::UiPalette::from_ui(ui);
     egui::ScrollArea::vertical()
         .id_salt(id_salt)
         .max_height(220.0)
@@ -50,14 +51,14 @@ fn render_compatibility_report(ui: &mut egui::Ui, report: &ConversionReport, id_
                 ui.label(
                     RichText::new(format!("Adapted ({})", adapted.len()))
                         .strong()
-                        .color(Color32::from_rgb(100, 175, 255)),
+                        .color(pal.info_text),
                 );
                 for note in &adapted {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new(format!("• {}:", note.feature))
                                 .strong()
-                                .color(Color32::from_rgb(130, 190, 255)),
+                                .color(pal.info_text_soft),
                         );
                         ui.label(&note.detail);
                     });
@@ -69,20 +70,20 @@ fn render_compatibility_report(ui: &mut egui::Ui, report: &ConversionReport, id_
                 ui.label(
                     RichText::new("✓ All features supported — nothing omitted.")
                         .strong()
-                        .color(Color32::from_rgb(90, 200, 120)),
+                        .color(pal.success_text),
                 );
             } else {
                 ui.label(
                     RichText::new(format!("Omitted ({})", omitted.len()))
                         .strong()
-                        .color(Color32::from_rgb(245, 170, 70)),
+                        .color(pal.warn_text),
                 );
                 for note in &omitted {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new(format!("• {}:", note.feature))
                                 .strong()
-                                .color(Color32::from_rgb(245, 190, 95)),
+                                .color(pal.warn_text_soft),
                         );
                         ui.label(&note.detail);
                     });
@@ -152,10 +153,11 @@ impl BurrToolsImportDialog {
                 ui.label(RichText::new(format!("File: {}", self.file_name)).strong());
                 ui.add_space(4.0);
 
+                let pal = crate::theme::UiPalette::from_ui(ui);
                 let doc = match &self.parsed {
                     Ok(doc) => doc,
                     Err(err) => {
-                        ui.colored_label(Color32::from_rgb(240, 100, 90), format!("{err}"));
+                        ui.colored_label(pal.error_text, format!("{err}"));
                         ui.add_space(8.0);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
@@ -172,7 +174,7 @@ impl BurrToolsImportDialog {
 
                 if doc.grid_type != 0 {
                     ui.colored_label(
-                        Color32::from_rgb(240, 100, 90),
+                        pal.error_text,
                         format!(
                             "Unsupported grid type {} ({}). PuzzleSolver3D only supports Brick / Cube grids (type 0).",
                             doc.grid_type,
@@ -194,7 +196,7 @@ impl BurrToolsImportDialog {
 
                 if doc.problems.is_empty() {
                     ui.colored_label(
-                        Color32::from_rgb(240, 100, 90),
+                        pal.error_text,
                         "This BurrTools file contains no <problem> definitions.",
                     );
                     ui.add_space(8.0);
@@ -391,7 +393,7 @@ impl BurrToolsImportDialog {
                         }
                         Err(err) => {
                             ui.separator();
-                            ui.colored_label(Color32::from_rgb(240, 100, 90), format!("{err}"));
+                            ui.colored_label(pal.error_text, format!("{err}"));
                         }
                     }
                 }
@@ -399,8 +401,8 @@ impl BurrToolsImportDialog {
                 ui.separator();
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    let import_btn = egui::Button::new(RichText::new("Import").color(Color32::WHITE))
-                        .fill(Color32::from_rgb(24, 108, 152))
+                    let import_btn = egui::Button::new(RichText::new("Import").color(pal.accent_fg))
+                        .fill(pal.accent_bg)
                         .min_size(Vec2::new(80.0, 28.0));
                     if ui
                         .add_enabled(can_import, import_btn)
@@ -578,6 +580,7 @@ impl BurrToolsExportDialog {
                     self.refresh_preview();
                 }
 
+                let pal = crate::theme::UiPalette::from_ui(ui);
                 let mut can_export = false;
                 match &self.preview {
                     Ok((_, report)) => {
@@ -586,15 +589,15 @@ impl BurrToolsExportDialog {
                     }
                     Err(err) => {
                         ui.separator();
-                        ui.colored_label(Color32::from_rgb(240, 100, 90), format!("{err}"));
+                        ui.colored_label(pal.error_text, format!("{err}"));
                     }
                 }
 
                 ui.separator();
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    let export_btn = egui::Button::new(RichText::new("Export…").color(Color32::WHITE))
-                        .fill(Color32::from_rgb(24, 108, 152))
+                    let export_btn = egui::Button::new(RichText::new("Export…").color(pal.accent_fg))
+                        .fill(pal.accent_bg)
                         .min_size(Vec2::new(84.0, 28.0));
                     if ui
                         .add_enabled(can_export, export_btn)

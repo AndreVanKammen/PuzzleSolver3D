@@ -242,7 +242,7 @@ fn toolbar_button_impl(
     let text_galley = ui.painter().layout_no_wrap(
         label.to_string(),
         font_id,
-        Color32::WHITE,
+        Color32::PLACEHOLDER,
     );
     let pad_x = 8.0;
     let gap = if icon.is_some() { 5.0 } else { 0.0 };
@@ -255,36 +255,17 @@ fn toolbar_button_impl(
     };
     let (rect, response) = ui.allocate_exact_size(Vec2::new(total_w, btn_h), sense);
 
+    let pal = crate::theme::UiPalette::from_ui(ui);
     let (bg, border, fg) = if !enabled {
-        (
-            Color32::from_rgb(38, 41, 48),
-            Color32::from_rgb(55, 58, 66),
-            Color32::from_rgb(120, 125, 135),
-        )
+        (pal.ctrl_bg_disabled, pal.ctrl_border_disabled, pal.ctrl_fg_disabled)
     } else if selected {
-        (
-            Color32::from_rgb(24, 108, 152),
-            Color32::from_rgb(76, 180, 232),
-            Color32::WHITE,
-        )
+        (pal.accent_bg, pal.accent_border, pal.accent_fg)
     } else if response.is_pointer_button_down_on() {
-        (
-            Color32::from_rgb(66, 72, 86),
-            Color32::from_rgb(115, 124, 142),
-            Color32::WHITE,
-        )
+        (pal.ctrl_bg_active, pal.ctrl_border_active, pal.ctrl_fg_hover)
     } else if response.hovered() {
-        (
-            Color32::from_rgb(58, 63, 75),
-            Color32::from_rgb(98, 106, 124),
-            Color32::WHITE,
-        )
+        (pal.ctrl_bg_hover, pal.ctrl_border_hover, pal.ctrl_fg_hover)
     } else {
-        (
-            Color32::from_rgb(44, 48, 57),
-            Color32::from_rgb(70, 75, 88),
-            Color32::from_rgb(225, 229, 238),
-        )
+        (pal.ctrl_bg, pal.ctrl_border, pal.ctrl_fg)
     };
 
     let p = ui.painter();
@@ -300,7 +281,7 @@ fn toolbar_button_impl(
         let tint = if enabled {
             Color32::WHITE
         } else {
-            Color32::from_rgba_unmultiplied(180, 180, 180, 120)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 110)
         };
         let uv = if flip_x {
             Rect::from_min_max(Pos2::new(1.0, 0.0), Pos2::new(0.0, 1.0))
@@ -331,30 +312,15 @@ pub fn icon_label_button(
     };
     let (rect, response) = ui.allocate_exact_size(size, sense);
 
+    let pal = crate::theme::UiPalette::from_ui(ui);
     let (bg, border, fg) = if !enabled {
-        (
-            Color32::from_rgb(36, 39, 46),
-            Color32::from_rgb(52, 56, 64),
-            Color32::from_rgb(115, 120, 130),
-        )
+        (pal.ctrl_bg_disabled, pal.ctrl_border_disabled, pal.ctrl_fg_disabled)
     } else if response.is_pointer_button_down_on() {
-        (
-            Color32::from_rgb(66, 72, 86),
-            Color32::from_rgb(125, 135, 154),
-            Color32::WHITE,
-        )
+        (pal.ctrl_bg_active, pal.ctrl_border_active, pal.ctrl_fg_hover)
     } else if response.hovered() {
-        (
-            Color32::from_rgb(58, 63, 75),
-            Color32::from_rgb(106, 114, 132),
-            Color32::WHITE,
-        )
+        (pal.ctrl_bg_hover, pal.ctrl_border_hover, pal.ctrl_fg_hover)
     } else {
-        (
-            Color32::from_rgb(44, 48, 57),
-            Color32::from_rgb(72, 77, 90),
-            Color32::from_rgb(225, 229, 238),
-        )
+        (pal.ctrl_bg, pal.ctrl_border, pal.ctrl_fg)
     };
 
     let p = ui.painter();
@@ -380,7 +346,7 @@ pub fn icon_label_button(
         let tint = if enabled {
             Color32::WHITE
         } else {
-            Color32::from_rgba_unmultiplied(170, 170, 170, 110)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 110)
         };
         p.image(
             tex.id(),
@@ -412,25 +378,17 @@ pub fn glyph_button(
     };
     let (rect, response) = ui.allocate_exact_size(size, sense);
 
+    let pal = crate::theme::UiPalette::from_ui(ui);
     let (bg, border) = if !enabled {
-        (Color32::from_rgb(36, 39, 46), Color32::from_rgb(52, 56, 64))
+        (pal.ctrl_bg_disabled, pal.ctrl_border_disabled)
     } else if active {
-        (
-            Color32::from_rgb(28, 98, 138),
-            Color32::from_rgb(90, 195, 245),
-        )
+        (pal.accent_bg, pal.accent_border)
     } else if response.is_pointer_button_down_on() {
-        (
-            Color32::from_rgb(66, 72, 86),
-            Color32::from_rgb(130, 140, 160),
-        )
+        (pal.ctrl_bg_active, pal.ctrl_border_active)
     } else if response.hovered() {
-        (
-            Color32::from_rgb(58, 63, 75),
-            Color32::from_rgb(110, 120, 138),
-        )
+        (pal.ctrl_bg_hover, pal.ctrl_border_hover)
     } else {
-        (Color32::from_rgb(44, 48, 57), Color32::from_rgb(72, 77, 90))
+        (pal.ctrl_bg, pal.ctrl_border)
     };
 
     let p = ui.painter();
@@ -449,7 +407,7 @@ pub fn glyph_button(
         let tint = if enabled {
             Color32::WHITE
         } else {
-            Color32::from_rgba_unmultiplied(170, 170, 170, 110)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 110)
         };
         p.image(
             tex.id(),
@@ -458,10 +416,12 @@ pub fn glyph_button(
             tint,
         );
     } else {
-        let fg = if enabled {
-            Color32::from_rgb(225, 229, 238)
+        let fg = if !enabled {
+            pal.ctrl_fg_disabled
+        } else if active {
+            pal.accent_fg
         } else {
-            Color32::from_rgb(120, 125, 135)
+            pal.ctrl_fg
         };
         p.text(
             rect.center(),
@@ -502,30 +462,15 @@ pub fn media_button(
     };
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), sense);
 
+    let pal = crate::theme::UiPalette::from_ui(ui);
     let (bg, border, fg) = if !enabled {
-        (
-            Color32::from_rgb(36, 39, 46),
-            Color32::from_rgb(52, 56, 64),
-            Color32::from_rgb(110, 115, 125),
-        )
+        (pal.ctrl_bg_disabled, pal.ctrl_border_disabled, pal.ctrl_fg_disabled)
     } else if response.is_pointer_button_down_on() {
-        (
-            Color32::from_rgb(66, 72, 86),
-            Color32::from_rgb(130, 140, 160),
-            Color32::WHITE,
-        )
+        (pal.ctrl_bg_active, pal.ctrl_border_active, pal.ctrl_fg_hover)
     } else if response.hovered() {
-        (
-            Color32::from_rgb(58, 63, 75),
-            Color32::from_rgb(108, 116, 134),
-            Color32::WHITE,
-        )
+        (pal.ctrl_bg_hover, pal.ctrl_border_hover, pal.ctrl_fg_hover)
     } else {
-        (
-            Color32::from_rgb(44, 48, 57),
-            Color32::from_rgb(72, 77, 90),
-            Color32::from_rgb(225, 229, 238),
-        )
+        (pal.ctrl_bg, pal.ctrl_border, pal.ctrl_fg)
     };
 
     let p = ui.painter();
@@ -667,30 +612,15 @@ pub fn nav_icon_toggle_button(
     selected: bool,
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let pal = crate::theme::UiPalette::from_ui(ui);
     let (bg, border, fg) = if selected {
-        (
-            Color32::from_rgb(24, 108, 152),
-            Color32::from_rgb(76, 180, 232),
-            Color32::WHITE,
-        )
+        (pal.accent_bg, pal.accent_border, pal.accent_fg)
     } else if response.is_pointer_button_down_on() {
-        (
-            Color32::from_rgb(66, 72, 86),
-            Color32::from_rgb(130, 140, 160),
-            Color32::WHITE,
-        )
+        (pal.ctrl_bg_active, pal.ctrl_border_active, pal.ctrl_fg_hover)
     } else if response.hovered() {
-        (
-            Color32::from_rgb(56, 61, 73),
-            Color32::from_rgb(104, 112, 130),
-            Color32::WHITE,
-        )
+        (pal.ctrl_bg_hover, pal.ctrl_border_hover, pal.ctrl_fg_hover)
     } else {
-        (
-            Color32::from_rgb(42, 46, 55),
-            Color32::from_rgb(68, 73, 86),
-            Color32::from_rgb(225, 229, 238),
-        )
+        (pal.ctrl_bg, pal.ctrl_border, pal.ctrl_fg)
     };
 
     let p = ui.painter();
@@ -761,36 +691,17 @@ pub fn nav_tab_button(
     };
     let (rect, response) = ui.allocate_exact_size(size, sense);
 
+    let pal = crate::theme::UiPalette::from_ui(ui);
     let (bg, border, fg) = if !enabled {
-        (
-            Color32::from_rgb(36, 39, 46),
-            Color32::from_rgb(52, 56, 64),
-            Color32::from_rgb(112, 118, 128),
-        )
+        (pal.ctrl_bg_disabled, pal.ctrl_border_disabled, pal.ctrl_fg_disabled)
     } else if selected {
-        (
-            Color32::from_rgb(24, 108, 152),
-            Color32::from_rgb(76, 180, 232),
-            Color32::WHITE,
-        )
+        (pal.accent_bg, pal.accent_border, pal.accent_fg)
     } else if response.is_pointer_button_down_on() {
-        (
-            Color32::from_rgb(66, 72, 86),
-            Color32::from_rgb(122, 132, 152),
-            Color32::WHITE,
-        )
+        (pal.ctrl_bg_active, pal.ctrl_border_active, pal.ctrl_fg_hover)
     } else if response.hovered() {
-        (
-            Color32::from_rgb(54, 59, 71),
-            Color32::from_rgb(96, 104, 122),
-            Color32::WHITE,
-        )
+        (pal.ctrl_bg_hover, pal.ctrl_border_hover, pal.ctrl_fg_hover)
     } else {
-        (
-            Color32::from_rgb(42, 46, 55),
-            Color32::from_rgb(68, 73, 86),
-            Color32::from_rgb(225, 229, 238),
-        )
+        (pal.ctrl_bg, pal.ctrl_border, pal.ctrl_fg)
     };
 
     let p = ui.painter();
@@ -816,7 +727,7 @@ pub fn nav_tab_button(
         let tint = if enabled {
             Color32::WHITE
         } else {
-            Color32::from_rgba_unmultiplied(170, 170, 170, 110)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 110)
         };
         p.image(
             tex.id(),
@@ -835,32 +746,17 @@ pub fn nav_tab_button(
 /// Compact vector-drawn camera icon button (tinted blue when a custom camera pose is saved).
 pub fn camera_icon_button(ui: &mut egui::Ui, size: Vec2, saved: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let pal = crate::theme::UiPalette::from_ui(ui);
     let (bg, border, fg) = if saved {
         if response.hovered() {
-            (
-                Color32::from_rgb(32, 118, 166),
-                Color32::from_rgb(100, 198, 248),
-                Color32::WHITE,
-            )
+            (pal.accent_bg_hover, pal.accent_border, pal.accent_fg)
         } else {
-            (
-                Color32::from_rgb(24, 96, 138),
-                Color32::from_rgb(72, 168, 220),
-                Color32::WHITE,
-            )
+            (pal.accent_bg, pal.accent_border, pal.accent_fg)
         }
     } else if response.hovered() {
-        (
-            Color32::from_rgb(56, 61, 73),
-            Color32::from_rgb(104, 112, 130),
-            Color32::from_rgb(235, 240, 248),
-        )
+        (pal.ctrl_bg_hover, pal.ctrl_border_hover, pal.ctrl_fg_hover)
     } else {
-        (
-            Color32::from_rgb(40, 44, 52),
-            Color32::from_rgb(66, 71, 84),
-            Color32::from_rgb(175, 182, 196),
-        )
+        (pal.ctrl_bg, pal.ctrl_border, pal.text_muted)
     };
 
     let p = ui.painter();
@@ -882,29 +778,18 @@ pub fn camera_icon_button(ui: &mut egui::Ui, size: Vec2, saved: bool) -> Respons
 /// Paint a crisp circular `(i)` information badge at `center`.
 fn draw_info_badge(
     p: &egui::Painter,
+    pal: &crate::theme::UiPalette,
     center: Pos2,
     radius: f32,
     hovered: bool,
     enabled: bool,
 ) {
     let (fill, stroke, fg) = if hovered {
-        (
-            Color32::from_rgb(36, 98, 138),
-            Color32::from_rgb(104, 198, 245),
-            Color32::WHITE,
-        )
+        (pal.info_hover_bg, pal.info_hover_border, pal.accent_fg)
     } else if !enabled {
-        (
-            Color32::from_rgb(36, 40, 48),
-            Color32::from_rgb(80, 86, 100),
-            Color32::from_rgb(125, 132, 146),
-        )
+        (pal.ctrl_bg_disabled, pal.ctrl_border_disabled, pal.ctrl_fg_disabled)
     } else {
-        (
-            Color32::from_rgb(40, 46, 58),
-            Color32::from_rgb(98, 108, 128),
-            Color32::from_rgb(185, 194, 212),
-        )
+        (pal.info_bg, pal.info_border, pal.info_fg)
     };
     p.circle_filled(center, radius, fill);
     p.circle_stroke(center, radius, Stroke::new(1.0, stroke));
@@ -936,9 +821,11 @@ pub fn info_icon(ui: &mut egui::Ui, tooltip: &str) {
     }
     let size = 22.0;
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let pal = crate::theme::UiPalette::from_ui(ui);
     let popup_open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
     draw_info_badge(
         ui.painter(),
+        &pal,
         rect.center(),
         7.5,
         response.hovered() || popup_open,
@@ -1004,29 +891,30 @@ pub fn checkbox_row_info(
         response.mark_changed();
     }
 
+    let pal = crate::theme::UiPalette::from_ui(ui);
     let bg = if !enabled {
-        Color32::from_rgb(31, 34, 41)
+        pal.row_bg_disabled
     } else if response.is_pointer_button_down_on() {
-        Color32::from_rgb(56, 62, 74)
+        pal.row_bg_active
     } else if response.hovered() {
-        Color32::from_rgb(44, 49, 59)
+        pal.row_bg_hover
     } else {
-        Color32::from_rgb(34, 38, 46)
+        pal.row_bg
     };
     let p = ui.painter();
     p.rect_filled(rect, 5.0, bg);
     p.rect_stroke(
         rect,
         5.0,
-        Stroke::new(1.0, Color32::from_rgb(54, 59, 70)),
+        Stroke::new(1.0, pal.row_border),
         StrokeKind::Inside,
     );
 
     let text: egui::WidgetText = label.into();
     let fg = if enabled {
-        Color32::from_rgb(232, 236, 244)
+        pal.ctrl_fg
     } else {
-        Color32::from_rgb(132, 138, 150)
+        pal.ctrl_fg_disabled
     };
     let text_left = if mobile {
         rect.left() + 4.0 + info_w + 4.0
@@ -1046,13 +934,14 @@ pub fn checkbox_row_info(
         Pos2::new(rect.right() - pad_x - box_sz * 0.5, rect.center().y),
         Vec2::splat(box_sz),
     );
-    draw_checkbox_mark(p, box_rect, *value, enabled);
+    draw_checkbox_mark(p, &pal, box_rect, *value, enabled);
 
     if let Some((info_rect, info_resp)) = info_resp_opt {
         let popup_open =
             egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&info_resp));
         draw_info_badge(
             ui.painter(),
+            &pal,
             info_rect.center(),
             badge_r,
             info_resp.hovered() || popup_open,
@@ -1095,19 +984,22 @@ pub fn checkbox_tile(
         response.mark_changed();
     }
 
-    let bg = if response.is_pointer_button_down_on() {
-        Color32::from_rgb(58, 64, 76)
+    let pal = crate::theme::UiPalette::from_ui(ui);
+    let bg = if !enabled {
+        pal.row_bg_disabled
+    } else if response.is_pointer_button_down_on() {
+        pal.row_bg_active
     } else if response.hovered() {
-        Color32::from_rgb(46, 51, 61)
+        pal.row_bg_hover
     } else {
-        Color32::from_rgb(35, 39, 47)
+        pal.row_bg
     };
     let p = ui.painter();
     p.rect_filled(rect, 5.0, bg);
     p.rect_stroke(
         rect,
         5.0,
-        Stroke::new(1.0, Color32::from_rgb(58, 63, 75)),
+        Stroke::new(1.0, pal.row_border),
         StrokeKind::Inside,
     );
 
@@ -1121,40 +1013,38 @@ pub fn checkbox_tile(
     p.galley(
         Pos2::new(rect.left() + pad_l, rect.center().y - galley.size().y * 0.5),
         galley,
-        Color32::from_rgb(232, 236, 244),
+        if enabled { pal.ctrl_fg } else { pal.ctrl_fg_disabled },
     );
 
     let box_rect = Rect::from_center_size(
         Pos2::new(rect.right() - pad_r - box_sz * 0.5, rect.center().y),
         Vec2::splat(box_sz),
     );
-    draw_checkbox_mark(p, box_rect, *value, enabled);
+    draw_checkbox_mark(p, &pal, box_rect, *value, enabled);
     response
 }
 
-fn draw_checkbox_mark(p: &egui::Painter, box_rect: Rect, checked: bool, enabled: bool) {
+fn draw_checkbox_mark(
+    p: &egui::Painter,
+    pal: &crate::theme::UiPalette,
+    box_rect: Rect,
+    checked: bool,
+    enabled: bool,
+) {
     let (box_bg, box_border, mark_fg) = if !enabled {
         (
             if checked {
-                Color32::from_rgb(45, 76, 98)
+                pal.check_box_disabled_checked_bg
             } else {
-                Color32::from_rgb(36, 40, 48)
+                pal.check_box_disabled_bg
             },
-            Color32::from_rgb(76, 82, 94),
-            Color32::from_rgb(160, 168, 180),
+            pal.check_box_disabled_border,
+            pal.check_box_disabled_mark,
         )
     } else if checked {
-        (
-            Color32::from_rgb(26, 122, 174),
-            Color32::from_rgb(82, 186, 238),
-            Color32::WHITE,
-        )
+        (pal.accent_bg, pal.accent_border, pal.accent_fg)
     } else {
-        (
-            Color32::from_rgb(26, 29, 36),
-            Color32::from_rgb(98, 106, 124),
-            Color32::WHITE,
-        )
+        (pal.check_box_bg, pal.check_box_border, pal.accent_fg)
     };
     p.rect_filled(box_rect, 4.0, box_bg);
     p.rect_stroke(box_rect, 4.0, Stroke::new(1.4, box_border), StrokeKind::Inside);
@@ -1251,36 +1141,17 @@ pub fn toggle_button(
         Sense::hover()
     };
     let (rect, response) = ui.allocate_exact_size(size, sense);
+    let pal = crate::theme::UiPalette::from_ui(ui);
     let (bg, border, fg) = if !enabled {
-        (
-            Color32::from_rgb(35, 38, 46),
-            Color32::from_rgb(52, 56, 66),
-            Color32::from_rgb(115, 122, 134),
-        )
+        (pal.ctrl_bg_disabled, pal.ctrl_border_disabled, pal.ctrl_fg_disabled)
     } else if selected {
-        (
-            Color32::from_rgb(24, 108, 152),
-            Color32::from_rgb(76, 180, 232),
-            Color32::WHITE,
-        )
+        (pal.accent_bg, pal.accent_border, pal.accent_fg)
     } else if response.is_pointer_button_down_on() {
-        (
-            Color32::from_rgb(64, 70, 84),
-            Color32::from_rgb(120, 130, 150),
-            Color32::WHITE,
-        )
+        (pal.ctrl_bg_active, pal.ctrl_border_active, pal.ctrl_fg_hover)
     } else if response.hovered() {
-        (
-            Color32::from_rgb(52, 57, 69),
-            Color32::from_rgb(92, 100, 118),
-            Color32::WHITE,
-        )
+        (pal.ctrl_bg_hover, pal.ctrl_border_hover, pal.ctrl_fg_hover)
     } else {
-        (
-            Color32::from_rgb(40, 44, 53),
-            Color32::from_rgb(66, 72, 85),
-            Color32::from_rgb(225, 229, 238),
-        )
+        (pal.ctrl_bg, pal.ctrl_border, pal.ctrl_fg)
     };
     let p = ui.painter();
     p.rect_filled(rect, 5.0, bg);

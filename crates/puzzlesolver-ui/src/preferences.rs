@@ -17,6 +17,71 @@ pub const MAX_EXPLODED_LIMIT: f32 = 20.0;
 pub const MAX_SHADOW_AMOUNT: f32 = 1.35;
 pub const DEFAULT_MAX_THREADS: usize = 32;
 pub const MAX_THREADS_LIMIT: usize = 256;
+pub const MIN_UI_SCALE: f32 = 0.75;
+pub const MAX_UI_SCALE: f32 = 2.00;
+pub const DEFAULT_UI_SCALE: f32 = 1.00;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeMode {
+    #[default]
+    Auto,
+    Dark,
+    Light,
+}
+
+impl ThemeMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+
+    pub fn from_str_lossy(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" | "system" => Some(Self::Auto),
+            "dark" => Some(Self::Dark),
+            "light" => Some(Self::Light),
+            _ => None,
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+        }
+    }
+
+    pub fn to_egui(self) -> eframe::egui::ThemePreference {
+        match self {
+            Self::Auto => eframe::egui::ThemePreference::System,
+            Self::Dark => eframe::egui::ThemePreference::Dark,
+            Self::Light => eframe::egui::ThemePreference::Light,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppearancePreferences {
+    pub ui_scale: f32,
+    pub theme: ThemeMode,
+    pub load_last_puzzle: bool,
+    pub web_autosave: bool,
+}
+
+impl Default for AppearancePreferences {
+    fn default() -> Self {
+        Self {
+            ui_scale: DEFAULT_UI_SCALE,
+            theme: ThemeMode::Auto,
+            load_last_puzzle: true,
+            web_autosave: true,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SolvingPreferences {
@@ -129,14 +194,13 @@ impl GeneratingPreferences {
 pub struct ViewPreferences {
     pub material: MaterialMode,
     pub wood_tint_amount: f32,
-    pub show_edges: bool,
+    pub edges_amount: f32,
     pub solid_pieces: bool,
     pub open_amount: f32,
     pub chamfer_amount: f32,
-    pub checkered: bool,
+    pub checkered_amount: f32,
     pub shadow_amount: f32,
-    pub show_result_overlay: bool,
-    pub exploded: f32,
+    pub opacity: f32,
 }
 
 impl Default for ViewPreferences {
@@ -150,33 +214,32 @@ impl ViewPreferences {
         Self {
             material: opts.material,
             wood_tint_amount: opts.wood_tint_amount,
-            show_edges: opts.show_edges,
+            edges_amount: opts.edges_amount,
             solid_pieces: opts.solid_pieces,
             open_amount: opts.open_amount,
             chamfer_amount: opts.chamfer_amount,
-            checkered: opts.checkered,
+            checkered_amount: opts.checkered_amount,
             shadow_amount: opts.shadow_amount,
-            show_result_overlay: opts.show_result_overlay,
-            exploded: opts.exploded,
+            opacity: opts.opacity,
         }
     }
 
     pub fn apply_to(&self, opts: &mut VoxelRenderOptions) {
         opts.material = self.material;
         opts.wood_tint_amount = self.wood_tint_amount.clamp(0.0, 1.0);
-        opts.show_edges = self.show_edges;
+        opts.edges_amount = self.edges_amount.clamp(0.0, 1.0);
         opts.solid_pieces = self.solid_pieces;
         opts.open_amount = self.open_amount.clamp(0.0, 1.0);
         opts.chamfer_amount = self.chamfer_amount.clamp(0.0, 0.16);
-        opts.checkered = self.checkered;
+        opts.checkered_amount = self.checkered_amount.clamp(0.0, 1.0);
         opts.shadow_amount = self.shadow_amount.clamp(0.0, MAX_SHADOW_AMOUNT);
-        opts.show_result_overlay = self.show_result_overlay;
-        opts.exploded = self.exploded.clamp(0.0, MAX_EXPLODED_LIMIT);
+        opts.opacity = self.opacity.clamp(0.0, 1.0);
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AppPreferences {
+    pub appearance: AppearancePreferences,
     pub solving: SolvingPreferences,
     pub generating: GeneratingPreferences,
     pub view: ViewPreferences,
@@ -184,6 +247,13 @@ pub struct AppPreferences {
 
 impl AppPreferences {
     pub fn clamp_values(&mut self) {
+        self.appearance.ui_scale = sanitize_f32(
+            self.appearance.ui_scale,
+            DEFAULT_UI_SCALE,
+            MIN_UI_SCALE,
+            MAX_UI_SCALE,
+        );
+
         self.solving.keep_easiest_solutions =
             self.solving.keep_easiest_solutions.min(MAX_SOLUTION_LIMIT);
         self.solving.keep_hardest_solutions =
@@ -214,16 +284,30 @@ impl AppPreferences {
             }
         }
         self.view.wood_tint_amount = sanitize_f32(self.view.wood_tint_amount, 0.0, 0.0, 1.0);
+        self.view.edges_amount = sanitize_f32(self.view.edges_amount, 0.0, 0.0, 1.0);
         self.view.open_amount = sanitize_f32(self.view.open_amount, 0.03, 0.0, 1.0);
         self.view.chamfer_amount = sanitize_f32(self.view.chamfer_amount, 0.03, 0.0, 0.16);
+        self.view.checkered_amount = sanitize_f32(self.view.checkered_amount, 0.0, 0.0, 1.0);
         self.view.shadow_amount =
             sanitize_f32(self.view.shadow_amount, 1.0, 0.0, MAX_SHADOW_AMOUNT);
-        self.view.exploded = sanitize_f32(self.view.exploded, 0.0, 0.0, MAX_EXPLODED_LIMIT);
+        self.view.opacity = sanitize_f32(self.view.opacity, 1.0, 0.0, 1.0);
     }
 
     pub fn to_ini_string(&self) -> String {
         let mut out = String::with_capacity(1024);
         out.push_str("# PuzzleSolver 3D Preferences\n\n");
+
+        out.push_str("[appearance]\n");
+        out.push_str(&format!("ui_scale = {:.2}\n", self.appearance.ui_scale));
+        out.push_str(&format!("theme = {}\n", self.appearance.theme.as_str()));
+        out.push_str(&format!(
+            "load_last_puzzle = {}\n",
+            self.appearance.load_last_puzzle
+        ));
+        out.push_str(&format!(
+            "web_autosave = {}\n\n",
+            self.appearance.web_autosave
+        ));
 
         out.push_str("[solving]\n");
         out.push_str(&format!(
@@ -316,20 +400,19 @@ impl AppPreferences {
             "wood_tint_amount = {:.4}\n",
             self.view.wood_tint_amount
         ));
-        out.push_str(&format!("show_edges = {}\n", self.view.show_edges));
+        out.push_str(&format!("edges_amount = {:.4}\n", self.view.edges_amount));
         out.push_str(&format!("solid_pieces = {}\n", self.view.solid_pieces));
         out.push_str(&format!("open_amount = {:.4}\n", self.view.open_amount));
         out.push_str(&format!(
             "chamfer_amount = {:.4}\n",
             self.view.chamfer_amount
         ));
-        out.push_str(&format!("checkered = {}\n", self.view.checkered));
-        out.push_str(&format!("shadow_amount = {:.4}\n", self.view.shadow_amount));
         out.push_str(&format!(
-            "show_result_overlay = {}\n",
-            self.view.show_result_overlay
+            "checkered_amount = {:.4}\n",
+            self.view.checkered_amount
         ));
-        out.push_str(&format!("exploded = {:.4}\n", self.view.exploded));
+        out.push_str(&format!("shadow_amount = {:.4}\n", self.view.shadow_amount));
+        out.push_str(&format!("opacity = {:.4}\n", self.view.opacity));
         out
     }
 
@@ -353,6 +436,29 @@ impl AppPreferences {
             let val = v.trim();
 
             match section {
+                "appearance" => match key {
+                    "ui_scale" => {
+                        if let Ok(f) = val.parse::<f32>() {
+                            prefs.appearance.ui_scale = f;
+                        }
+                    }
+                    "theme" => {
+                        if let Some(t) = ThemeMode::from_str_lossy(val) {
+                            prefs.appearance.theme = t;
+                        }
+                    }
+                    "load_last_puzzle" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.appearance.load_last_puzzle = b;
+                        }
+                    }
+                    "web_autosave" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.appearance.web_autosave = b;
+                        }
+                    }
+                    _ => {}
+                },
                 "solving" => match key {
                     "keep_easiest_solutions" => {
                         if let Ok(n) = val.parse::<usize>() {
@@ -490,9 +596,14 @@ impl AppPreferences {
                             prefs.view.wood_tint_amount = f;
                         }
                     }
+                    "edges_amount" => {
+                        if let Ok(f) = val.parse::<f32>() {
+                            prefs.view.edges_amount = f;
+                        }
+                    }
                     "show_edges" => {
                         if let Some(b) = parse_bool(val) {
-                            prefs.view.show_edges = b;
+                            prefs.view.edges_amount = if b { 1.0 } else { 0.0 };
                         }
                     }
                     "solid_pieces" => {
@@ -510,9 +621,14 @@ impl AppPreferences {
                             prefs.view.chamfer_amount = f;
                         }
                     }
+                    "checkered_amount" => {
+                        if let Ok(f) = val.parse::<f32>() {
+                            prefs.view.checkered_amount = f;
+                        }
+                    }
                     "checkered" => {
                         if let Some(b) = parse_bool(val) {
-                            prefs.view.checkered = b;
+                            prefs.view.checkered_amount = if b { 0.5 } else { 0.0 };
                         }
                     }
                     "shadows" => {
@@ -525,14 +641,9 @@ impl AppPreferences {
                             prefs.view.shadow_amount = f;
                         }
                     }
-                    "show_result_overlay" => {
-                        if let Some(b) = parse_bool(val) {
-                            prefs.view.show_result_overlay = b;
-                        }
-                    }
-                    "exploded" => {
+                    "opacity" => {
                         if let Ok(f) = val.parse::<f32>() {
-                            prefs.view.exploded = f;
+                            prefs.view.opacity = f;
                         }
                     }
                     _ => {}
@@ -596,9 +707,58 @@ impl AppPreferences {
 
 #[cfg(target_arch = "wasm32")]
 const WEB_STORAGE_KEY: &str = "puzzlesolver3d.preferences";
+#[cfg(target_arch = "wasm32")]
+const WEB_AUTOSAVE_NAME_KEY: &str = "puzzlesolver3d.autosave.name";
+#[cfg(target_arch = "wasm32")]
+const WEB_AUTOSAVE_PUZ_KEY: &str = "puzzlesolver3d.autosave.puz";
+
+/// Reference to the last opened, saved, or selected puzzle for startup restore on native builds.
+#[cfg(any(not(target_arch = "wasm32"), test))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LastPuzzleRef {
+    File(std::path::PathBuf),
+    Sample(String),
+}
+
+#[cfg(any(not(target_arch = "wasm32"), test))]
+impl LastPuzzleRef {
+    pub fn encode(&self) -> String {
+        match self {
+            Self::File(path) => format!("file:{}", path.to_string_lossy()),
+            Self::Sample(filename) => format!("sample:{filename}"),
+        }
+    }
+
+    pub fn decode(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        if let Some(path_str) = trimmed.strip_prefix("file:") {
+            let p = path_str.trim();
+            if !p.is_empty() {
+                return Some(Self::File(std::path::PathBuf::from(p)));
+            }
+        } else if let Some(sample_str) = trimmed.strip_prefix("sample:") {
+            let s = sample_str.trim();
+            if !s.is_empty() {
+                return Some(Self::Sample(s.to_string()));
+            }
+        }
+        None
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn display_name(&self) -> String {
+        match self {
+            Self::File(path) => path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.display().to_string()),
+            Self::Sample(filename) => filename.clone(),
+        }
+    }
+}
 
 #[cfg(not(target_arch = "wasm32"))]
-fn native_config_path() -> Option<std::path::PathBuf> {
+fn native_config_dir() -> Option<std::path::PathBuf> {
     use std::path::PathBuf;
 
     #[cfg(target_os = "windows")]
@@ -607,7 +767,7 @@ fn native_config_path() -> Option<std::path::PathBuf> {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))?;
-        Some(base.join("puzzlesolver-3d").join("preferences.ini"))
+        Some(base.join("puzzlesolver-3d"))
     }
 
     #[cfg(target_os = "macos")]
@@ -616,8 +776,7 @@ fn native_config_path() -> Option<std::path::PathBuf> {
         Some(
             home.join("Library")
                 .join("Application Support")
-                .join("puzzlesolver-3d")
-                .join("preferences.ini"),
+                .join("puzzlesolver-3d"),
         )
     }
 
@@ -627,8 +786,100 @@ fn native_config_path() -> Option<std::path::PathBuf> {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-        Some(base.join("puzzlesolver-3d").join("preferences.ini"))
+        Some(base.join("puzzlesolver-3d"))
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn native_config_path() -> Option<std::path::PathBuf> {
+    native_config_dir().map(|d| d.join("preferences.ini"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn native_last_puzzle_path() -> Option<std::path::PathBuf> {
+    native_config_dir().map(|d| d.join("last_puzzle.txt"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_last_puzzle_ref(last: &LastPuzzleRef) -> Result<(), String> {
+    let path = native_last_puzzle_path()
+        .ok_or_else(|| "Could not determine local configuration directory".to_string())?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create config directory: {e}"))?;
+    }
+    std::fs::write(&path, last.encode())
+        .map_err(|e| format!("Failed to write {}: {e}", path.display()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_last_puzzle_ref() -> Option<LastPuzzleRef> {
+    let path = native_last_puzzle_path()?;
+    let raw = std::fs::read_to_string(path).ok()?;
+    LastPuzzleRef::decode(&raw)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn clear_last_puzzle_ref() {
+    if let Some(path) = native_last_puzzle_path() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn web_local_storage() -> Option<web_sys::Storage> {
+    web_sys::window().and_then(|w| w.local_storage().ok().flatten())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn save_web_autosave(name: &str, puz_text: &str) -> Result<usize, String> {
+    let storage =
+        web_local_storage().ok_or_else(|| "Browser localStorage is unavailable".to_string())?;
+    storage
+        .set_item(WEB_AUTOSAVE_NAME_KEY, name)
+        .map_err(|e| format!("Failed to save puzzle name to localStorage: {e:?}"))?;
+    storage
+        .set_item(WEB_AUTOSAVE_PUZ_KEY, puz_text)
+        .map_err(|e| format!("Failed to save puzzle to localStorage (quota exceeded?): {e:?}"))?;
+    Ok(name.len() + puz_text.len())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn load_web_autosave() -> Option<(String, String)> {
+    let storage = web_local_storage()?;
+    let name = storage
+        .get_item(WEB_AUTOSAVE_NAME_KEY)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "untitled.puz".to_string());
+    let puz = storage.get_item(WEB_AUTOSAVE_PUZ_KEY).ok().flatten()?;
+    if puz.is_empty() {
+        return None;
+    }
+    Some((name, puz))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn clear_web_autosave() {
+    if let Some(storage) = web_local_storage() {
+        let _ = storage.remove_item(WEB_AUTOSAVE_NAME_KEY);
+        let _ = storage.remove_item(WEB_AUTOSAVE_PUZ_KEY);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn web_autosave_size_bytes() -> Option<usize> {
+    let storage = web_local_storage()?;
+    let puz = storage.get_item(WEB_AUTOSAVE_PUZ_KEY).ok().flatten()?;
+    if puz.is_empty() {
+        return None;
+    }
+    let name_len = storage
+        .get_item(WEB_AUTOSAVE_NAME_KEY)
+        .ok()
+        .flatten()
+        .map_or(0, |s| s.len());
+    Some(name_len + puz.len())
 }
 
 fn sanitize_f32(val: f32, default: f32, min: f32, max: f32) -> f32 {
@@ -692,6 +943,11 @@ mod tests {
     #[test]
     fn preferences_roundtrip_all_sections() {
         let mut prefs = AppPreferences::default();
+        prefs.appearance.ui_scale = 1.5;
+        prefs.appearance.theme = ThemeMode::Light;
+        prefs.appearance.load_last_puzzle = false;
+        prefs.appearance.web_autosave = false;
+
         prefs.solving.keep_easiest_solutions = 25;
         prefs.solving.keep_hardest_solutions = 75;
         prefs.solving.max_threads = 12;
@@ -716,17 +972,17 @@ mod tests {
 
         prefs.view.material = MaterialMode::Wood(2);
         prefs.view.wood_tint_amount = 0.35;
-        prefs.view.show_edges = true;
+        prefs.view.edges_amount = 0.72;
         prefs.view.solid_pieces = false;
         prefs.view.open_amount = 0.25;
         prefs.view.chamfer_amount = 0.08;
-        prefs.view.checkered = true;
+        prefs.view.checkered_amount = 0.45;
         prefs.view.shadow_amount = 0.65;
-        prefs.view.show_result_overlay = true;
-        prefs.view.exploded = 8.5;
+        prefs.view.opacity = 0.55;
 
         let encoded = prefs.to_ini_string();
         let decoded = AppPreferences::from_ini_str(&encoded);
+        assert_eq!(decoded.appearance, prefs.appearance);
         assert_eq!(decoded.solving, prefs.solving);
         assert_eq!(decoded.generating, prefs.generating);
         let mut gen_opts = GeneratorOptions {
@@ -741,19 +997,21 @@ mod tests {
         assert_eq!(gen_opts.max_non_notchable_voxels, MAX_NON_NOTCHABLE_VOXELS_LIMIT);
         assert_eq!(decoded.view.material, prefs.view.material);
         assert!((decoded.view.wood_tint_amount - prefs.view.wood_tint_amount).abs() < 1e-3);
-        assert_eq!(decoded.view.show_edges, prefs.view.show_edges);
+        assert!((decoded.view.edges_amount - prefs.view.edges_amount).abs() < 1e-3);
         assert_eq!(decoded.view.solid_pieces, prefs.view.solid_pieces);
         assert!((decoded.view.open_amount - prefs.view.open_amount).abs() < 1e-3);
         assert!((decoded.view.chamfer_amount - prefs.view.chamfer_amount).abs() < 1e-3);
-        assert_eq!(decoded.view.checkered, prefs.view.checkered);
+        assert!((decoded.view.checkered_amount - prefs.view.checkered_amount).abs() < 1e-3);
         assert!((decoded.view.shadow_amount - prefs.view.shadow_amount).abs() < 1e-3);
-        assert_eq!(decoded.view.show_result_overlay, prefs.view.show_result_overlay);
-        assert!((decoded.view.exploded - prefs.view.exploded).abs() < 1e-3);
+        assert!((decoded.view.opacity - prefs.view.opacity).abs() < 1e-3);
     }
 
     #[test]
     fn preferences_invalid_values_clamp_and_fallback() {
         let raw = "
+            [appearance]
+            ui_scale = 9.0
+            theme = unknown
             [solving]
             keep_easiest_solutions = 999999
             keep_hardest_solutions = not_a_number
@@ -770,10 +1028,19 @@ mod tests {
             [view]
             material = wood:UnknownWood
             wood_tint_amount = NaN
+            edges_amount = 3.0
+            checkered_amount = -0.5
+            opacity = NaN
             chamfer_amount = 9.0
-            exploded = -2.0
+            exploded = 5.0
+            show_result_overlay = true
         ";
         let prefs = AppPreferences::from_ini_str(raw);
+        assert_eq!(prefs.appearance.ui_scale, MAX_UI_SCALE);
+        assert_eq!(prefs.appearance.theme, ThemeMode::Auto);
+        let prefs_nan = AppPreferences::from_ini_str("[appearance]\nui_scale = NaN\ntheme = system\n");
+        assert_eq!(prefs_nan.appearance.ui_scale, DEFAULT_UI_SCALE);
+        assert_eq!(prefs_nan.appearance.theme, ThemeMode::Auto);
         assert_eq!(prefs.solving.keep_easiest_solutions, MAX_SOLUTION_LIMIT);
         assert_eq!(
             prefs.solving.keep_hardest_solutions,
@@ -796,7 +1063,29 @@ mod tests {
         );
         assert_eq!(prefs.view.material, MaterialMode::WoodPerPiece);
         assert_eq!(prefs.view.wood_tint_amount, 0.0);
+        assert_eq!(prefs.view.edges_amount, 1.0);
+        assert_eq!(prefs.view.checkered_amount, 0.0);
+        assert_eq!(prefs.view.opacity, 1.0);
         assert!((prefs.view.chamfer_amount - 0.16).abs() < 1e-6);
-        assert_eq!(prefs.view.exploded, 0.0);
+
+        let legacy = AppPreferences::from_ini_str(
+            "[view]\nshow_edges = true\ncheckered = true\n",
+        );
+        assert_eq!(legacy.view.edges_amount, 1.0);
+        assert!((legacy.view.checkered_amount - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn last_puzzle_ref_roundtrip() {
+        let file_ref = LastPuzzleRef::File(std::path::PathBuf::from("/tmp/my puzzle.puz"));
+        assert_eq!(LastPuzzleRef::decode(&file_ref.encode()), Some(file_ref));
+
+        let sample_ref = LastPuzzleRef::Sample("dnorty.puz".to_string());
+        assert_eq!(LastPuzzleRef::decode(&sample_ref.encode()), Some(sample_ref));
+
+        assert_eq!(LastPuzzleRef::decode(""), None);
+        assert_eq!(LastPuzzleRef::decode("file:"), None);
+        assert_eq!(LastPuzzleRef::decode("sample:   "), None);
+        assert_eq!(LastPuzzleRef::decode("unknown:foo"), None);
     }
 }

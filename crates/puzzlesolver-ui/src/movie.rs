@@ -886,15 +886,16 @@ impl MovieTimeline {
         let pad_x = 12.0;
         let usable_w = (content_w - pad_x * 2.0).max(40.0);
 
+        let pal = crate::theme::UiPalette::from_ui(ui);
         let (outer_rect, _) = ui.allocate_exact_size(Vec2::new(full_w, total_h), Sense::hover());
         let p = ui.painter_at(outer_rect);
 
         // Background
-        p.rect_filled(outer_rect, 4.0, Color32::from_rgb(20, 22, 28));
+        p.rect_filled(outer_rect, 4.0, pal.timeline_bg);
         p.rect_stroke(
             outer_rect,
             4.0,
-            Stroke::new(1.0, Color32::from_rgb(50, 54, 66)),
+            Stroke::new(1.0, pal.timeline_border),
             StrokeKind::Inside,
         );
 
@@ -931,11 +932,11 @@ impl MovieTimeline {
             Pos2::new(outer_rect.left(), step_track_rect.top()),
             Pos2::new(outer_rect.left() + label_w, step_track_rect.bottom()),
         );
-        let cam_color = Color32::from_rgb(80, 168, 255);
-        let step_color = Color32::from_rgb(242, 166, 73);
+        let cam_color = pal.cam_accent;
+        let step_color = pal.step_accent;
 
-        p.rect_filled(cam_hdr, 0.0, Color32::from_rgb(28, 32, 42));
-        p.rect_filled(step_hdr, 0.0, Color32::from_rgb(28, 32, 42));
+        p.rect_filled(cam_hdr, 0.0, pal.timeline_hdr_bg);
+        p.rect_filled(step_hdr, 0.0, pal.timeline_hdr_bg);
         p.rect_filled(
             Rect::from_min_max(cam_hdr.min, Pos2::new(cam_hdr.left() + 4.0, cam_hdr.bottom())),
             0.0,
@@ -956,27 +957,27 @@ impl MovieTimeline {
             egui::Align2::LEFT_CENTER,
             "Camera",
             font.clone(),
-            Color32::from_rgb(220, 228, 242),
+            pal.timeline_label,
         );
         p.text(
             Pos2::new(step_hdr.left() + 12.0, step_hdr.center().y),
             egui::Align2::LEFT_CENTER,
             "Disassembly",
             font,
-            Color32::from_rgb(220, 228, 242),
+            pal.timeline_label,
         );
         p.line_segment(
             [
                 Pos2::new(track_area.left(), outer_rect.top()),
                 Pos2::new(track_area.left(), outer_rect.bottom()),
             ],
-            Stroke::new(1.0, Color32::from_rgb(56, 62, 74)),
+            Stroke::new(1.0, pal.timeline_border),
         );
 
         let tp = ui.painter_at(track_area);
-        tp.rect_filled(ruler_rect, 0.0, Color32::from_rgb(28, 31, 39));
-        tp.rect_filled(cam_track_rect, 0.0, Color32::from_rgb(22, 25, 32));
-        tp.rect_filled(step_track_rect, 0.0, Color32::from_rgb(22, 25, 32));
+        tp.rect_filled(ruler_rect, 0.0, pal.timeline_ruler_bg);
+        tp.rect_filled(cam_track_rect, 0.0, pal.timeline_track_bg);
+        tp.rect_filled(step_track_rect, 0.0, pal.timeline_track_bg);
 
         let dur = self.duration.max(0.5);
         let time_to_x = |t: f32| -> f32 {
@@ -1010,14 +1011,14 @@ impl MovieTimeline {
                         Pos2::new(x, ruler_rect.top() + 10.0),
                         Pos2::new(x, ruler_rect.bottom()),
                     ],
-                    Stroke::new(1.0, Color32::from_rgb(95, 102, 118)),
+                    Stroke::new(1.0, pal.timeline_tick_major),
                 );
                 tp.line_segment(
                     [
                         Pos2::new(x, ruler_rect.bottom()),
                         Pos2::new(x, step_track_rect.bottom()),
                     ],
-                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 12)),
+                    Stroke::new(1.0, pal.timeline_grid_line),
                 );
                 tp.text(
                     Pos2::new(x + 3.0, ruler_rect.top() + 2.0),
@@ -1028,7 +1029,7 @@ impl MovieTimeline {
                         format!("{t_tick:.0}s")
                     },
                     small_font.clone(),
-                    Color32::from_rgb(175, 182, 198),
+                    pal.timeline_ruler_text,
                 );
             }
             let mx = time_to_x(t_tick + minor_step);
@@ -1038,7 +1039,7 @@ impl MovieTimeline {
                         Pos2::new(mx, ruler_rect.top() + 17.0),
                         Pos2::new(mx, ruler_rect.bottom()),
                     ],
-                    Stroke::new(1.0, Color32::from_rgb(65, 70, 82)),
+                    Stroke::new(1.0, pal.timeline_tick_minor),
                 );
             }
             t_tick += major_step;
@@ -1333,15 +1334,28 @@ impl MovieTimeline {
             tp.rect_filled(
                 seg,
                 3.0,
-                Color32::from_rgba_unmultiplied(80, 168, 255, if body_sel { 96 } else { 52 }),
+                Color32::from_rgba_unmultiplied(
+                    cam_color.r(),
+                    cam_color.g(),
+                    cam_color.b(),
+                    if body_sel { 96 } else { 52 },
+                ),
             );
             tp.rect_stroke(
                 seg,
                 3.0,
                 if body_sel {
-                    Stroke::new(2.0, Color32::YELLOW)
+                    Stroke::new(2.0, pal.timeline_selection_stroke)
                 } else {
-                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(80, 168, 255, 145))
+                    Stroke::new(
+                        1.0,
+                        Color32::from_rgba_unmultiplied(
+                            cam_color.r(),
+                            cam_color.g(),
+                            cam_color.b(),
+                            145,
+                        ),
+                    )
                 },
                 StrokeKind::Inside,
             );
@@ -1351,7 +1365,7 @@ impl MovieTimeline {
                     egui::Align2::CENTER_CENTER,
                     c.ease.short_label(),
                     small_font.clone(),
-                    Color32::from_rgb(185, 222, 255),
+                    pal.timeline_cam_text,
                 );
             }
             let joined_prev = i > 0
@@ -1368,6 +1382,7 @@ impl MovieTimeline {
                 if s_merged_sel { 7.5 } else { 5.8 },
                 cam_color,
                 s_merged_sel,
+                pal.timeline_selection_stroke,
             );
             if !joined_next {
                 draw_diamond(
@@ -1376,6 +1391,7 @@ impl MovieTimeline {
                     if e_sel { 7.5 } else { 5.8 },
                     cam_color,
                     e_sel,
+                    pal.timeline_selection_stroke,
                 );
             }
         }
@@ -1395,15 +1411,28 @@ impl MovieTimeline {
             tp.rect_filled(
                 seg,
                 3.0,
-                Color32::from_rgba_unmultiplied(242, 166, 73, if body_sel { 108 } else { 62 }),
+                Color32::from_rgba_unmultiplied(
+                    step_color.r(),
+                    step_color.g(),
+                    step_color.b(),
+                    if body_sel { 108 } else { 62 },
+                ),
             );
             tp.rect_stroke(
                 seg,
                 3.0,
                 if body_sel {
-                    Stroke::new(2.0, Color32::YELLOW)
+                    Stroke::new(2.0, pal.timeline_selection_stroke)
                 } else {
-                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(242, 166, 73, 165))
+                    Stroke::new(
+                        1.0,
+                        Color32::from_rgba_unmultiplied(
+                            step_color.r(),
+                            step_color.g(),
+                            step_color.b(),
+                            165,
+                        ),
+                    )
                 },
                 StrokeKind::Inside,
             );
@@ -1413,7 +1442,7 @@ impl MovieTimeline {
                     egui::Align2::CENTER_CENTER,
                     format!("{:.0} -> {:.0}", c.from_step, c.to_step),
                     small_font.clone(),
-                    Color32::from_rgb(255, 228, 185),
+                    pal.timeline_step_text,
                 );
             }
             draw_diamond(
@@ -1422,6 +1451,7 @@ impl MovieTimeline {
                 if s_sel { 7.5 } else { 5.8 },
                 step_color,
                 s_sel,
+                pal.timeline_selection_stroke,
             );
             draw_diamond(
                 &tp,
@@ -1429,6 +1459,7 @@ impl MovieTimeline {
                 if e_sel { 7.5 } else { 5.8 },
                 step_color,
                 e_sel,
+                pal.timeline_selection_stroke,
             );
         }
 
@@ -1458,7 +1489,14 @@ impl MovieTimeline {
     }
 }
 
-fn draw_diamond(painter: &egui::Painter, center: Pos2, r: f32, color: Color32, selected: bool) {
+fn draw_diamond(
+    painter: &egui::Painter,
+    center: Pos2,
+    r: f32,
+    color: Color32,
+    selected: bool,
+    selection_stroke: Color32,
+) {
     let pts = vec![
         Pos2::new(center.x, center.y - r),
         Pos2::new(center.x + r, center.y),
@@ -1466,7 +1504,7 @@ fn draw_diamond(painter: &egui::Painter, center: Pos2, r: f32, color: Color32, s
         Pos2::new(center.x - r, center.y),
     ];
     let stroke = if selected {
-        Stroke::new(2.0, Color32::YELLOW)
+        Stroke::new(2.0, selection_stroke)
     } else {
         Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 0, 0, 180))
     };
@@ -1474,13 +1512,14 @@ fn draw_diamond(painter: &egui::Painter, center: Pos2, r: f32, color: Color32, s
 }
 
 pub fn draw_easing_preview(ui: &mut egui::Ui, ease: EaseType, size: Vec2) {
+    let pal = crate::theme::UiPalette::from_ui(ui);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, 3.0, Color32::from_rgb(20, 22, 28));
+    p.rect_filled(rect, 3.0, pal.timeline_bg);
     p.rect_stroke(
         rect,
         3.0,
-        Stroke::new(1.0, Color32::from_rgb(56, 62, 74)),
+        Stroke::new(1.0, pal.timeline_border),
         StrokeKind::Inside,
     );
     let inner = rect.shrink(5.0);
@@ -1495,10 +1534,7 @@ pub fn draw_easing_preview(ui: &mut egui::Ui, ease: EaseType, size: Vec2) {
             )
         })
         .collect();
-    p.add(Shape::line(
-        pts,
-        Stroke::new(2.0, Color32::from_rgb(100, 195, 255)),
-    ));
+    p.add(Shape::line(pts, Stroke::new(2.0, pal.timeline_curve)));
 }
 
 pub fn format_timecode(secs: f32) -> String {

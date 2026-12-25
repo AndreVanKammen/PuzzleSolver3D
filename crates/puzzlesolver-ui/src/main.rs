@@ -11,6 +11,7 @@ mod preferences;
 mod renderer_3d;
 mod samples;
 mod solver_runner;
+mod theme;
 
 use app::PuzzleSolverApp;
 

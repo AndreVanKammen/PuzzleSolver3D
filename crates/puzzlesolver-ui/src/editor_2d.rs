@@ -359,8 +359,10 @@ impl EditorState {
         let (canvas_rect, response) =
             ui.allocate_exact_size(Vec2::new(avail_w, canvas_h), Sense::click_and_drag());
 
+        let pal = crate::theme::UiPalette::from_ui(ui);
+        let dark_mode = ui.visuals().dark_mode;
         let painter = ui.painter_at(canvas_rect);
-        painter.rect_filled(canvas_rect, 4.0, Color32::from_rgb(18, 19, 24));
+        painter.rect_filled(canvas_rect, 4.0, pal.editor_canvas_bg);
 
         let cell_size = ((canvas_rect.width() - 8.0) / grid.max.x as f32)
             .min((canvas_rect.height() - 8.0) / grid.max.y as f32)
@@ -450,7 +452,7 @@ impl EditorState {
                         .then_some(col)
                 });
                 let fill = if masked_out {
-                    Color32::BLACK
+                    pal.editor_masked_cell
                 } else if v != 0 {
                     let base = piece_color(v);
                     if self.checkered && ((self.z_layer + x + y) & 1) == 1 {
@@ -459,23 +461,27 @@ impl EditorState {
                         base
                     }
                 } else if let Some(hc) = hint_col {
-                    Color32::from_rgb(
-                        ((28u16 + hc.r() as u16) / 2) as u8,
-                        ((30u16 + hc.g() as u16) / 2) as u8,
-                        ((38u16 + hc.b() as u16) / 2) as u8,
-                    )
+                    crate::theme::blend_color(pal.editor_empty_cell, hc, 0.45)
                 } else if self.show_ghost {
                     let v1 = grid.get(x, y, self.z_layer + 1);
                     let v2 = grid.get(x, y, self.z_layer + 2);
                     if v1 != 0 {
-                        darken_color(piece_color(v1), 11)
+                        if dark_mode {
+                            darken_color(piece_color(v1), 11)
+                        } else {
+                            crate::theme::blend_color(pal.editor_empty_cell, piece_color(v1), 0.30)
+                        }
                     } else if v2 != 0 {
-                        darken_color(piece_color(v2), 18)
+                        if dark_mode {
+                            darken_color(piece_color(v2), 18)
+                        } else {
+                            crate::theme::blend_color(pal.editor_empty_cell, piece_color(v2), 0.16)
+                        }
                     } else {
-                        Color32::from_rgb(28, 30, 38)
+                        pal.editor_empty_cell
                     }
                 } else {
-                    Color32::from_rgb(28, 30, 38)
+                    pal.editor_empty_cell
                 };
 
                 painter.rect_filled(rect, 0.0, fill);
@@ -489,11 +495,11 @@ impl EditorState {
                     );
                 }
                 let border = if masked_out {
-                    Color32::from_rgb(24, 24, 28)
+                    pal.editor_masked_border
                 } else if v != 0 {
                     Color32::from_rgba_unmultiplied(0, 0, 0, 90)
                 } else {
-                    Color32::from_rgb(65, 70, 82)
+                    pal.editor_cell_border
                 };
                 painter.rect_stroke(
                     rect,
@@ -510,7 +516,7 @@ impl EditorState {
                             painter.rect_stroke(
                                 rect.shrink(1.0),
                                 0.0,
-                                Stroke::new(1.5, Color32::from_rgb(255, 230, 120)),
+                                Stroke::new(1.5, pal.editor_hover_stroke),
                                 StrokeKind::Inside,
                             );
                         }

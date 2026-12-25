@@ -8,7 +8,11 @@ use puzzlesolver_core::{
     GeneratorOptions, GeneratorSearchMode, GeneratorStats, GeneratorWorkloadWarning, Int3D, Puzzle,
     PuzzleSolution, RefineOptions, SavedCameraPose, VoxelGrid, MAX_PIECES, OUT_OF_PUZ_POS,
 };
-use puzzlesolver_io::{is_burrtools_bytes, parse_puz_bytes, serialize_puz_bytes};
+use puzzlesolver_io::{is_burrtools_bytes, parse_puz_bytes};
+#[cfg(not(target_arch = "wasm32"))]
+use puzzlesolver_io::serialize_puz_bytes;
+#[cfg(target_arch = "wasm32")]
+use puzzlesolver_io::{encode_cp1252, parse_puz_str, serialize_puz};
 use three_d::{vec3, InnerSpace};
 
 use crate::burrtools_dialog::{
@@ -33,10 +37,19 @@ use crate::movie_export::{
 use crate::movie_export::ActiveMovieExport;
 use crate::palette::{contrast_text, piece_color, CAGE_COLOR, CAGE_COLOR_ID};
 use crate::preferences::{
-    AppPreferences, GeneratingPreferences, SolvingPreferences, ViewPreferences,
-    MAX_EMPTY_VOXELS_LIMIT, MAX_EXPLODED_LIMIT, MAX_GEN_SAVED_LIMIT,
+    AppPreferences, AppearancePreferences, GeneratingPreferences, SolvingPreferences, ThemeMode,
+    ViewPreferences, MAX_EMPTY_VOXELS_LIMIT, MAX_EXPLODED_LIMIT, MAX_GEN_SAVED_LIMIT,
     MAX_NON_NOTCHABLE_VOXELS_LIMIT, MAX_NOTCHABLE_LIMIT, MAX_SAMPLE_ATTEMPTS_LIMIT,
     MAX_SHADOW_AMOUNT, MAX_SOLUTION_LIMIT, MAX_THREADS_LIMIT, MAX_VERIFY_MIN_LEVEL_LIMIT,
+    MAX_UI_SCALE, MIN_UI_SCALE,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::preferences::{
+    clear_last_puzzle_ref, load_last_puzzle_ref, save_last_puzzle_ref, LastPuzzleRef,
+};
+#[cfg(target_arch = "wasm32")]
+use crate::preferences::{
+    clear_web_autosave, load_web_autosave, save_web_autosave, web_autosave_size_bytes,
 };
 use crate::renderer_3d::{
     quat_from_yaw_pitch, show_3d_viewport, MaterialMode, OrbitCamera, RenderSceneData,
@@ -44,6 +57,7 @@ use crate::renderer_3d::{
 };
 use crate::samples::{SAMPLE_PUZZLES, WOOD_TEXTURES};
 use crate::solver_runner::SolverRunner;
+use crate::theme::{configure_egui_styles, UiPalette};
 
 const MAX_UNDO_STEPS: usize = 100;
 
@@ -113,17 +127,34 @@ const INFO_VIEW_OPEN: &str =
     "Add a small visual gap between adjacent voxels to make block seams easier to read.";
 const INFO_VIEW_CHAMFER: &str =
     "Bevel voxel edges to catch specular highlights and give pieces a realistic wooden block look.";
-const INFO_VIEW_EDGES: &str = "Draw crisp wireframe outlines along piece edges.";
+const INFO_VIEW_EDGES: &str =
+    "Edge outline intensity (0%–100%). Increase to draw sharper outlines along piece edges.";
 const INFO_VIEW_SOLID: &str =
     "Render pieces as continuous merged solids instead of individual separated unit cubes.";
 const INFO_VIEW_CHECKERED: &str =
-    "Alternate subtle light/dark shading across adjacent grid cells to help count voxel dimensions.";
+    "Checkerboard voxel contrast (0%–100%). Alternate shading across adjacent cells to help count dimensions.";
+const INFO_VIEW_OPACITY: &str =
+    "Control piece transparency (0%–100%). Lower opacity to see internal notches, cavities, and hidden pieces inside the puzzle.";
 const INFO_VIEW_SHADOWS: &str =
     "Render soft directional shadows and ambient occlusion between voxels.";
 const INFO_VIEW_TARGET: &str =
     "Display a translucent wireframe overlay of the Result target shape in the 3D viewport.";
 const INFO_VIEW_CAGE: &str =
     "Toggle the immovable cage between solid and wireframe ghost so you can inspect pieces inside it.";
+
+const INFO_APPEARANCE_THEME: &str =
+    "Choose Dark, Light, or Auto to automatically match your operating system or browser theme.";
+const INFO_APPEARANCE_SCALE: &str =
+    "Scale all text, buttons, and panels up or down. Useful on high-DPI screens. The 3D view always renders at full native resolution.";
+#[cfg(not(target_arch = "wasm32"))]
+const INFO_APPEARANCE_LOAD_LAST: &str =
+    "Automatically reopen the last puzzle file or sample you worked on instead of the default Dnorty example.";
+#[cfg(target_arch = "wasm32")]
+const INFO_APPEARANCE_LOAD_LAST: &str =
+    "Automatically restore the puzzle saved in browser storage on startup instead of the default Dnorty example.";
+#[cfg(target_arch = "wasm32")]
+const INFO_APPEARANCE_WEB_AUTOSAVE: &str =
+    "Automatically save your current puzzle, solutions, and generator progress in browser localStorage so reloading the page does not lose your work. Disabling this clears the saved copy.";
 
 const INFO_PIECE_NAME: &str =
     "Optional label for this piece (for example \"Key rod\" or \"Top bar\"). Preserved in .puz and BurrTools files.";
@@ -219,6 +250,7 @@ enum ResultEditTarget {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PrefsTab {
+    Appearance,
     Solving,
     Generating,
     View,
@@ -283,6 +315,7 @@ pub struct PuzzleSolverApp {
     show_about_window: bool,
     show_resize_window: bool,
     show_preferences: bool,
+    show_view_panel: bool,
     prefs: AppPreferences,
     prefs_draft: AppPreferences,
     prefs_tab: PrefsTab,
@@ -308,22 +341,38 @@ pub struct PuzzleSolverApp {
     files: FileDialogBridge,
     last_mode_for_cam: AppMode,
     last_cam_grid_max: Int3D,
+    last_dark_mode: bool,
+
+    // Web localStorage autosave tracking
+    #[cfg(target_arch = "wasm32")]
+    web_autosave_dirty: bool,
+    #[cfg(target_arch = "wasm32")]
+    web_autosave_immediate: bool,
+    #[cfg(target_arch = "wasm32")]
+    web_autosave_last_change: f64,
+    #[cfg(target_arch = "wasm32")]
+    web_autosave_last_save: f64,
+    #[cfg(target_arch = "wasm32")]
+    web_autosave_last_fp: u64,
+    #[cfg(target_arch = "wasm32")]
+    web_autosave_last_fp_check: f64,
+    #[cfg(target_arch = "wasm32")]
+    web_autosave_quota_warned: bool,
+    #[cfg(target_arch = "wasm32")]
+    web_autosave_cached_bytes: Option<usize>,
 }
 
 impl PuzzleSolverApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        // Prevent buttons and swatches from expanding/shifting on hover.
-        cc.egui_ctx.all_styles_mut(|style| {
-            style.visuals.widgets.noninteractive.expansion = 0.0;
-            style.visuals.widgets.inactive.expansion = 0.0;
-            style.visuals.widgets.hovered.expansion = 0.0;
-            style.visuals.widgets.active.expansion = 0.0;
-            style.visuals.widgets.open.expansion = 0.0;
-        });
+        configure_egui_styles(&cc.egui_ctx);
 
         let icons = AppIcons::load(&cc.egui_ctx);
         let renderer = cc.gl.as_ref().map(SharedRenderer::new);
         let prefs = AppPreferences::load();
+        cc.egui_ctx.set_theme(prefs.appearance.theme.to_egui());
+        cc.egui_ctx
+            .set_zoom_factor(prefs.appearance.ui_scale.clamp(MIN_UI_SCALE, MAX_UI_SCALE));
+        let last_dark_mode = cc.egui_ctx.theme() == egui::Theme::Dark;
         let mut gen_options = GeneratorOptions::default();
         prefs.generating.apply_to(&mut gen_options);
         let mut render_options = VoxelRenderOptions::default();
@@ -380,9 +429,10 @@ impl PuzzleSolverApp {
             show_about_window: false,
             show_resize_window: false,
             show_preferences: false,
+            show_view_panel: true,
             prefs_draft: prefs.clone(),
             prefs,
-            prefs_tab: PrefsTab::Solving,
+            prefs_tab: PrefsTab::Appearance,
             resize_draft: [6, 6, 6],
             info_draft: String::new(),
             mobile_design_submode: false,
@@ -399,13 +449,234 @@ impl PuzzleSolverApp {
             burrtools_export_dialog: None,
             last_mode_for_cam: AppMode::Pieces,
             last_cam_grid_max: Int3D::ZERO,
+            last_dark_mode,
+            #[cfg(target_arch = "wasm32")]
+            web_autosave_dirty: false,
+            #[cfg(target_arch = "wasm32")]
+            web_autosave_immediate: false,
+            #[cfg(target_arch = "wasm32")]
+            web_autosave_last_change: 0.0,
+            #[cfg(target_arch = "wasm32")]
+            web_autosave_last_save: 0.0,
+            #[cfg(target_arch = "wasm32")]
+            web_autosave_last_fp: 0,
+            #[cfg(target_arch = "wasm32")]
+            web_autosave_last_fp_check: 0.0,
+            #[cfg(target_arch = "wasm32")]
+            web_autosave_quota_warned: false,
+            #[cfg(target_arch = "wasm32")]
+            web_autosave_cached_bytes: web_autosave_size_bytes(),
         };
 
-        // Load Dnorty burr on startup so the 3D viewport immediately showcases a classic puzzle.
-        if let Some(sample) = SAMPLE_PUZZLES.iter().find(|s| s.filename == "dnorty.puz") {
-            app.load_puz_bytes(sample.filename.to_string(), None, sample.bytes);
+        let mut restored = false;
+        #[allow(unused_mut)]
+        let mut fallback_note: Option<String> = None;
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if app.prefs.appearance.load_last_puzzle {
+            if let Some(last) = load_last_puzzle_ref() {
+                match last {
+                    LastPuzzleRef::File(path) => {
+                        let fname = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| path.display().to_string());
+                        match std::fs::read(&path) {
+                            Ok(bytes) => match parse_puz_bytes(&bytes) {
+                                Ok(puz) => {
+                                    app.apply_loaded_puzzle(fname, Some(path), puz);
+                                    restored = true;
+                                }
+                                Err(err) => {
+                                    fallback_note = Some(format!(
+                                        "Could not parse last puzzle ({fname}: {err}); loaded default example"
+                                    ));
+                                }
+                            },
+                            Err(_) => {
+                                fallback_note = Some(format!(
+                                    "Could not reopen last puzzle ({fname}); loaded default example"
+                                ));
+                            }
+                        }
+                    }
+                    LastPuzzleRef::Sample(fname) => {
+                        if let Some(sample) = SAMPLE_PUZZLES.iter().find(|s| s.filename == fname) {
+                            app.load_puz_bytes(sample.filename.to_string(), None, sample.bytes);
+                            restored = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        if app.prefs.appearance.load_last_puzzle && app.prefs.appearance.web_autosave {
+            if let Some((name, puz_text)) = load_web_autosave() {
+                match parse_puz_str(&puz_text) {
+                    Ok(puz) => {
+                        app.apply_loaded_puzzle(name.clone(), None, puz);
+                        app.status_message = format!("Restored {name} from browser storage");
+                        restored = true;
+                    }
+                    Err(err) => {
+                        fallback_note = Some(format!(
+                            "Could not restore autosaved puzzle ({name}: {err}); loaded default example"
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Fall back to Dnorty burr on startup so the 3D viewport immediately showcases a classic puzzle.
+        if !restored {
+            if let Some(sample) = SAMPLE_PUZZLES.iter().find(|s| s.filename == "dnorty.puz") {
+                app.load_puz_bytes(sample.filename.to_string(), None, sample.bytes);
+            }
+            if let Some(note) = fallback_note {
+                app.status_message = note;
+            }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            app.web_autosave_last_fp = app.autosave_fingerprint();
+            app.web_autosave_dirty = false;
+            app.web_autosave_immediate = false;
         }
         app
+    }
+
+    fn apply_appearance(&self, ctx: &egui::Context, appearance: &AppearancePreferences) {
+        ctx.set_theme(appearance.theme.to_egui());
+        ctx.set_zoom_factor(appearance.ui_scale.clamp(MIN_UI_SCALE, MAX_UI_SCALE));
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn mark_web_autosave_dirty(&mut self, immediate: bool) {
+        self.web_autosave_dirty = true;
+        if immediate {
+            self.web_autosave_immediate = true;
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn mark_web_autosave_dirty(&mut self, _immediate: bool) {}
+
+    #[cfg(target_arch = "wasm32")]
+    fn reset_web_autosave_warning(&mut self) {
+        self.web_autosave_quota_warned = false;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn reset_web_autosave_warning(&mut self) {}
+
+    #[cfg(target_arch = "wasm32")]
+    fn autosave_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.puzzle_name.hash(&mut h);
+        self.puzzle.pieces.len().hash(&mut h);
+        for p in &self.puzzle.pieces {
+            p.max.x.hash(&mut h);
+            p.max.y.hash(&mut h);
+            p.max.z.hash(&mut h);
+            p.data.hash(&mut h);
+        }
+        self.puzzle.piece_names.hash(&mut h);
+        self.puzzle.piece_groups.hash(&mut h);
+        self.puzzle.piece_weights.hash(&mut h);
+        self.puzzle.result.max.x.hash(&mut h);
+        self.puzzle.result.max.y.hash(&mut h);
+        self.puzzle.result.max.z.hash(&mut h);
+        self.puzzle.result.data.hash(&mut h);
+        self.puzzle.edge_edited.hash(&mut h);
+        self.puzzle.edge.data.hash(&mut h);
+        self.puzzle.cage.data.hash(&mut h);
+        self.puzzle.placement_volumes.len().hash(&mut h);
+        for pv in &self.puzzle.placement_volumes {
+            pv.data.hash(&mut h);
+        }
+        self.puzzle.solutions.len().hash(&mut h);
+        self.puzzle.generated_solutions.len().hash(&mut h);
+        self.puzzle.solve_analyzed.hash(&mut h);
+        self.puzzle.solve_finished.hash(&mut h);
+        self.puzzle.stats.solutions_assembled.hash(&mut h);
+        self.puzzle.stats.solutions_disassembled.hash(&mut h);
+        self.gen_stats.checked.hash(&mut h);
+        self.gen_stats.progress.hash(&mut h);
+        self.puzzle.info.len().hash(&mut h);
+        self.puzzle.info_popup.hash(&mut h);
+        self.puzzle.options.save_solutions.hash(&mut h);
+        self.puzzle.options.disassemble.hash(&mut h);
+        self.puzzle.options.allow_doubles.hash(&mut h);
+        self.undo_stack.len().hash(&mut h);
+        self.redo_stack.len().hash(&mut h);
+        self.movie.camera_clips.len().hash(&mut h);
+        self.movie.step_clips.len().hash(&mut h);
+        self.movie.duration.to_bits().hash(&mut h);
+        h.finish()
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn flush_web_autosave(&mut self, now: f64) -> Result<(), String> {
+        if !self.prefs.appearance.web_autosave {
+            return Ok(());
+        }
+        let text = self.serialize_current_puzzle_string();
+        match save_web_autosave(&self.puzzle_name, &text) {
+            Ok(bytes) => {
+                self.web_autosave_cached_bytes = Some(bytes);
+                self.web_autosave_dirty = false;
+                self.web_autosave_immediate = false;
+                self.web_autosave_last_save = now;
+                self.web_autosave_last_fp = self.autosave_fingerprint();
+                Ok(())
+            }
+            Err(err) => {
+                self.web_autosave_dirty = false;
+                self.web_autosave_immediate = false;
+                self.web_autosave_last_save = now;
+                if !self.web_autosave_quota_warned {
+                    self.web_autosave_quota_warned = true;
+                    self.status_message = format!("Web autosave failed: {err}");
+                }
+                Err(err)
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn tick_web_autosave(&mut self, ctx: &egui::Context) {
+        if !self.prefs.appearance.web_autosave {
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        if !self.web_autosave_dirty && now - self.web_autosave_last_fp_check >= 1.0 {
+            self.web_autosave_last_fp_check = now;
+            let fp = self.autosave_fingerprint();
+            if fp != self.web_autosave_last_fp {
+                self.web_autosave_last_fp = fp;
+                self.web_autosave_dirty = true;
+                self.web_autosave_last_change = now;
+            }
+        }
+        if !self.web_autosave_dirty {
+            return;
+        }
+        let active_run = self.solver_runner.as_ref().is_some_and(|r| r.is_running())
+            || self.gen_runner.as_ref().is_some_and(|r| r.is_running())
+            || self.refine_runner.as_ref().is_some_and(|r| r.is_running());
+        let should_flush = if self.web_autosave_immediate {
+            true
+        } else if active_run {
+            now - self.web_autosave_last_save >= 15.0
+        } else {
+            now - self.web_autosave_last_change >= 1.5
+        };
+        if should_flush {
+            let _ = self.flush_web_autosave(now);
+        }
     }
 
     fn save_puzzle(&mut self, ctx: &egui::Context) {
@@ -434,7 +705,8 @@ impl PuzzleSolverApp {
         }
     }
 
-    fn serialize_current_puzzle_bytes(&mut self) -> Vec<u8> {
+    #[cfg(target_arch = "wasm32")]
+    fn serialize_current_puzzle_string(&mut self) -> String {
         self.flush_movie_into_puzzle();
         self.puzzle.generator_options = Some(self.gen_options.clone());
         let has_gen_activity = !self.puzzle.generated_solutions.is_empty()
@@ -443,7 +715,26 @@ impl PuzzleSolverApp {
             || self.puzzle.generator_stats.is_some()
             || self.puzzle.generator_state.is_some();
         self.puzzle.generator_stats = has_gen_activity.then(|| self.gen_stats.clone());
-        serialize_puz_bytes(&self.puzzle)
+        serialize_puz(&self.puzzle)
+    }
+
+    fn serialize_current_puzzle_bytes(&mut self) -> Vec<u8> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            encode_cp1252(&self.serialize_current_puzzle_string())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.flush_movie_into_puzzle();
+            self.puzzle.generator_options = Some(self.gen_options.clone());
+            let has_gen_activity = !self.puzzle.generated_solutions.is_empty()
+                || self.gen_stats.checked > 0
+                || self.gen_stats.progress > 0
+                || self.puzzle.generator_stats.is_some()
+                || self.puzzle.generator_state.is_some();
+            self.puzzle.generator_stats = has_gen_activity.then(|| self.gen_stats.clone());
+            serialize_puz_bytes(&self.puzzle)
+        }
     }
 
     fn open_burrtools_import_dialog(&mut self, name: String, bytes: &[u8]) {
@@ -504,7 +795,7 @@ impl PuzzleSolverApp {
         self.movie.clear();
         self.render_options.piece_visible = [true; MAX_PIECES];
         self.render_options.show_cage = true;
-        self.render_options.exploded = self.prefs.view.exploded;
+        self.render_options.exploded = 0.0;
         self.info_draft = self.puzzle.info.join("\n");
         if self.puzzle.info_popup && !self.puzzle.info.is_empty() {
             self.show_info_window = true;
@@ -605,8 +896,10 @@ impl PuzzleSolverApp {
         self.mode = AppMode::Pieces;
         self.render_options.piece_visible = [true; MAX_PIECES];
         self.render_options.show_cage = true;
-        self.render_options.exploded = self.prefs.view.exploded;
+        self.render_options.exploded = 0.0;
         self.camera.reset_for_grid(&self.puzzle.result);
+        self.reset_web_autosave_warning();
+        self.mark_web_autosave_dirty(true);
         self.status_message = "Created new puzzle".to_string();
     }
 
@@ -627,6 +920,7 @@ impl PuzzleSolverApp {
         self.play_progress = 0.0;
         self.is_playing = false;
         self.movie.clear();
+        self.mark_web_autosave_dirty(true);
         self.status_message = "Cleared solver results".to_string();
     }
 
@@ -683,11 +977,21 @@ impl PuzzleSolverApp {
         // File dialogs
         for ev in self.files.poll() {
             match ev {
-                FileEvent::Opened { name, path, bytes } => self.load_puz_bytes(name, path, &bytes),
+                FileEvent::Opened { name, path, bytes } => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if let Some(ref p) = path {
+                        let _ = save_last_puzzle_ref(&LastPuzzleRef::File(p.clone()));
+                    }
+                    self.load_puz_bytes(name, path, &bytes);
+                    self.reset_web_autosave_warning();
+                    self.mark_web_autosave_dirty(true);
+                }
                 FileEvent::Saved { name, path } => {
                     self.puzzle_name = name.clone();
-                    if path.is_some() {
-                        self.puzzle_path = path;
+                    if let Some(p) = path {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let _ = save_last_puzzle_ref(&LastPuzzleRef::File(p.clone()));
+                        self.puzzle_path = Some(p);
                     }
                     self.status_message = format!("Saved {name}");
                 }
@@ -723,6 +1027,9 @@ impl PuzzleSolverApp {
                     if looks_bt_name || is_burrtools_bytes(&bytes) {
                         self.open_burrtools_import_dialog(name, &bytes);
                     } else {
+                        if let Some(ref p) = path {
+                            let _ = save_last_puzzle_ref(&LastPuzzleRef::File(p.clone()));
+                        }
                         self.load_puz_bytes(name, path, &bytes);
                     }
                 }
@@ -804,6 +1111,7 @@ impl PuzzleSolverApp {
         }
         if solver_done {
             self.solver_runner = None;
+            self.mark_web_autosave_dirty(true);
         }
 
         // Background burr generator updates
@@ -866,6 +1174,7 @@ impl PuzzleSolverApp {
         }
         if gen_done {
             self.gen_runner = None;
+            self.mark_web_autosave_dirty(true);
         }
 
         // Background uniqueness check / critical-path refinement updates
@@ -898,6 +1207,7 @@ impl PuzzleSolverApp {
         }
         if refine_done {
             self.refine_runner = None;
+            self.mark_web_autosave_dirty(true);
         }
     }
 
@@ -1162,12 +1472,13 @@ impl PuzzleSolverApp {
             {
                 let can_del = self.movie.camera_clips.len() > 1;
                 let (min_s, max_e) = self.movie.camera_clip_bounds(i);
+                let pal = UiPalette::from_ui(ui);
                 let role = match sel {
                     MovieSelection::CameraStart(_) => format!("Camera clip #{} (Start)", i + 1),
                     MovieSelection::CameraEnd(_) => format!("Camera clip #{} (End)", i + 1),
                     _ => format!("Camera clip #{}", i + 1),
                 };
-                ui.colored_label(Color32::from_rgb(80, 168, 255), role);
+                ui.colored_label(pal.cam_accent, role);
                 if matches!(sel, MovieSelection::CameraStart(_) | MovieSelection::CameraEnd(_)) {
                     ui.weak("Orbit/zoom the 3D view to update this camera point.");
                 }
@@ -1259,12 +1570,13 @@ impl PuzzleSolverApp {
             {
                 let can_del = self.movie.step_clips.len() > 1;
                 let (min_s, max_e) = self.movie.step_clip_bounds(i);
+                let pal = UiPalette::from_ui(ui);
                 let role = match sel {
                     MovieSelection::StepStart(_) => format!("Disassembly #{} (Start)", i + 1),
                     MovieSelection::StepEnd(_) => format!("Disassembly #{} (End)", i + 1),
                     _ => format!("Disassembly #{}", i + 1),
                 };
-                ui.colored_label(Color32::from_rgb(242, 166, 73), role);
+                ui.colored_label(pal.step_accent, role);
                 let c = &mut self.movie.step_clips[i];
                 let mut changed_bounds = false;
                 ui.horizontal(|ui| {
@@ -1489,15 +1801,16 @@ impl PuzzleSolverApp {
                         self.movie_export_settings.fps, self.movie.duration, frames
                     ));
 
+                    let pal = UiPalette::from_ui(ui);
                     #[cfg(target_arch = "wasm32")]
                     ui.colored_label(
-                        Color32::from_rgb(245, 190, 90),
+                        pal.warn_text,
                         "Movie export is available in the native desktop build.",
                     );
                     #[cfg(not(target_arch = "wasm32"))]
                     if self.movie_export_settings.format.uses_ffmpeg() && !has_ffmpeg {
                         ui.colored_label(
-                            Color32::from_rgb(245, 190, 90),
+                            pal.warn_text,
                             "ffmpeg was not found on PATH. Choose PNG Sequence or install ffmpeg.",
                         );
                     }
@@ -1532,12 +1845,13 @@ impl PuzzleSolverApp {
                     ui.add_space(6.0);
                     let can_export = !self.puzzle.solutions.is_empty()
                         && (!self.movie_export_settings.format.uses_ffmpeg() || has_ffmpeg);
+                    let pal = UiPalette::from_ui(ui);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         let start_btn = egui::Button::new(
-                            RichText::new("Start Export…").color(Color32::WHITE),
+                            RichText::new("Start Export…").color(pal.accent_fg),
                         )
-                        .fill(Color32::from_rgb(24, 108, 152))
+                        .fill(pal.accent_bg)
                         .min_size(Vec2::new(104.0, 28.0));
                         if ui
                             .add_enabled(can_export, start_btn)
@@ -1586,11 +1900,12 @@ impl PuzzleSolverApp {
                 }
 
                 if let Some((ref msg, ok)) = self.movie_export_status {
+                    let pal = UiPalette::from_ui(ui);
                     ui.add_space(4.0);
                     let col = if ok {
-                        Color32::from_rgb(120, 220, 140)
+                        pal.success_text
                     } else {
-                        Color32::from_rgb(245, 130, 110)
+                        pal.error_text
                     };
                     ui.colored_label(col, msg);
                 }
@@ -2020,6 +2335,7 @@ impl PuzzleSolverApp {
             hover_layer,
             hover_is_erase,
             piece_grid,
+            light_background: !self.last_dark_mode,
             options: opts,
         }
     }
@@ -2048,6 +2364,7 @@ impl PuzzleSolverApp {
         }
         self.undo_stack.push(snap);
         self.redo_stack.clear();
+        self.mark_web_autosave_dirty(false);
     }
 
     fn commit_editor_undo(&mut self, slot: UndoSlot) {
@@ -2159,6 +2476,7 @@ impl PuzzleSolverApp {
             let current = self.capture_snapshot();
             self.redo_stack.push(current);
             self.restore_snapshot(prev);
+            self.mark_web_autosave_dirty(false);
             self.status_message = format!("Undo ({} remaining)", self.undo_stack.len());
         }
     }
@@ -2173,6 +2491,7 @@ impl PuzzleSolverApp {
             let current = self.capture_snapshot();
             self.undo_stack.push(current);
             self.restore_snapshot(next);
+            self.mark_web_autosave_dirty(false);
             self.status_message = format!("Redo ({} remaining)", self.redo_stack.len());
         }
     }
@@ -2211,11 +2530,17 @@ impl PuzzleSolverApp {
                     ui.menu_button("Samples", |ui| {
                         for sample in SAMPLE_PUZZLES {
                             if ui.button(sample.name).clicked() {
+                                #[cfg(not(target_arch = "wasm32"))]
+                                let _ = save_last_puzzle_ref(&LastPuzzleRef::Sample(
+                                    sample.filename.to_string(),
+                                ));
                                 self.load_puz_bytes(
                                     sample.filename.to_string(),
                                     None,
                                     sample.bytes,
                                 );
+                                self.reset_web_autosave_warning();
+                                self.mark_web_autosave_dirty(true);
                                 ui.close();
                             }
                         }
@@ -2260,6 +2585,7 @@ impl PuzzleSolverApp {
                     ui.selectable_value(&mut self.mode, AppMode::Solutions, "Solutions");
                     ui.selectable_value(&mut self.mode, AppMode::Movie, "Movie");
                     ui.separator();
+                    ui.checkbox(&mut self.show_view_panel, "View Settings Panel");
                     if ui.button("Reset Camera").clicked() {
                         let scene = self.build_scene();
                         self.camera.reset_for_grid(&scene.grid);
@@ -2521,21 +2847,18 @@ impl PuzzleSolverApp {
                             let (rect, resp) =
                                 ui.allocate_exact_size(Vec2::new(cell_w, cell_h), Sense::click());
 
+                            let pal = UiPalette::from_ui(ui);
                             let p = ui.painter();
                             p.rect_filled(rect, 3.0, color);
                             if resp.hovered() && !selected {
-                                p.rect_filled(
-                                    rect,
-                                    3.0,
-                                    Color32::from_rgba_unmultiplied(255, 255, 255, 28),
-                                );
+                                p.rect_filled(rect, 3.0, pal.swatch_hover_overlay);
                             }
                             let stroke = if selected {
-                                Stroke::new(2.0, Color32::YELLOW)
+                                Stroke::new(2.0, pal.swatch_selected_stroke)
                             } else if resp.hovered() {
-                                Stroke::new(1.5, Color32::from_rgb(225, 230, 240))
+                                Stroke::new(1.5, pal.swatch_hover_stroke)
                             } else {
-                                Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 0, 0, 140))
+                                Stroke::new(1.0, pal.swatch_idle_stroke)
                             };
                             p.rect_stroke(rect, 3.0, stroke, StrokeKind::Inside);
 
@@ -2903,21 +3226,18 @@ impl PuzzleSolverApp {
                                 let (rect, resp) = ui
                                     .allocate_exact_size(Vec2::new(cell_w, cell_h), Sense::click());
 
+                                let pal = UiPalette::from_ui(ui);
                                 let p = ui.painter();
                                 p.rect_filled(rect, 3.0, color);
                                 if resp.hovered() && !selected {
-                                    p.rect_filled(
-                                        rect,
-                                        3.0,
-                                        Color32::from_rgba_unmultiplied(255, 255, 255, 28),
-                                    );
+                                    p.rect_filled(rect, 3.0, pal.swatch_hover_overlay);
                                 }
                                 let stroke = if selected {
-                                    Stroke::new(2.0, Color32::YELLOW)
+                                    Stroke::new(2.0, pal.swatch_selected_stroke)
                                 } else if resp.hovered() {
-                                    Stroke::new(1.5, Color32::from_rgb(225, 230, 240))
+                                    Stroke::new(1.5, pal.swatch_hover_stroke)
                                 } else {
-                                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 0, 0, 140))
+                                    Stroke::new(1.0, pal.swatch_idle_stroke)
                                 };
                                 p.rect_stroke(rect, 3.0, stroke, StrokeKind::Inside);
 
@@ -3277,14 +3597,15 @@ impl PuzzleSolverApp {
         }
 
         if let Some(ref err) = self.solve_error {
+            let pal = UiPalette::from_ui(ui);
             ui.add_space(4.0);
             egui::Frame::NONE
-                .fill(Color32::from_rgb(72, 28, 30))
-                .stroke(Stroke::new(1.0, Color32::from_rgb(190, 76, 76)))
+                .fill(pal.banner_error.fill)
+                .stroke(Stroke::new(1.0, pal.banner_error.stroke))
                 .corner_radius(4.0)
                 .inner_margin(egui::Margin::same(8))
                 .show(ui, |ui| {
-                    ui.colored_label(Color32::from_rgb(255, 198, 198), format!("Error: {err}"));
+                    ui.colored_label(pal.banner_error.text, format!("Error: {err}"));
                 });
         } else if self.solve_finished_empty && !running {
             ui.add_space(4.0);
@@ -3333,13 +3654,14 @@ impl PuzzleSolverApp {
             } else {
                 "Finished with 0 solutions.".to_string()
             };
+            let pal = UiPalette::from_ui(ui);
             egui::Frame::NONE
-                .fill(Color32::from_rgb(64, 52, 24))
-                .stroke(Stroke::new(1.0, Color32::from_rgb(194, 152, 62)))
+                .fill(pal.banner_warn.fill)
+                .stroke(Stroke::new(1.0, pal.banner_warn.stroke))
                 .corner_radius(4.0)
                 .inner_margin(egui::Margin::same(8))
                 .show(ui, |ui| {
-                    ui.colored_label(Color32::from_rgb(255, 228, 168), hint);
+                    ui.colored_label(pal.banner_warn.text, hint);
                 });
         }
 
@@ -3452,12 +3774,9 @@ impl PuzzleSolverApp {
                     if let Some(t) = tip {
                         resp.on_hover_text(*t);
                     }
+                    let pal = UiPalette::from_ui(ui);
                     if idx % 2 == 1 {
-                        ui.painter().rect_filled(
-                            rect,
-                            3.0,
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 10),
-                        );
+                        ui.painter().rect_filled(rect, 3.0, pal.subtle_stripe);
                     }
                     let p = ui.painter();
                     let font = egui::TextStyle::Body.resolve(ui.style());
@@ -3466,12 +3785,12 @@ impl PuzzleSolverApp {
                         egui::Align2::LEFT_CENTER,
                         *label,
                         font.clone(),
-                        Color32::from_rgb(198, 204, 216),
+                        pal.text_secondary,
                     );
                     let val_fg = if *bold {
-                        Color32::WHITE
+                        pal.text_primary
                     } else {
-                        Color32::from_rgb(228, 232, 240)
+                        pal.list_row_text
                     };
                     p.text(
                         egui::Pos2::new(rect.right() - 8.0, rect.center().y),
@@ -3622,14 +3941,15 @@ impl PuzzleSolverApp {
                 }
             });
             ui.add_space(4.0);
+            let pal = UiPalette::from_ui(ui);
             egui::Frame::NONE
-                .fill(Color32::from_rgb(24, 52, 68))
-                .stroke(Stroke::new(1.0, Color32::from_rgb(66, 146, 186)))
+                .fill(pal.banner_info.fill)
+                .stroke(Stroke::new(1.0, pal.banner_info.stroke))
                 .corner_radius(4.0)
                 .inner_margin(egui::Margin::same(6))
                 .show(ui, |ui| {
                     ui.colored_label(
-                        Color32::from_rgb(198, 232, 248),
+                        pal.banner_info.text,
                         format!(
                             "Paused at {:.1}% — click Continue to resume, or File → Save to keep progress in the .puz file.",
                             self.gen_stats.progress as f32 / 1000.0
@@ -3687,19 +4007,20 @@ impl PuzzleSolverApp {
             ui.add_space(4.0);
             let mut action_hill_climb = false;
             let mut action_dismiss = false;
+            let pal = UiPalette::from_ui(ui);
             egui::Frame::NONE
-                .fill(Color32::from_rgb(64, 52, 24))
-                .stroke(Stroke::new(1.0, Color32::from_rgb(194, 152, 62)))
+                .fill(pal.banner_warn.fill)
+                .stroke(Stroke::new(1.0, pal.banner_warn.stroke))
                 .corner_radius(4.0)
                 .inner_margin(egui::Margin::same(8))
                 .show(ui, |ui| {
                     ui.label(
                         RichText::new(format!("Warning: {}", warn.title))
                             .strong()
-                            .color(Color32::from_rgb(255, 228, 160)),
+                            .color(pal.banner_warn.text),
                     );
                     ui.add_space(3.0);
-                    ui.colored_label(Color32::from_rgb(255, 228, 168), &warn.explanation);
+                    ui.colored_label(pal.banner_warn.text, &warn.explanation);
                     ui.add_space(6.0);
                     let wb_h = if is_mobile { 34.0 } else { 24.0 };
                     ui.horizontal_wrapped(|ui| {
@@ -3740,14 +4061,15 @@ impl PuzzleSolverApp {
         }
 
         if let Some(ref err) = self.gen_error {
+            let pal = UiPalette::from_ui(ui);
             ui.add_space(4.0);
             egui::Frame::NONE
-                .fill(Color32::from_rgb(72, 28, 30))
-                .stroke(Stroke::new(1.0, Color32::from_rgb(190, 76, 76)))
+                .fill(pal.banner_error.fill)
+                .stroke(Stroke::new(1.0, pal.banner_error.stroke))
                 .corner_radius(4.0)
                 .inner_margin(egui::Margin::same(8))
                 .show(ui, |ui| {
-                    ui.colored_label(Color32::from_rgb(255, 198, 198), format!("Error: {err}"));
+                    ui.colored_label(pal.banner_error.text, format!("Error: {err}"));
                 });
         } else if self.gen_finished_empty && !running {
             ui.add_space(4.0);
@@ -3771,13 +4093,14 @@ impl PuzzleSolverApp {
             } else {
                 "Finished with 0 matching puzzles.".to_string()
             };
+            let pal = UiPalette::from_ui(ui);
             egui::Frame::NONE
-                .fill(Color32::from_rgb(64, 52, 24))
-                .stroke(Stroke::new(1.0, Color32::from_rgb(194, 152, 62)))
+                .fill(pal.banner_warn.fill)
+                .stroke(Stroke::new(1.0, pal.banner_warn.stroke))
                 .corner_radius(4.0)
                 .inner_margin(egui::Margin::same(8))
                 .show(ui, |ui| {
-                    ui.colored_label(Color32::from_rgb(255, 228, 168), hint);
+                    ui.colored_label(pal.banner_warn.text, hint);
                 });
         }
 
@@ -3855,27 +4178,28 @@ impl PuzzleSolverApp {
                                 }
                             });
                         }
+                        let pal = UiPalette::from_ui(ui);
                         if let Some((_, seed_label)) = self.selected_gen_seed() {
                             egui::Frame::NONE
-                                .fill(Color32::from_rgb(24, 48, 62))
-                                .stroke(Stroke::new(1.0, Color32::from_rgb(56, 128, 164)))
+                                .fill(pal.banner_info.fill)
+                                .stroke(Stroke::new(1.0, pal.banner_info.stroke))
                                 .corner_radius(4.0)
                                 .inner_margin(egui::Margin::same(6))
                                 .show(ui, |ui| {
                                     ui.colored_label(
-                                        Color32::from_rgb(198, 232, 248),
+                                        pal.banner_info.text,
                                         format!("Seed: {seed_label} (guided Hill-climb)"),
                                     );
                                 });
                         } else {
                             egui::Frame::NONE
-                                .fill(Color32::from_rgb(64, 52, 24))
-                                .stroke(Stroke::new(1.0, Color32::from_rgb(194, 152, 62)))
+                                .fill(pal.banner_warn.fill)
+                                .stroke(Stroke::new(1.0, pal.banner_warn.stroke))
                                 .corner_radius(4.0)
                                 .inner_margin(egui::Margin::same(6))
                                 .show(ui, |ui| {
                                     ui.colored_label(
-                                        Color32::from_rgb(255, 228, 168),
+                                        pal.banner_warn.text,
                                         "No solution available yet — solve the puzzle first (or generate one) to use as a starting seed.",
                                     );
                                 });
@@ -4180,9 +4504,9 @@ impl PuzzleSolverApp {
             if let Some(t) = tip {
                 resp.on_hover_text(*t);
             }
+            let pal = UiPalette::from_ui(ui);
             if idx % 2 == 1 {
-                ui.painter()
-                    .rect_filled(rect, 3.0, Color32::from_rgba_unmultiplied(255, 255, 255, 10));
+                ui.painter().rect_filled(rect, 3.0, pal.subtle_stripe);
             }
             let p = ui.painter();
             let font = if *is_sub {
@@ -4192,9 +4516,9 @@ impl PuzzleSolverApp {
             };
             let left_pad = if *is_sub { 20.0 } else { 8.0 };
             let label_col = if *is_sub {
-                Color32::from_rgb(164, 172, 186)
+                pal.text_muted
             } else {
-                Color32::from_rgb(198, 204, 216)
+                pal.text_secondary
             };
             p.text(
                 egui::Pos2::new(rect.left() + left_pad, rect.center().y),
@@ -4209,11 +4533,11 @@ impl PuzzleSolverApp {
                 val,
                 font,
                 if *bold {
-                    Color32::WHITE
+                    pal.text_primary
                 } else if *is_sub {
-                    Color32::from_rgb(198, 204, 216)
+                    pal.text_secondary
                 } else {
-                    Color32::from_rgb(228, 232, 240)
+                    pal.list_row_text
                 },
             );
         }
@@ -4367,27 +4691,20 @@ impl PuzzleSolverApp {
             });
 
             if let Some((ref msg, is_good)) = self.refine_status {
+                let pal = UiPalette::from_ui(ui);
                 ui.add_space(4.0);
-                let (fill, stroke, text_fg) = if is_good {
-                    (
-                        Color32::from_rgb(24, 58, 42),
-                        Color32::from_rgb(68, 168, 112),
-                        Color32::from_rgb(198, 248, 218),
-                    )
+                let style = if is_good {
+                    pal.banner_success
                 } else {
-                    (
-                        Color32::from_rgb(42, 48, 60),
-                        Color32::from_rgb(86, 102, 128),
-                        Color32::from_rgb(218, 226, 240),
-                    )
+                    pal.banner_neutral
                 };
                 egui::Frame::NONE
-                    .fill(fill)
-                    .stroke(Stroke::new(1.0, stroke))
+                    .fill(style.fill)
+                    .stroke(Stroke::new(1.0, style.stroke))
                     .corner_radius(4.0)
                     .inner_margin(egui::Margin::same(6))
                     .show(ui, |ui| {
-                        ui.colored_label(text_fg, msg);
+                        ui.colored_label(style.text, msg);
                     });
             }
             ui.add_space(4.0);
@@ -4406,16 +4723,17 @@ impl PuzzleSolverApp {
                 let dl = disassembly_level(sol);
                 let lvl_label = dl.format_label();
                 let moves = dl.total_moves;
+                let pal = UiPalette::from_ui(ui);
                 let badge: Option<(String, Color32)> = match sol.uniqueness {
                     Some(u) if u.is_unique_assembly => {
-                        Some(("Unique".to_string(), Color32::from_rgb(112, 232, 162)))
+                        Some(("Unique".to_string(), pal.success_text))
                     }
                     Some(u) if u.has_no_easier_solution => {
-                        Some(("No easier".to_string(), Color32::from_rgb(140, 212, 248)))
+                        Some(("No easier".to_string(), pal.info_text_soft))
                     }
                     Some(u) => Some((
                         format!("min L{}", u.min_level.unwrap_or(0)),
-                        Color32::from_rgb(246, 198, 108),
+                        pal.warn_text_soft,
                     )),
                     None => None,
                 };
@@ -4428,9 +4746,9 @@ impl PuzzleSolverApp {
                     let selected = i == self.selected_generated;
                     let p = ui.painter();
                     if selected {
-                        p.rect_filled(rrect, 4.0, Color32::from_rgb(24, 108, 152));
+                        p.rect_filled(rrect, 4.0, pal.accent_bg);
                     } else if rresp.hovered() {
-                        p.rect_filled(rrect, 4.0, Color32::from_rgb(44, 49, 59));
+                        p.rect_filled(rrect, 4.0, pal.list_row_bg);
                     }
                     p.text(
                         egui::Pos2::new(rrect.left() + 8.0, rrect.center().y),
@@ -4438,9 +4756,9 @@ impl PuzzleSolverApp {
                         txt,
                         egui::TextStyle::Button.resolve(ui.style()),
                         if selected {
-                            Color32::WHITE
+                            pal.accent_fg
                         } else {
-                            Color32::from_rgb(220, 224, 232)
+                            pal.list_row_text
                         },
                     );
                     if let Some((btxt, bcol)) = badge {
@@ -4449,7 +4767,7 @@ impl PuzzleSolverApp {
                             egui::Align2::RIGHT_CENTER,
                             btxt,
                             egui::TextStyle::Small.resolve(ui.style()),
-                            if selected { Color32::WHITE } else { bcol },
+                            if selected { pal.accent_fg } else { bcol },
                         );
                     }
                     if rresp.hovered() {
@@ -4555,6 +4873,7 @@ impl PuzzleSolverApp {
         }
         self.refine_runner = None;
         self.refine_status = None;
+        self.mark_web_autosave_dirty(true);
     }
 
     fn current_solution_grid(&self) -> Option<&VoxelGrid> {
@@ -4986,17 +5305,18 @@ impl PuzzleSolverApp {
                 let label_w = (ui.available_width() - cam_btn_sz.x - gap).max(60.0);
                 let (row_rect, row_resp) =
                     ui.allocate_exact_size(Vec2::new(label_w, row_min_h), Sense::click());
+                let pal = UiPalette::from_ui(ui);
                 let selected = i == current_step;
                 let p = ui.painter();
                 if selected {
-                    p.rect_filled(row_rect, 4.0, Color32::from_rgb(24, 108, 152));
+                    p.rect_filled(row_rect, 4.0, pal.accent_bg);
                 } else if row_resp.hovered() {
-                    p.rect_filled(row_rect, 4.0, Color32::from_rgb(44, 49, 59));
+                    p.rect_filled(row_rect, 4.0, pal.list_row_bg);
                 }
                 let text_fg = if selected {
-                    Color32::WHITE
+                    pal.accent_fg
                 } else {
-                    Color32::from_rgb(220, 224, 232)
+                    pal.list_row_text
                 };
                 p.text(
                     egui::Pos2::new(row_rect.left() + 8.0, row_rect.center().y),
@@ -5060,114 +5380,253 @@ impl PuzzleSolverApp {
         }
     }
 
-    fn show_viewport_controls(&mut self, ui: &mut egui::Ui, grid: &VoxelGrid) {
-        ui.horizontal_wrapped(|ui| {
-            let current_tex_name = match self.render_options.material {
-                MaterialMode::SolidColors => "Solid Colors",
-                MaterialMode::WoodPerPiece => "Mixed Woods",
-                MaterialMode::Wood(i) => WOOD_TEXTURES.get(i).map_or("Solid Colors", |t| t.name),
-            };
-
-            egui::ComboBox::from_id_salt("wood_tex_combo")
-                .selected_text(format!("Material: {current_tex_name}"))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut self.render_options.material,
-                        MaterialMode::SolidColors,
-                        "Solid Colors",
-                    );
-                    ui.selectable_value(
-                        &mut self.render_options.material,
-                        MaterialMode::WoodPerPiece,
-                        "Mixed Woods (per piece)",
-                    );
-                    ui.separator();
-                    for (i, tex) in WOOD_TEXTURES.iter().enumerate() {
-                        ui.selectable_value(
-                            &mut self.render_options.material,
-                            MaterialMode::Wood(i),
-                            tex.name,
-                        );
+    fn show_view_settings_groups(
+        ui: &mut egui::Ui,
+        id_prefix: &str,
+        material: &mut MaterialMode,
+        wood_tint_amount: &mut f32,
+        opacity: &mut f32,
+        shadow_amount: &mut f32,
+        checkered_amount: &mut f32,
+        open_amount: &mut f32,
+        chamfer_amount: &mut f32,
+        edges_amount: &mut f32,
+        solid_pieces: &mut bool,
+        compact: bool,
+        is_mobile: bool,
+    ) {
+        egui::CollapsingHeader::new(RichText::new("Material & shading").strong())
+            .id_salt(format!("{id_prefix}_material"))
+            .default_open(true)
+            .show(ui, |ui| {
+                let current_tex_name = match *material {
+                    MaterialMode::SolidColors => "Solid Colors",
+                    MaterialMode::WoodPerPiece => "Mixed Woods (per piece)",
+                    MaterialMode::Wood(i) => WOOD_TEXTURES.get(i).map_or("Solid Colors", |t| t.name),
+                };
+                ui.horizontal(|ui| {
+                    info_icon(ui, INFO_VIEW_MATERIAL);
+                    ui.label("Material").on_hover_text(INFO_VIEW_MATERIAL);
+                });
+                ui.scope(|ui| {
+                    if is_mobile {
+                        ui.spacing_mut().interact_size.y = 38.0;
+                        ui.spacing_mut().button_padding = Vec2::new(12.0, 8.0);
                     }
-                })
-                .response
-                .on_hover_text(INFO_VIEW_MATERIAL);
+                    egui::ComboBox::from_id_salt(format!("{id_prefix}_material_combo"))
+                        .width(ui.available_width())
+                        .selected_text(current_tex_name)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(material, MaterialMode::SolidColors, "Solid Colors");
+                            ui.selectable_value(
+                                material,
+                                MaterialMode::WoodPerPiece,
+                                "Mixed Woods (per piece)",
+                            );
+                            ui.separator();
+                            for (i, tex) in WOOD_TEXTURES.iter().enumerate() {
+                                ui.selectable_value(material, MaterialMode::Wood(i), tex.name);
+                            }
+                        });
+                });
 
-            if !matches!(self.render_options.material, MaterialMode::SolidColors) {
-                ui.label("Tint:");
-                ui.add_sized(
-                    [68.0, 20.0],
-                    egui::Slider::new(&mut self.render_options.wood_tint_amount, 0.0..=1.0)
-                        .show_value(false),
-                )
-                .on_hover_text(format!(
-                    "Wood tint: {}%",
-                    (self.render_options.wood_tint_amount * 100.0).round() as i32
-                ));
-            }
-
-            ui.checkbox(&mut self.render_options.show_edges, "Edges")
-                .on_hover_text(INFO_VIEW_EDGES);
-            ui.checkbox(&mut self.render_options.solid_pieces, "Solid Pieces")
-                .on_hover_text(
-                    "Merge adjacent blocks of each piece with chamfers and edges only on outer boundaries",
-                );
-            ui.label("Open:");
-            ui.add_sized(
-                [64.0, 20.0],
-                egui::Slider::new(&mut self.render_options.open_amount, 0.0..=1.0)
-                    .show_value(false),
-            )
-            .on_hover_text(format!(
-                "Open / gap: {}%",
-                (self.render_options.open_amount * 100.0).round() as i32
-            ));
-            ui.label("Chamfer:");
-            ui.add_sized(
-                [64.0, 20.0],
-                egui::Slider::new(&mut self.render_options.chamfer_amount, 0.0..=0.16)
-                    .show_value(false),
-            )
-            .on_hover_text(format!(
-                "Edge chamfer: {:.3}",
-                self.render_options.chamfer_amount
-            ));
-            ui.checkbox(&mut self.render_options.checkered, "Checkered")
-                .on_hover_text(INFO_VIEW_CHECKERED);
-            ui.label("Shadows:");
-            ui.add_sized(
-                [64.0, 20.0],
-                egui::Slider::new(&mut self.render_options.shadow_amount, 0.0..=MAX_SHADOW_AMOUNT)
-                    .show_value(false),
-            )
-            .on_hover_text(format!(
-                "Shadow strength: {}%",
-                (self.render_options.shadow_amount * 100.0).round() as i32
-            ));
-            if self.mode == AppMode::Solutions && !self.puzzle.solutions.is_empty() {
-                ui.checkbox(&mut self.render_options.show_result_overlay, "Show Target")
-                    .on_hover_text("Show outside raster of the target volume");
-            }
-            if self.puzzle.has_cage() && self.mode != AppMode::Pieces {
-                ui.checkbox(&mut self.render_options.show_cage, "Cage")
-                    .on_hover_text(
-                        "Toggle immovable cage between solid and wireframe ghost",
+                ui.add_space(6.0);
+                if !matches!(*material, MaterialMode::SolidColors) {
+                    let tint_txt = format!("{}%", (*wood_tint_amount * 100.0).round() as i32);
+                    full_slider_info(
+                        ui,
+                        "Wood tint",
+                        Some(&tint_txt),
+                        INFO_VIEW_WOOD_TINT,
+                        wood_tint_amount,
+                        0.0..=1.0,
+                        compact,
                     );
-            }
+                }
+                let opacity_txt = format!("{}%", (*opacity * 100.0).round() as i32);
+                full_slider_info(
+                    ui,
+                    "Opacity",
+                    Some(&opacity_txt),
+                    INFO_VIEW_OPACITY,
+                    opacity,
+                    0.0..=1.0,
+                    compact,
+                );
+                let shadow_txt = format!("{}%", (*shadow_amount * 100.0).round() as i32);
+                full_slider_info(
+                    ui,
+                    "Shadows",
+                    Some(&shadow_txt),
+                    INFO_VIEW_SHADOWS,
+                    shadow_amount,
+                    0.0..=MAX_SHADOW_AMOUNT,
+                    compact,
+                );
+                let check_txt = format!("{}%", (*checkered_amount * 100.0).round() as i32);
+                full_slider_info(
+                    ui,
+                    "Checkered",
+                    Some(&check_txt),
+                    INFO_VIEW_CHECKERED,
+                    checkered_amount,
+                    0.0..=1.0,
+                    compact,
+                );
+            });
 
-            if ui
-                .button("Reset View")
-                .on_hover_text("Recenter and reset the 3D camera")
-                .clicked()
-            {
-                self.camera.reset_for_grid(grid);
-            }
-        });
+        egui::CollapsingHeader::new(RichText::new("Geometry & edges").strong())
+            .id_salt(format!("{id_prefix}_geom"))
+            .default_open(true)
+            .show(ui, |ui| {
+                let open_txt = format!("{}%", (*open_amount * 100.0).round() as i32);
+                full_slider_info(
+                    ui,
+                    "Open / gap",
+                    Some(&open_txt),
+                    INFO_VIEW_OPEN,
+                    open_amount,
+                    0.0..=1.0,
+                    compact,
+                );
+                let chamf_txt = format!("{:.3}", *chamfer_amount);
+                full_slider_info(
+                    ui,
+                    "Edge chamfer",
+                    Some(&chamf_txt),
+                    INFO_VIEW_CHAMFER,
+                    chamfer_amount,
+                    0.0..=0.16,
+                    compact,
+                );
+                let edges_txt = format!("{}%", (*edges_amount * 100.0).round() as i32);
+                full_slider_info(
+                    ui,
+                    "Edges",
+                    Some(&edges_txt),
+                    INFO_VIEW_EDGES,
+                    edges_amount,
+                    0.0..=1.0,
+                    compact,
+                );
+
+                ui.add_space(6.0);
+                ui.spacing_mut().item_spacing.y = 4.0;
+                checkbox_row_info(ui, solid_pieces, "Solid Pieces", INFO_VIEW_SOLID, compact);
+            });
+    }
+
+    fn show_right_view_panel(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut reset_cam = false;
+        if self.show_view_panel {
+            egui::Panel::right("right_view_panel")
+                .resizable(true)
+                .default_size(240.0)
+                .min_size(200.0)
+                .max_size(340.0)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("View").strong());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            if ui
+                                .add(egui::Button::new("»").min_size(Vec2::new(24.0, 22.0)))
+                                .on_hover_text("Collapse View settings panel")
+                                .clicked()
+                            {
+                                self.show_view_panel = false;
+                            }
+                            if ui
+                                .add(egui::Button::new("Reset").min_size(Vec2::new(48.0, 22.0)))
+                                .on_hover_text("Recenter and reset the 3D camera")
+                                .clicked()
+                            {
+                                reset_cam = true;
+                            }
+                        });
+                    });
+                    ui.separator();
+
+                    egui::ScrollArea::vertical()
+                        .id_salt("right_view_scroll")
+                        .show(ui, |ui| {
+                            Self::show_view_settings_groups(
+                                ui,
+                                "right_view",
+                                &mut self.render_options.material,
+                                &mut self.render_options.wood_tint_amount,
+                                &mut self.render_options.opacity,
+                                &mut self.render_options.shadow_amount,
+                                &mut self.render_options.checkered_amount,
+                                &mut self.render_options.open_amount,
+                                &mut self.render_options.chamfer_amount,
+                                &mut self.render_options.edges_amount,
+                                &mut self.render_options.solid_pieces,
+                                true,
+                                false,
+                            );
+
+                            let show_target =
+                                self.mode == AppMode::Solutions && !self.puzzle.solutions.is_empty();
+                            let show_cage = self.puzzle.has_cage() && self.mode != AppMode::Pieces;
+                            if show_target || show_cage {
+                                egui::CollapsingHeader::new(RichText::new("Overlays").strong())
+                                    .id_salt("right_view_overlays")
+                                    .default_open(true)
+                                    .show(ui, |ui| {
+                                        ui.spacing_mut().item_spacing.y = 4.0;
+                                        if show_target {
+                                            checkbox_row_info(
+                                                ui,
+                                                &mut self.render_options.show_result_overlay,
+                                                "Show Target",
+                                                INFO_VIEW_TARGET,
+                                                true,
+                                            );
+                                        }
+                                        if show_cage {
+                                            checkbox_row_info(
+                                                ui,
+                                                &mut self.render_options.show_cage,
+                                                "Show Cage",
+                                                INFO_VIEW_CAGE,
+                                                true,
+                                            );
+                                        }
+                                    });
+                            }
+                        });
+                });
+        } else {
+            egui::Panel::right("right_view_panel_collapsed")
+                .resizable(false)
+                .exact_size(34.0)
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(2.0);
+                        if nav_icon_toggle_button(ui, NavIcon::Eye, Vec2::new(26.0, 26.0), false)
+                            .on_hover_text("Expand View settings panel")
+                            .clicked()
+                        {
+                            self.show_view_panel = true;
+                        }
+                        ui.add_space(4.0);
+                        if ui
+                            .add(egui::Button::new("«").min_size(Vec2::new(26.0, 24.0)))
+                            .on_hover_text("Expand View settings panel")
+                            .clicked()
+                        {
+                            self.show_view_panel = true;
+                        }
+                    });
+                });
+        }
+        reset_cam
     }
 
     fn show_mobile_view_panel(&mut self, ui: &mut egui::Ui, grid: &VoxelGrid) {
-        let has_solutions = !self.puzzle.solutions.is_empty();
-        let is_solution_mode = self.mode == AppMode::Solutions;
+        let show_target = self.mode == AppMode::Solutions && !self.puzzle.solutions.is_empty();
+        let show_cage = self.puzzle.has_cage() && self.mode != AppMode::Pieces;
 
         ui.horizontal(|ui| {
             ui.label(RichText::new("View settings").strong());
@@ -5183,60 +5642,23 @@ impl PuzzleSolverApp {
         });
         ui.separator();
 
-        // Material dropdown (label on top, full-width selector)
-        let current_tex_name = match self.render_options.material {
-            MaterialMode::SolidColors => "Solid Colors",
-            MaterialMode::WoodPerPiece => "Mixed Woods (per piece)",
-            MaterialMode::Wood(i) => WOOD_TEXTURES.get(i).map_or("Solid Colors", |t| t.name),
-        };
-        ui.horizontal(|ui| {
-            info_icon(ui, INFO_VIEW_MATERIAL);
-            ui.label("Material").on_hover_text(INFO_VIEW_MATERIAL);
-        });
-        ui.scope(|ui| {
-            ui.spacing_mut().interact_size.y = 38.0;
-            ui.spacing_mut().button_padding = Vec2::new(12.0, 8.0);
-            egui::ComboBox::from_id_salt("mobile_wood_tex_combo")
-                .width(ui.available_width())
-                .selected_text(current_tex_name)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut self.render_options.material,
-                        MaterialMode::SolidColors,
-                        "Solid Colors",
-                    );
-                    ui.selectable_value(
-                        &mut self.render_options.material,
-                        MaterialMode::WoodPerPiece,
-                        "Mixed Woods (per piece)",
-                    );
-                    ui.separator();
-                    for (i, tex) in WOOD_TEXTURES.iter().enumerate() {
-                        ui.selectable_value(
-                            &mut self.render_options.material,
-                            MaterialMode::Wood(i),
-                            tex.name,
-                        );
-                    }
-                });
-        });
+        Self::show_view_settings_groups(
+            ui,
+            "mobile_view",
+            &mut self.render_options.material,
+            &mut self.render_options.wood_tint_amount,
+            &mut self.render_options.opacity,
+            &mut self.render_options.shadow_amount,
+            &mut self.render_options.checkered_amount,
+            &mut self.render_options.open_amount,
+            &mut self.render_options.chamfer_amount,
+            &mut self.render_options.edges_amount,
+            &mut self.render_options.solid_pieces,
+            false,
+            true,
+        );
 
-        ui.add_space(6.0);
-        if !matches!(self.render_options.material, MaterialMode::SolidColors) {
-            let tint_txt = format!(
-                "{}%",
-                (self.render_options.wood_tint_amount * 100.0).round() as i32
-            );
-            full_slider_info(
-                ui,
-                "Wood tint",
-                Some(&tint_txt),
-                INFO_VIEW_WOOD_TINT,
-                &mut self.render_options.wood_tint_amount,
-                0.0..=1.0,
-                false,
-            );
-        }
+        ui.add_space(4.0);
         Self::show_explode_control(
             ui,
             "Explode view",
@@ -5244,94 +5666,44 @@ impl PuzzleSolverApp {
             &mut self.render_options.exploded,
             false,
         );
-        let open_txt = format!(
-            "{}%",
-            (self.render_options.open_amount * 100.0).round() as i32
-        );
-        full_slider_info(
-            ui,
-            "Open / gap",
-            Some(&open_txt),
-            INFO_VIEW_OPEN,
-            &mut self.render_options.open_amount,
-            0.0..=1.0,
-            false,
-        );
-        let chamf_txt = format!("{:.3}", self.render_options.chamfer_amount);
-        full_slider_info(
-            ui,
-            "Edge chamfer",
-            Some(&chamf_txt),
-            INFO_VIEW_CHAMFER,
-            &mut self.render_options.chamfer_amount,
-            0.0..=0.16,
-            false,
-        );
 
-        ui.add_space(6.0);
-        ui.spacing_mut().item_spacing.y = 4.0;
-        checkbox_row_info(
-            ui,
-            &mut self.render_options.show_edges,
-            "Edges",
-            INFO_VIEW_EDGES,
-            false,
-        );
-        checkbox_row_info(
-            ui,
-            &mut self.render_options.solid_pieces,
-            "Solid Pieces",
-            INFO_VIEW_SOLID,
-            false,
-        );
-        checkbox_row_info(
-            ui,
-            &mut self.render_options.checkered,
-            "Checkered",
-            INFO_VIEW_CHECKERED,
-            false,
-        );
-        let shadow_txt = format!(
-            "{}%",
-            (self.render_options.shadow_amount * 100.0).round() as i32
-        );
-        full_slider_info(
-            ui,
-            "Shadows",
-            Some(&shadow_txt),
-            INFO_VIEW_SHADOWS,
-            &mut self.render_options.shadow_amount,
-            0.0..=MAX_SHADOW_AMOUNT,
-            false,
-        );
-        if is_solution_mode && has_solutions {
-            checkbox_row_info(
-                ui,
-                &mut self.render_options.show_result_overlay,
-                "Show Target",
-                INFO_VIEW_TARGET,
-                false,
-            );
-        }
-        if self.puzzle.has_cage() && self.mode != AppMode::Pieces {
-            checkbox_row_info(
-                ui,
-                &mut self.render_options.show_cage,
-                "Show Cage",
-                INFO_VIEW_CAGE,
-                false,
-            );
+        if show_target || show_cage {
+            egui::CollapsingHeader::new(RichText::new("Overlays").strong())
+                .id_salt("mobile_view_overlays")
+                .default_open(true)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    if show_target {
+                        checkbox_row_info(
+                            ui,
+                            &mut self.render_options.show_result_overlay,
+                            "Show Target",
+                            INFO_VIEW_TARGET,
+                            false,
+                        );
+                    }
+                    if show_cage {
+                        checkbox_row_info(
+                            ui,
+                            &mut self.render_options.show_cage,
+                            "Show Cage",
+                            INFO_VIEW_CAGE,
+                            false,
+                        );
+                    }
+                });
         }
     }
 
     fn show_mobile_bottom_nav(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let pal = UiPalette::from_ui(ui);
         egui::Panel::bottom("mobile_nav")
             .exact_size(54.0)
             .frame(
                 egui::Frame::NONE
-                    .fill(Color32::from_rgb(28, 31, 38))
+                    .fill(pal.bar_bg)
                     .inner_margin(egui::Margin::symmetric(5, 5))
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(52, 56, 66))),
+                    .stroke(Stroke::new(1.0, pal.border)),
             )
             .show(ui, |ui| {
                 let gap = 5.0;
@@ -5379,11 +5751,17 @@ impl PuzzleSolverApp {
                                     ui.spacing_mut().button_padding = Vec2::new(12.0, 8.0);
                                     for sample in SAMPLE_PUZZLES {
                                         if ui.button(sample.name).clicked() {
+                                            #[cfg(not(target_arch = "wasm32"))]
+                                            let _ = save_last_puzzle_ref(&LastPuzzleRef::Sample(
+                                                sample.filename.to_string(),
+                                            ));
                                             self.load_puz_bytes(
                                                 sample.filename.to_string(),
                                                 None,
                                                 sample.bytes,
                                             );
+                                            self.reset_web_autosave_warning();
+                                            self.mark_web_autosave_dirty(true);
                                             self.mobile_show_view = false;
                                             ui.close();
                                         }
@@ -5592,12 +5970,27 @@ impl PuzzleSolverApp {
         self.show_preferences = true;
     }
 
-    fn save_preferences(&mut self) {
+    fn save_preferences(&mut self, ctx: &egui::Context) {
         self.prefs_draft.clamp_values();
         let gen_changed = self.prefs_draft.generating != self.prefs.generating;
+        #[cfg(target_arch = "wasm32")]
+        let old_web_autosave = self.prefs.appearance.web_autosave;
         self.prefs = self.prefs_draft.clone();
+        self.apply_appearance(ctx, &self.prefs.appearance);
         if gen_changed && !self.gen_runner.as_ref().is_some_and(|r| r.is_running()) {
             self.prefs.generating.apply_to(&mut self.gen_options);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if old_web_autosave && !self.prefs.appearance.web_autosave {
+                clear_web_autosave();
+                self.web_autosave_cached_bytes = None;
+                self.web_autosave_dirty = false;
+                self.web_autosave_immediate = false;
+            } else if !old_web_autosave && self.prefs.appearance.web_autosave {
+                let now = ctx.input(|i| i.time);
+                let _ = self.flush_web_autosave(now);
+            }
         }
         match self.prefs.save() {
             Ok(()) => {
@@ -5610,8 +6003,17 @@ impl PuzzleSolverApp {
         self.show_preferences = false;
     }
 
-    fn reset_current_prefs_tab(&mut self) {
+    fn cancel_preferences(&mut self, ctx: &egui::Context) {
+        self.show_preferences = false;
+        self.apply_appearance(ctx, &self.prefs.appearance);
+    }
+
+    fn reset_current_prefs_tab(&mut self, ctx: &egui::Context) {
         match self.prefs_tab {
+            PrefsTab::Appearance => {
+                self.prefs_draft.appearance = AppearancePreferences::default();
+                self.apply_appearance(ctx, &self.prefs_draft.appearance);
+            }
             PrefsTab::Solving => self.prefs_draft.solving = SolvingPreferences::default(),
             PrefsTab::Generating => self.prefs_draft.generating = GeneratingPreferences::default(),
             PrefsTab::View => self.prefs_draft.view = ViewPreferences::default(),
@@ -5621,30 +6023,100 @@ impl PuzzleSolverApp {
     fn show_preferences_tabs(&mut self, ui: &mut egui::Ui, is_mobile: bool) {
         let gap = 6.0;
         let avail = ui.available_width().max(220.0);
-        let tab_w = ((avail - gap * 2.0) / 3.0).floor().max(70.0);
-        let tab_h = if is_mobile { 38.0 } else { 28.0 };
-        let sz = Vec2::new(tab_w, tab_h);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            if toggle_button(ui, "Solving", sz, self.prefs_tab == PrefsTab::Solving, true).clicked()
-            {
-                self.prefs_tab = PrefsTab::Solving;
-            }
-            if toggle_button(
-                ui,
-                "Generating",
-                sz,
-                self.prefs_tab == PrefsTab::Generating,
-                true,
-            )
-            .clicked()
-            {
-                self.prefs_tab = PrefsTab::Generating;
-            }
-            if toggle_button(ui, "View", sz, self.prefs_tab == PrefsTab::View, true).clicked() {
-                self.prefs_tab = PrefsTab::View;
-            }
-        });
+        if is_mobile {
+            let tab_w = ((avail - gap) / 2.0).floor().max(80.0);
+            let sz = Vec2::new(tab_w, 38.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = gap;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    if toggle_button(
+                        ui,
+                        "Appearance",
+                        sz,
+                        self.prefs_tab == PrefsTab::Appearance,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        self.prefs_tab = PrefsTab::Appearance;
+                    }
+                    if toggle_button(
+                        ui,
+                        "Solving",
+                        sz,
+                        self.prefs_tab == PrefsTab::Solving,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        self.prefs_tab = PrefsTab::Solving;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    if toggle_button(
+                        ui,
+                        "Generating",
+                        sz,
+                        self.prefs_tab == PrefsTab::Generating,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        self.prefs_tab = PrefsTab::Generating;
+                    }
+                    if toggle_button(ui, "View", sz, self.prefs_tab == PrefsTab::View, true)
+                        .clicked()
+                    {
+                        self.prefs_tab = PrefsTab::View;
+                    }
+                });
+            });
+        } else {
+            let tab_w = ((avail - gap * 3.0) / 4.0).floor().max(70.0);
+            let sz = Vec2::new(tab_w, 28.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                if toggle_button(
+                    ui,
+                    "Appearance",
+                    sz,
+                    self.prefs_tab == PrefsTab::Appearance,
+                    true,
+                )
+                .clicked()
+                {
+                    self.prefs_tab = PrefsTab::Appearance;
+                }
+                if toggle_button(
+                    ui,
+                    "Solving",
+                    sz,
+                    self.prefs_tab == PrefsTab::Solving,
+                    true,
+                )
+                .clicked()
+                {
+                    self.prefs_tab = PrefsTab::Solving;
+                }
+                if toggle_button(
+                    ui,
+                    "Generating",
+                    sz,
+                    self.prefs_tab == PrefsTab::Generating,
+                    true,
+                )
+                .clicked()
+                {
+                    self.prefs_tab = PrefsTab::Generating;
+                }
+                if toggle_button(ui, "View", sz, self.prefs_tab == PrefsTab::View, true).clicked()
+                {
+                    self.prefs_tab = PrefsTab::View;
+                }
+            });
+        }
     }
 
     fn show_search_mode_combo(
@@ -5803,6 +6275,239 @@ impl PuzzleSolverApp {
         let btn_h = if is_mobile { 36.0 } else { 24.0 };
 
         match self.prefs_tab {
+            PrefsTab::Appearance => {
+                let ctx = ui.ctx().clone();
+                egui::CollapsingHeader::new(RichText::new("Theme & Scaling").strong())
+                    .id_salt("prefs_appearance_theme")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            info_icon(ui, INFO_APPEARANCE_THEME);
+                            ui.label("Theme").on_hover_text(INFO_APPEARANCE_THEME);
+                        });
+                        ui.add_space(2.0);
+                        let gap = 6.0;
+                        let avail = ui.available_width().max(180.0);
+                        let tb_w = ((avail - gap * 2.0) / 3.0).floor().max(54.0);
+                        let tb_h = if is_mobile { 36.0 } else { 26.0 };
+                        let sz = Vec2::new(tb_w, tb_h);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            for (mode, tip) in [
+                                (
+                                    ThemeMode::Auto,
+                                    "Automatically match your OS or browser light/dark theme",
+                                ),
+                                (ThemeMode::Dark, "Always use the dark interface theme"),
+                                (ThemeMode::Light, "Always use the light interface theme"),
+                            ] {
+                                if toggle_button(
+                                    ui,
+                                    mode.display_name(),
+                                    sz,
+                                    self.prefs_draft.appearance.theme == mode,
+                                    true,
+                                )
+                                .on_hover_text(tip)
+                                .clicked()
+                                {
+                                    self.prefs_draft.appearance.theme = mode;
+                                    ctx.set_theme(mode.to_egui());
+                                }
+                            }
+                        });
+                        if self.prefs_draft.appearance.theme == ThemeMode::Auto {
+                            let cur = if ctx.theme() == egui::Theme::Dark {
+                                "Dark"
+                            } else {
+                                "Light"
+                            };
+                            ui.weak(format!("Following system theme (currently {cur})"));
+                        }
+
+                        ui.add_space(8.0);
+                        let pct_txt = format!(
+                            "{}%",
+                            (self.prefs_draft.appearance.ui_scale * 100.0).round() as i32
+                        );
+                        let mut apply_scale: Option<f32> = None;
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.horizontal(|ui| {
+                                info_icon(ui, INFO_APPEARANCE_SCALE);
+                                ui.label("Interface scale")
+                                    .on_hover_text(INFO_APPEARANCE_SCALE);
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.weak(&pct_txt);
+                                    },
+                                );
+                            });
+                            ui.scope(|ui| {
+                                let w = ui.available_width().max(80.0);
+                                ui.spacing_mut().slider_width = w;
+                                ui.spacing_mut().interact_size.y = if compact { 22.0 } else { 32.0 };
+                                ui.spacing_mut().slider_rail_height =
+                                    if compact { 7.0 } else { 10.0 };
+                                let resp = ui.add(
+                                    egui::Slider::new(
+                                        &mut self.prefs_draft.appearance.ui_scale,
+                                        MIN_UI_SCALE..=MAX_UI_SCALE,
+                                    )
+                                    .step_by(0.05)
+                                    .show_value(false),
+                                );
+                                // Only apply zoom on release/click so the slider never shifts under the pointer.
+                                if resp.drag_stopped() || (resp.changed() && !resp.dragged()) {
+                                    apply_scale = Some(self.prefs_draft.appearance.ui_scale);
+                                }
+                            });
+                        });
+
+                        ui.add_space(4.0);
+                        let presets = [1.00_f32, 1.25, 1.50, 1.75, 2.00];
+                        let pb_w = ((avail - gap * 4.0) / 5.0).floor().max(40.0);
+                        let pb_h = if is_mobile { 34.0 } else { 24.0 };
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            for preset in presets {
+                                let lbl = format!("{}%", (preset * 100.0).round() as i32);
+                                let selected =
+                                    (self.prefs_draft.appearance.ui_scale - preset).abs() < 0.01;
+                                if toggle_button(ui, &lbl, Vec2::new(pb_w, pb_h), selected, true)
+                                    .on_hover_text(format!("Set interface scale to {lbl}"))
+                                    .clicked()
+                                {
+                                    self.prefs_draft.appearance.ui_scale = preset;
+                                    apply_scale = Some(preset);
+                                }
+                            }
+                        });
+                        if let Some(scale) = apply_scale {
+                            ctx.set_zoom_factor(scale.clamp(MIN_UI_SCALE, MAX_UI_SCALE));
+                        }
+                        let native_ppp = ctx.native_pixels_per_point().unwrap_or(1.0);
+                        let eff_ppp = native_ppp * ctx.zoom_factor();
+                        ui.weak(format!(
+                            "Display scale: {native_ppp:.2}×  •  Effective: {eff_ppp:.2}×"
+                        ));
+                    });
+
+                egui::CollapsingHeader::new(RichText::new("Startup & Session").strong())
+                    .id_salt("prefs_appearance_startup")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 6.0;
+                        checkbox_row_info(
+                            ui,
+                            &mut self.prefs_draft.appearance.load_last_puzzle,
+                            "Load last puzzle on startup",
+                            INFO_APPEARANCE_LOAD_LAST,
+                            compact,
+                        );
+
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            let remembered = load_last_puzzle_ref();
+                            ui.horizontal(|ui| {
+                                let text = match &remembered {
+                                    Some(r) => format!("Last puzzle: {}", r.display_name()),
+                                    None => "Last puzzle: none remembered yet".to_string(),
+                                };
+                                ui.weak(text);
+                                if remembered.is_some() {
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui
+                                                .add(
+                                                    egui::Button::new("Forget")
+                                                        .min_size(Vec2::new(58.0, btn_h)),
+                                                )
+                                                .on_hover_text(
+                                                    "Clear the remembered puzzle so startup loads the default example",
+                                                )
+                                                .clicked()
+                                            {
+                                                clear_last_puzzle_ref();
+                                                self.status_message =
+                                                    "Cleared remembered last puzzle".to_string();
+                                            }
+                                        },
+                                    );
+                                }
+                            });
+                        }
+
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            checkbox_row_info(
+                                ui,
+                                &mut self.prefs_draft.appearance.web_autosave,
+                                "Keep current puzzle in browser storage (autosave)",
+                                INFO_APPEARANCE_WEB_AUTOSAVE,
+                                compact,
+                            );
+                            let stored_txt = match self.web_autosave_cached_bytes {
+                                Some(b) => format!("Stored in browser: {}", format_bytes(b)),
+                                None => "Nothing saved in browser storage yet".to_string(),
+                            };
+                            ui.horizontal(|ui| {
+                                ui.weak(stored_txt);
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        if ui
+                                            .add_enabled(
+                                                self.web_autosave_cached_bytes.is_some(),
+                                                egui::Button::new("Clear")
+                                                    .min_size(Vec2::new(52.0, btn_h)),
+                                            )
+                                            .on_hover_text(
+                                                "Delete the autosaved puzzle from browser localStorage",
+                                            )
+                                            .on_disabled_hover_text("No autosaved puzzle stored")
+                                            .clicked()
+                                        {
+                                            clear_web_autosave();
+                                            self.web_autosave_cached_bytes = None;
+                                            self.status_message =
+                                                "Cleared autosaved puzzle from browser storage"
+                                                    .to_string();
+                                        }
+                                        if ui
+                                            .add_enabled(
+                                                self.prefs_draft.appearance.web_autosave,
+                                                egui::Button::new("Save now")
+                                                    .min_size(Vec2::new(72.0, btn_h)),
+                                            )
+                                            .on_hover_text(
+                                                "Immediately save the current puzzle to browser localStorage",
+                                            )
+                                            .on_disabled_hover_text(
+                                                "Enable browser storage autosave first",
+                                            )
+                                            .clicked()
+                                        {
+                                            let prev = self.prefs.appearance.web_autosave;
+                                            self.prefs.appearance.web_autosave = true;
+                                            let now = ui.ctx().input(|i| i.time);
+                                            let res = self.flush_web_autosave(now);
+                                            self.prefs.appearance.web_autosave = prev;
+                                            if res.is_ok() {
+                                                self.status_message =
+                                                    "Saved current puzzle to browser storage"
+                                                        .to_string();
+                                            }
+                                        }
+                                    },
+                                );
+                            });
+                        }
+                    });
+            }
             PrefsTab::Solving => {
                 egui::CollapsingHeader::new(RichText::new("Solution retention & threading").strong())
                     .id_salt("prefs_solve_limits")
@@ -6159,146 +6864,21 @@ impl PuzzleSolverApp {
                     });
                 }
                 ui.add_space(6.0);
-                egui::CollapsingHeader::new(RichText::new("Material & shading").strong())
-                    .id_salt("prefs_view_material")
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        let current_tex_name = match self.prefs_draft.view.material {
-                            MaterialMode::SolidColors => "Solid Colors",
-                            MaterialMode::WoodPerPiece => "Mixed Woods (per piece)",
-                            MaterialMode::Wood(i) => WOOD_TEXTURES.get(i).map_or("Solid Colors", |t| t.name),
-                        };
-                        ui.horizontal(|ui| {
-                            info_icon(ui, INFO_VIEW_MATERIAL);
-                            ui.label("Material").on_hover_text(INFO_VIEW_MATERIAL);
-                        });
-                        ui.scope(|ui| {
-                            if is_mobile {
-                                ui.spacing_mut().interact_size.y = 38.0;
-                                ui.spacing_mut().button_padding = Vec2::new(12.0, 8.0);
-                            }
-                            egui::ComboBox::from_id_salt("prefs_view_material_combo")
-                                .width(ui.available_width())
-                                .selected_text(current_tex_name)
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(
-                                        &mut self.prefs_draft.view.material,
-                                        MaterialMode::SolidColors,
-                                        "Solid Colors",
-                                    );
-                                    ui.selectable_value(
-                                        &mut self.prefs_draft.view.material,
-                                        MaterialMode::WoodPerPiece,
-                                        "Mixed Woods (per piece)",
-                                    );
-                                    ui.separator();
-                                    for (i, tex) in WOOD_TEXTURES.iter().enumerate() {
-                                        ui.selectable_value(
-                                            &mut self.prefs_draft.view.material,
-                                            MaterialMode::Wood(i),
-                                            tex.name,
-                                        );
-                                    }
-                                });
-                        });
-
-                        ui.add_space(6.0);
-                        if !matches!(self.prefs_draft.view.material, MaterialMode::SolidColors) {
-                            let tint_txt = format!(
-                                "{}%",
-                                (self.prefs_draft.view.wood_tint_amount * 100.0).round() as i32
-                            );
-                            full_slider_info(
-                                ui,
-                                "Wood tint",
-                                Some(&tint_txt),
-                                INFO_VIEW_WOOD_TINT,
-                                &mut self.prefs_draft.view.wood_tint_amount,
-                                0.0..=1.0,
-                                compact,
-                            );
-                        }
-                        let shadow_txt = format!(
-                            "{}%",
-                            (self.prefs_draft.view.shadow_amount * 100.0).round() as i32
-                        );
-                        full_slider_info(
-                            ui,
-                            "Shadows",
-                            Some(&shadow_txt),
-                            INFO_VIEW_SHADOWS,
-                            &mut self.prefs_draft.view.shadow_amount,
-                            0.0..=MAX_SHADOW_AMOUNT,
-                            compact,
-                        );
-                        checkbox_row_info(
-                            ui,
-                            &mut self.prefs_draft.view.checkered,
-                            "Checkered",
-                            INFO_VIEW_CHECKERED,
-                            compact,
-                        );
-                    });
-
-                egui::CollapsingHeader::new(RichText::new("Geometry & overlays").strong())
-                    .id_salt("prefs_view_geom")
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        Self::show_explode_control(
-                            ui,
-                            "Explode view",
-                            Some(INFO_VIEW_EXPLODE),
-                            &mut self.prefs_draft.view.exploded,
-                            compact,
-                        );
-                        let open_txt = format!(
-                            "{}%",
-                            (self.prefs_draft.view.open_amount * 100.0).round() as i32
-                        );
-                        full_slider_info(
-                            ui,
-                            "Open / gap",
-                            Some(&open_txt),
-                            INFO_VIEW_OPEN,
-                            &mut self.prefs_draft.view.open_amount,
-                            0.0..=1.0,
-                            compact,
-                        );
-                        let chamf_txt = format!("{:.3}", self.prefs_draft.view.chamfer_amount);
-                        full_slider_info(
-                            ui,
-                            "Edge chamfer",
-                            Some(&chamf_txt),
-                            INFO_VIEW_CHAMFER,
-                            &mut self.prefs_draft.view.chamfer_amount,
-                            0.0..=0.16,
-                            compact,
-                        );
-
-                        ui.add_space(6.0);
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        checkbox_row_info(
-                            ui,
-                            &mut self.prefs_draft.view.show_edges,
-                            "Edges",
-                            INFO_VIEW_EDGES,
-                            compact,
-                        );
-                        checkbox_row_info(
-                            ui,
-                            &mut self.prefs_draft.view.solid_pieces,
-                            "Solid Pieces",
-                            INFO_VIEW_SOLID,
-                            compact,
-                        );
-                        checkbox_row_info(
-                            ui,
-                            &mut self.prefs_draft.view.show_result_overlay,
-                            "Show Target",
-                            INFO_VIEW_TARGET,
-                            compact,
-                        );
-                    });
+                Self::show_view_settings_groups(
+                    ui,
+                    "prefs_view",
+                    &mut self.prefs_draft.view.material,
+                    &mut self.prefs_draft.view.wood_tint_amount,
+                    &mut self.prefs_draft.view.opacity,
+                    &mut self.prefs_draft.view.shadow_amount,
+                    &mut self.prefs_draft.view.checkered_amount,
+                    &mut self.prefs_draft.view.open_amount,
+                    &mut self.prefs_draft.view.chamfer_amount,
+                    &mut self.prefs_draft.view.edges_amount,
+                    &mut self.prefs_draft.view.solid_pieces,
+                    compact,
+                    is_mobile,
+                );
             }
         }
     }
@@ -6309,6 +6889,8 @@ impl PuzzleSolverApp {
         let mut do_cancel = false;
         let mut do_reset = false;
 
+        let pal = UiPalette::from_ui(ui);
+        let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
             if ui
                 .add(
@@ -6322,8 +6904,8 @@ impl PuzzleSolverApp {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                let save_btn = egui::Button::new(RichText::new("Save").color(Color32::WHITE))
-                    .fill(Color32::from_rgb(24, 108, 152))
+                let save_btn = egui::Button::new(RichText::new("Save").color(pal.accent_fg))
+                    .fill(pal.accent_bg)
                     .min_size(Vec2::new(if is_mobile { 88.0 } else { 76.0 }, btn_h));
                 if ui
                     .add(save_btn)
@@ -6346,23 +6928,25 @@ impl PuzzleSolverApp {
         });
 
         if do_reset {
-            self.reset_current_prefs_tab();
+            self.reset_current_prefs_tab(&ctx);
         }
         if do_cancel {
-            self.show_preferences = false;
+            self.cancel_preferences(&ctx);
         }
         if do_save {
-            self.save_preferences();
+            self.save_preferences(&ctx);
         }
     }
 
     fn show_mobile_preferences_frame(&mut self, ui: &mut egui::Ui) {
+        let pal = UiPalette::from_ui(ui);
+        let ctx = ui.ctx().clone();
         egui::Panel::top("mobile_prefs_header")
             .frame(
                 egui::Frame::NONE
-                    .fill(Color32::from_rgb(28, 31, 38))
+                    .fill(pal.bar_bg)
                     .inner_margin(egui::Margin::symmetric(12, 10))
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(52, 56, 66))),
+                    .stroke(Stroke::new(1.0, pal.border)),
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -6372,7 +6956,7 @@ impl PuzzleSolverApp {
                             .add(egui::Button::new("Close").min_size(Vec2::new(68.0, 34.0)))
                             .clicked()
                         {
-                            self.show_preferences = false;
+                            self.cancel_preferences(&ctx);
                         }
                     });
                 });
@@ -6383,9 +6967,9 @@ impl PuzzleSolverApp {
         egui::Panel::bottom("mobile_prefs_footer")
             .frame(
                 egui::Frame::NONE
-                    .fill(Color32::from_rgb(28, 31, 38))
+                    .fill(pal.bar_bg)
                     .inner_margin(egui::Margin::symmetric(12, 8))
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(52, 56, 66))),
+                    .stroke(Stroke::new(1.0, pal.border)),
             )
             .show(ui, |ui| {
                 self.show_preferences_footer(ui, true);
@@ -6394,7 +6978,7 @@ impl PuzzleSolverApp {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::NONE
-                    .fill(Color32::from_rgb(24, 26, 32))
+                    .fill(pal.panel_bg)
                     .inner_margin(egui::Margin::symmetric(12, 10)),
             )
             .show(ui, |ui| {
@@ -6424,26 +7008,44 @@ impl PuzzleSolverApp {
     fn show_dialogs(&mut self, ctx: &egui::Context, is_mobile: bool) {
         if self.show_preferences && !is_mobile {
             let mut open = self.show_preferences;
+            let max_h = (ctx.content_rect().height() - 40.0).max(320.0);
             egui::Window::new("Preferences")
                 .open(&mut open)
                 .collapsible(false)
+                .resizable(true)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .default_size([460.0, 520.0])
-                .min_width(380.0)
+                .default_size([480.0, 560.0_f32.min(max_h)])
+                .min_size([400.0, 320.0])
                 .show(ctx, |ui| {
-                    self.show_preferences_tabs(ui, false);
-                    ui.separator();
-                    egui::ScrollArea::vertical()
-                        .id_salt("desktop_prefs_scroll")
-                        .max_height(390.0)
+                    egui::Panel::top("desktop_prefs_tabs")
+                        .frame(egui::Frame::NONE)
+                        .show_separator_line(false)
                         .show(ui, |ui| {
-                            self.show_preferences_body(ui, false);
+                            self.show_preferences_tabs(ui, false);
+                            ui.add_space(4.0);
+                            ui.separator();
                         });
-                    ui.separator();
-                    self.show_preferences_footer(ui, false);
+                    egui::Panel::bottom("desktop_prefs_footer")
+                        .frame(egui::Frame::NONE)
+                        .show_separator_line(false)
+                        .show(ui, |ui| {
+                            ui.separator();
+                            ui.add_space(2.0);
+                            self.show_preferences_footer(ui, false);
+                        });
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("desktop_prefs_scroll")
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    self.show_preferences_body(ui, false);
+                                });
+                        });
                 });
             if !open {
-                self.show_preferences = false;
+                self.cancel_preferences(ctx);
             }
         }
 
@@ -6466,9 +7068,10 @@ impl PuzzleSolverApp {
                         ui.checkbox(&mut self.puzzle.info_popup, "Show automatically on load")
                             .on_hover_text(INFO_INFO_AUTO_POPUP);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let pal = UiPalette::from_ui(ui);
                             let store_btn =
-                                egui::Button::new(RichText::new("Store").color(Color32::WHITE))
-                                    .fill(Color32::from_rgb(24, 108, 152))
+                                egui::Button::new(RichText::new("Store").color(pal.accent_fg))
+                                    .fill(pal.accent_bg)
                                     .min_size(Vec2::new(72.0, 26.0));
                             if ui
                                 .add(store_btn)
@@ -6480,6 +7083,7 @@ impl PuzzleSolverApp {
                                     .lines()
                                     .map(ToString::to_string)
                                     .collect();
+                                self.mark_web_autosave_dirty(true);
                                 self.status_message = "Stored puzzle info".to_string();
                             }
                         });
@@ -6569,9 +7173,10 @@ impl PuzzleSolverApp {
                     ui.add_space(6.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
+                        let pal = UiPalette::from_ui(ui);
                         let apply_btn =
-                            egui::Button::new(RichText::new("Apply").color(Color32::WHITE))
-                                .fill(Color32::from_rgb(24, 108, 152))
+                            egui::Button::new(RichText::new("Apply").color(pal.accent_fg))
+                                .fill(pal.accent_bg)
                                 .min_size(Vec2::new(72.0, 26.0));
                         if ui
                             .add(apply_btn)
@@ -6644,6 +7249,8 @@ impl PuzzleSolverApp {
         if let Some((puzzle, suggested_name, report_summary)) = imported_bt {
             self.stop_background_runners();
             self.apply_loaded_puzzle(suggested_name, None, puzzle);
+            self.reset_web_autosave_warning();
+            self.mark_web_autosave_dirty(true);
             self.mobile_show_view = false;
             self.status_message = report_summary;
         }
@@ -6673,9 +7280,20 @@ impl PuzzleSolverApp {
 }
 
 impl eframe::App for PuzzleSolverApp {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        #[cfg(target_arch = "wasm32")]
+        if self.prefs.appearance.web_autosave && self.web_autosave_dirty {
+            let _ = self.flush_web_autosave(self.web_autosave_last_save);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.last_dark_mode = ctx.theme() == egui::Theme::Dark;
+        let pal = UiPalette::from_dark_mode(self.last_dark_mode);
         self.poll_background_events(&ctx);
+        #[cfg(target_arch = "wasm32")]
+        self.tick_web_autosave(&ctx);
         self.update_auto_camera(&ctx);
         self.update_playback(&ctx);
         #[cfg(not(target_arch = "wasm32"))]
@@ -6757,9 +7375,9 @@ impl eframe::App for PuzzleSolverApp {
                 .size_range((usable_h * 0.25)..=(usable_h * 0.78))
                 .frame(
                     egui::Frame::NONE
-                        .fill(Color32::from_rgb(24, 26, 32))
+                        .fill(pal.panel_bg)
                         .inner_margin(egui::Margin::symmetric(10, 8))
-                        .stroke(Stroke::new(1.0, Color32::from_rgb(48, 52, 62))),
+                        .stroke(Stroke::new(1.0, pal.border)),
                 )
                 .show(ui, |ui| {
                     ui.spacing_mut().interact_size.y = 32.0;
@@ -6795,7 +7413,7 @@ impl eframe::App for PuzzleSolverApp {
             }
 
             egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(Color32::from_rgb(20, 22, 28)))
+                .frame(egui::Frame::NONE.fill(pal.viewport_bg))
                 .show(ui, |ui| {
                     let avail = ui.available_size().max(Vec2::new(64.0, 64.0));
                     if let Some(ref renderer) = self.renderer {
@@ -6826,6 +7444,8 @@ impl eframe::App for PuzzleSolverApp {
                     });
                 });
 
+            let reset_cam = self.show_right_view_panel(ui);
+
             if self.mode == AppMode::Movie {
                 let has_sol = !self.puzzle.solutions.is_empty();
                 let prev_ph = self.movie.playhead;
@@ -6836,9 +7456,9 @@ impl eframe::App for PuzzleSolverApp {
                     .size_range(128.0..=260.0)
                     .frame(
                         egui::Frame::NONE
-                            .fill(Color32::from_rgb(24, 27, 34))
+                            .fill(pal.panel_bg)
                             .inner_margin(egui::Margin::symmetric(10, 6))
-                            .stroke(Stroke::new(1.0, Color32::from_rgb(52, 56, 66))),
+                            .stroke(Stroke::new(1.0, pal.border)),
                     )
                     .show(ui, |ui| {
                         let acts = self
@@ -6855,6 +7475,9 @@ impl eframe::App for PuzzleSolverApp {
             }
 
             let scene = self.build_scene();
+            if reset_cam {
+                self.camera.reset_for_grid(&scene.grid);
+            }
             if self.mode != self.last_mode_for_cam || scene.grid.max != self.last_cam_grid_max {
                 if self.mode == AppMode::Movie && !self.movie.is_empty() {
                     self.movie.apply_camera_to(&mut self.camera);
@@ -6866,17 +7489,8 @@ impl eframe::App for PuzzleSolverApp {
             }
 
             egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(Color32::from_rgb(20, 22, 28)))
+                .frame(egui::Frame::NONE.fill(pal.viewport_bg))
                 .show(ui, |ui| {
-                    egui::Frame::NONE
-                        .fill(Color32::from_rgb(31, 34, 42))
-                        .inner_margin(egui::Margin::symmetric(8, 6))
-                        .stroke(Stroke::new(1.0, Color32::from_rgb(52, 56, 66)))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            self.show_viewport_controls(ui, &scene.grid);
-                        });
-
                     let avail = ui.available_size().max(Vec2::new(64.0, 64.0));
                     if let Some(ref renderer) = self.renderer {
                         if show_3d_viewport(ui, renderer, scene, &mut self.camera, avail) {
@@ -7062,6 +7676,17 @@ fn estimate_remaining_str(elapsed_ms: u64, progress: u32, running: bool) -> Stri
         format!("~{:.1}k years", rem_ms / (1e3 * YEAR_MS))
     } else {
         format!("~{}", format_timespan_ms(rem_ms.round() as u64))
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn format_bytes(bytes: usize) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
     }
 }
 

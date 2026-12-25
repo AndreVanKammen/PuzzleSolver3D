@@ -32,7 +32,8 @@ pub struct VoxelRenderOptions {
     pub material: MaterialMode,
     /// Wood tint strength from `0.0` (no tint / pure wood) to `1.0` (full piece-color tint).
     pub wood_tint_amount: f32,
-    pub show_edges: bool,
+    /// Edge outline intensity: `0.0` (off) to `1.0` (solid opaque edge outlines).
+    pub edges_amount: f32,
     /// When `true`, adjacent blocks of each piece are merged into solid pieces with chamfers and edges only on outer boundaries.
     pub solid_pieces: bool,
     /// Directional shadow strength: `0.0` (no shadow), `1.0` (default), up to `1.35` (stronger).
@@ -46,7 +47,10 @@ pub struct VoxelRenderOptions {
     /// Edge chamfer/bevel width: `0.0` (sharp 90° edges) to `0.16` (heavy bevel).
     pub chamfer_amount: f32,
     pub exploded: f32,
-    pub checkered: bool,
+    /// Checkerboard voxel contrast: `0.0` (off) to `1.0` (strong alternating darkening).
+    pub checkered_amount: f32,
+    /// Global piece (and solid cage) opacity: `0.0` (transparent / edges only) to `1.0` (solid).
+    pub opacity: f32,
     pub piece_visible: [bool; MAX_PIECES],
     pub highlight_piece: Option<u8>,
 }
@@ -56,7 +60,7 @@ impl Default for VoxelRenderOptions {
         Self {
             material: MaterialMode::WoodPerPiece, // Mixed Woods
             wood_tint_amount: 0.0,
-            show_edges: false,
+            edges_amount: 0.0,
             solid_pieces: true,
             shadow_amount: 1.0,
             show_result_overlay: false,
@@ -64,7 +68,8 @@ impl Default for VoxelRenderOptions {
             open_amount: 0.03,
             chamfer_amount: 0.03,
             exploded: 0.0,
-            checkered: false,
+            checkered_amount: 0.0,
+            opacity: 1.0,
             piece_visible: [true; MAX_PIECES],
             highlight_piece: None,
         }
@@ -91,6 +96,8 @@ pub struct RenderSceneData {
     pub hover_is_erase: bool,
     /// Optional list of individual pieces to render in a shared-camera grid of sub-viewports.
     pub piece_grid: Option<Vec<VoxelGrid>>,
+    /// Use a light neutral backdrop matching the Light UI theme.
+    pub light_background: bool,
     pub options: VoxelRenderOptions,
 }
 
@@ -106,6 +113,7 @@ impl Default for RenderSceneData {
             hover_layer: None,
             hover_is_erase: false,
             piece_grid: None,
+            light_background: false,
             options: VoxelRenderOptions::default(),
         }
     }
@@ -251,7 +259,7 @@ struct PieceCacheKey {
     show_edges: bool,
     open_pct: u8,
     chamfer_mm: u16,
-    checkered: bool,
+    checkered_pct: u8,
     highlight_piece: Option<u8>,
     is_wood: bool,
     wood_tint_pct: u8,
@@ -296,7 +304,7 @@ struct CageCacheKey {
     show_edges: bool,
     open_pct: u8,
     chamfer_mm: u16,
-    checkered: bool,
+    checkered_pct: u8,
 }
 
 struct CachedCageMesh {
@@ -314,10 +322,35 @@ struct ShadowCacheKey {
     key_dir_mm: [i32; 3],
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct TranslucentSortKey {
+    cache_key: PieceCacheKey,
+    cage_key: Option<CageCacheKey>,
+    include_cage: bool,
+    piece_visible: [bool; MAX_PIECES],
+    piece_alpha_u8: [u8; MAX_PIECES],
+    cage_alpha_u8: u8,
+    translations_mm: [[i32; 3]; MAX_PIECES],
+    material_tag: u8, // 0 = SolidColors, 1 = WoodPerPiece, 2+idx = Wood(idx)
+    cam_dir_q: [i32; 3],
+    cam_dist_q: i32,
+}
+
+struct TranslucentSortCache {
+    key: TranslucentSortKey,
+    mesh: Mesh,
+}
+
 struct CachedPieceMeshes {
     /// Piece index `0..MAX_PIECES`
     piece_idx: usize,
     solid_mesh: Mesh,
+    /// CPU copy of un-transformed solid triangles (3 vertices per triangle) for back-to-front translucent sorting.
+    solid_positions: Vec<Vec3>,
+    solid_normals: Vec<Vec3>,
+    solid_uvs: Vec<TdVec2>,
+    solid_colors: Vec<Srgba>,
+    tri_centroids: Vec<Vec3>,
     edge_mesh: Option<Mesh>,
     /// Outside-only wireframe raster shown when the piece is toggled off.
     ghost_raster_mesh: Option<Mesh>,
@@ -335,9 +368,13 @@ struct PieceMeshCache {
 pub struct ThreeDRenderer {
     context: Context,
     wood_textures: Vec<Texture2DRef>,
+    wood_atlas: Option<Texture2DRef>,
+    wood_atlas_tile_w: f32,
+    wood_atlas_slots: usize,
     cache: Option<PieceMeshCache>,
     piece_grid_cache: Vec<Option<PieceMeshCache>>,
     cage_cache: Option<CachedCageMesh>,
+    translucent_cache: Option<TranslucentSortCache>,
     result_raster: Option<CachedResultRaster>,
     hover_cache: Option<CachedHoverMeshes>,
     // Viewer-fixed three-point lighting rig (directions updated from camera view each frame).
@@ -358,6 +395,10 @@ impl ThreeDRenderer {
             .iter()
             .filter_map(|asset| decode_png_to_texture(&context, asset.png_bytes))
             .collect();
+        let (wood_atlas, wood_atlas_tile_w, wood_atlas_slots) = match build_wood_atlas(&context) {
+            Some((tex, tw, slots)) => (Some(tex), tw, slots),
+            None => (None, 128.0, 1),
+        };
 
         // Viewer-fixed three-point lighting rig:
         // - Warm key light from upper-left-front casting real-time shadow maps.
@@ -392,9 +433,13 @@ impl ThreeDRenderer {
         Self {
             context,
             wood_textures,
+            wood_atlas,
+            wood_atlas_tile_w,
+            wood_atlas_slots,
             cache: None,
             piece_grid_cache: Vec::new(),
             cage_cache: None,
+            translucent_cache: None,
             result_raster: None,
             hover_cache: None,
             ambient_light,
@@ -447,7 +492,11 @@ impl ThreeDRenderer {
         if scissor.width == 0 || scissor.height == 0 {
             return;
         }
-        let clear = ClearState::color_and_depth(0.075, 0.082, 0.105, 1.0, 1.0);
+        let clear = if scene.light_background {
+            ClearState::color_and_depth(0.89, 0.905, 0.93, 1.0, 1.0)
+        } else {
+            ClearState::color_and_depth(0.075, 0.082, 0.105, 1.0, 1.0)
+        };
         target.clear_partially(scissor, clear);
 
         if let Some(ref pieces) = scene.piece_grid {
@@ -538,7 +587,11 @@ impl ThreeDRenderer {
             0.1,
             500.0,
         );
-        let clear = ClearState::color_and_depth(0.075, 0.082, 0.105, 1.0, 1.0);
+        let clear = if scene.light_background {
+            ClearState::color_and_depth(0.89, 0.905, 0.93, 1.0, 1.0)
+        } else {
+            ClearState::color_and_depth(0.075, 0.082, 0.105, 1.0, 1.0)
+        };
         target.clear_partially(scissor, clear);
 
         if scene.grid.max.x > 0 && scene.grid.max.y > 0 && scene.grid.max.z > 0 {
@@ -697,15 +750,20 @@ impl ThreeDRenderer {
                 height: (cy1 - cy0) as u32,
             };
 
-            let cache_key = PieceCacheKey {
+        let show_edges = grid_opts.edges_amount > 0.005;
+        let edges_amount = grid_opts.edges_amount.clamp(0.0, 1.0);
+        let checkered_pct = (grid_opts.checkered_amount.clamp(0.0, 1.0) * 100.0).round() as u8;
+        let global_opacity = grid_opts.opacity.clamp(0.0, 1.0);
+
+        let cache_key = PieceCacheKey {
                 grid_max: piece.max,
                 center_max: piece.max,
                 grid_data: piece.data.clone(),
                 solid_pieces: grid_opts.solid_pieces,
-                show_edges: grid_opts.show_edges,
+                show_edges,
                 open_pct,
                 chamfer_mm,
-                checkered: grid_opts.checkered,
+                checkered_pct,
                 highlight_piece: None,
                 is_wood,
                 wood_tint_pct,
@@ -742,46 +800,111 @@ impl ThreeDRenderer {
             );
 
             if let Some(ref cache) = self.piece_grid_cache[idx] {
-                for cp in &cache.pieces {
-                    phys.albedo_texture = match grid_opts.material {
-                        MaterialMode::SolidColors => None,
-                        MaterialMode::Wood(widx) => self.wood_textures.get(widx).cloned(),
-                        MaterialMode::WoodPerPiece => {
-                            if self.wood_textures.is_empty() {
-                                None
-                            } else {
-                                Some(self.wood_textures[idx % self.wood_textures.len()].clone())
+                if global_opacity >= 0.99 {
+                    for cp in &cache.pieces {
+                        phys.albedo_texture = match grid_opts.material {
+                            MaterialMode::SolidColors => None,
+                            MaterialMode::Wood(widx) => self.wood_textures.get(widx).cloned(),
+                            MaterialMode::WoodPerPiece => {
+                                if self.wood_textures.is_empty() {
+                                    None
+                                } else {
+                                    Some(self.wood_textures[idx % self.wood_textures.len()].clone())
+                                }
                             }
-                        }
-                    };
-                    target.render_partially_with_material(
-                        sub_scissor,
-                        &phys,
-                        &cell_cam,
-                        [&cp.solid_mesh],
-                        &[
-                            &self.ambient_light,
-                            &self.key_light_unshadowed,
-                            &self.fill_light,
-                            &self.rim_light,
-                        ],
-                    );
-                }
-
-                if grid_opts.show_edges {
-                    let mut cmat = ColorMaterial::new_opaque(
+                        };
+                        target.render_partially_with_material(
+                            sub_scissor,
+                            &phys,
+                            &cell_cam,
+                            [&cp.solid_mesh],
+                            &[
+                                &self.ambient_light,
+                                &self.key_light_unshadowed,
+                                &self.fill_light,
+                                &self.rim_light,
+                            ],
+                        );
+                    }
+                } else if global_opacity > 0.01 {
+                    let alpha = (global_opacity * 255.0).round().clamp(1.0, 255.0) as u8;
+                    let mut tmat = PhysicalMaterial::new_transparent(
                         &self.context,
                         &CpuMaterial {
-                            albedo: Srgba::new(15, 16, 20, 255),
+                            albedo: Srgba::WHITE,
+                            roughness: 0.44,
+                            metallic: 0.06,
                             ..Default::default()
                         },
                     );
-                    cmat.render_states = RenderStates {
-                        write_mask: WriteMask::COLOR_AND_DEPTH,
-                        depth_test: DepthTest::LessOrEqual,
+                    tmat.render_states = RenderStates {
+                        write_mask: WriteMask::COLOR,
+                        depth_test: DepthTest::Less,
                         cull: Cull::Back,
-                        blend: Blend::Disabled,
+                        blend: Blend::TRANSPARENCY,
                     };
+                    for cp in &cache.pieces {
+                        tmat.albedo_texture = match grid_opts.material {
+                            MaterialMode::SolidColors => None,
+                            MaterialMode::Wood(widx) => self.wood_textures.get(widx).cloned(),
+                            MaterialMode::WoodPerPiece => {
+                                if self.wood_textures.is_empty() {
+                                    None
+                                } else {
+                                    Some(self.wood_textures[idx % self.wood_textures.len()].clone())
+                                }
+                            }
+                        };
+                        let sorted = build_sorted_single_piece_mesh(&self.context, cp, cam_pos, alpha);
+                        target.render_partially_with_material(
+                            sub_scissor,
+                            &tmat,
+                            &cell_cam,
+                            [&sorted],
+                            &[
+                                &self.ambient_light,
+                                &self.key_light_unshadowed,
+                                &self.fill_light,
+                                &self.rim_light,
+                            ],
+                        );
+                    }
+                }
+
+                if show_edges {
+                    let edge_alpha = (edges_amount * 255.0).round().clamp(1.0, 255.0) as u8;
+                    let mut cmat = if edges_amount >= 0.99 && global_opacity >= 0.99 {
+                        let mut m = ColorMaterial::new_opaque(
+                            &self.context,
+                            &CpuMaterial {
+                                albedo: Srgba::new(15, 16, 20, 255),
+                                ..Default::default()
+                            },
+                        );
+                        m.render_states = RenderStates {
+                            write_mask: WriteMask::COLOR_AND_DEPTH,
+                            depth_test: DepthTest::LessOrEqual,
+                            cull: Cull::Back,
+                            blend: Blend::Disabled,
+                        };
+                        m
+                    } else {
+                        let mut m = ColorMaterial::new_transparent(
+                            &self.context,
+                            &CpuMaterial {
+                                albedo: Srgba::new(15, 16, 20, edge_alpha),
+                                ..Default::default()
+                            },
+                        );
+                        m.render_states = RenderStates {
+                            write_mask: WriteMask::COLOR,
+                            depth_test: DepthTest::LessOrEqual,
+                            cull: Cull::Back,
+                            blend: Blend::TRANSPARENCY,
+                        };
+                        m
+                    };
+                    let _ = &mut cmat;
                     for cp in &cache.pieces {
                         if let Some(ref edge_gpu) = cp.edge_mesh {
                             target.render_partially_with_material(
@@ -837,15 +960,20 @@ impl ThreeDRenderer {
             [true; MAX_PIECES]
         };
 
+        let edges_amount = scene.options.edges_amount.clamp(0.0, 1.0);
+        let show_edges = edges_amount > 0.005;
+        let checkered_pct = (scene.options.checkered_amount.clamp(0.0, 1.0) * 100.0).round() as u8;
+        let global_opacity = scene.options.opacity.clamp(0.0, 1.0);
+
         let cache_key = PieceCacheKey {
             grid_max: scene.grid.max,
             center_max,
             grid_data: scene.grid.data.clone(),
             solid_pieces: scene.options.solid_pieces,
-            show_edges: scene.options.show_edges,
+            show_edges,
             open_pct,
             chamfer_mm,
-            checkered: scene.options.checkered,
+            checkered_pct,
             highlight_piece: scene.options.highlight_piece,
             is_wood,
             wood_tint_pct,
@@ -884,10 +1012,10 @@ impl ThreeDRenderer {
                     center_max,
                     cage_data: norm_data,
                     solid_pieces: scene.options.solid_pieces,
-                    show_edges: scene.options.show_edges,
+                    show_edges,
                     open_pct,
                     chamfer_mm,
-                    checkered: scene.options.checkered,
+                    checkered_pct,
                 };
                 if self.cage_cache.as_ref().is_none_or(|c| c.key != ckey) {
                     let norm_grid = VoxelGrid {
@@ -989,8 +1117,10 @@ impl ThreeDRenderer {
         // Update directional shadow map when geometry, visibility, positions, or light direction change.
         let mut shadow_casters = [false; MAX_PIECES];
         for i in 0..MAX_PIECES {
-            shadow_casters[i] = scene.options.piece_visible[i] && scene.piece_opacity[i] >= 0.5;
+            shadow_casters[i] = scene.options.piece_visible[i]
+                && (scene.piece_opacity[i].clamp(0.0, 1.0) * global_opacity) >= 0.5;
         }
+        let cage_casts_shadow = has_active_cage && scene.options.show_cage && global_opacity >= 0.5;
         if s > 0.01 {
             let key_dir_mm = [
                 (key_dir.x * 1000.0).round() as i32,
@@ -998,8 +1128,8 @@ impl ThreeDRenderer {
                 (key_dir.z * 1000.0).round() as i32,
             ];
             let new_shadow_key = ShadowCacheKey {
-                cache_key,
-                cage_key: if has_active_cage && scene.options.show_cage {
+                cache_key: cache_key.clone(),
+                cage_key: if cage_casts_shadow {
                     active_cage_key.clone()
                 } else {
                     None
@@ -1014,7 +1144,7 @@ impl ThreeDRenderer {
                     .filter(|cp| shadow_casters[cp.piece_idx])
                     .map(|cp| &cp.solid_mesh)
                     .collect();
-                if has_active_cage && scene.options.show_cage {
+                if cage_casts_shadow {
                     if let Some(ref c) = self.cage_cache {
                         casters.push(&c.mesh.solid_mesh);
                     }
@@ -1054,7 +1184,7 @@ impl ThreeDRenderer {
         let cam_pos = camera.position();
 
         for (ci, cp) in cached_pieces.iter().enumerate() {
-            let opacity = scene.piece_opacity[cp.piece_idx].clamp(0.0, 1.0);
+            let opacity = scene.piece_opacity[cp.piece_idx].clamp(0.0, 1.0) * global_opacity;
             if !scene.options.piece_visible[cp.piece_idx] || opacity <= 0.01 {
                 continue;
             }
@@ -1090,7 +1220,7 @@ impl ThreeDRenderer {
         }
 
         // Pass 1b: Stationary brushed-steel immovable cage (never explodes or slides).
-        if has_active_cage && scene.options.show_cage {
+        if has_active_cage && scene.options.show_cage && global_opacity >= 0.99 {
             if let Some(ref c) = self.cage_cache {
                 let mut cage_mat = PhysicalMaterial::new_opaque(
                     &self.context,
@@ -1118,20 +1248,39 @@ impl ThreeDRenderer {
             }
         }
 
-        // Pass 2: Opaque edge outlines on visible non-faded pieces (depth-tested LessOrEqual).
-        if scene.options.show_edges {
-            let mut cmat = ColorMaterial::new_opaque(
-                &self.context,
-                &CpuMaterial {
-                    albedo: Srgba::new(15, 16, 20, 255),
-                    ..Default::default()
-                },
-            );
-            cmat.render_states = RenderStates {
-                write_mask: WriteMask::COLOR_AND_DEPTH,
-                depth_test: DepthTest::LessOrEqual,
-                cull: Cull::Back,
-                blend: Blend::Disabled,
+        // Pass 2 (opaque mode): edge outlines right after opaque geometry so hidden back edges are depth-occluded.
+        if show_edges && global_opacity >= 0.99 {
+            let edge_alpha = (edges_amount * 255.0).round().clamp(1.0, 255.0) as u8;
+            let cmat = if edges_amount >= 0.99 {
+                let mut m = ColorMaterial::new_opaque(
+                    &self.context,
+                    &CpuMaterial {
+                        albedo: Srgba::new(15, 16, 20, 255),
+                        ..Default::default()
+                    },
+                );
+                m.render_states = RenderStates {
+                    write_mask: WriteMask::COLOR_AND_DEPTH,
+                    depth_test: DepthTest::LessOrEqual,
+                    cull: Cull::Back,
+                    blend: Blend::Disabled,
+                };
+                m
+            } else {
+                let mut m = ColorMaterial::new_transparent(
+                    &self.context,
+                    &CpuMaterial {
+                        albedo: Srgba::new(15, 16, 20, edge_alpha),
+                        ..Default::default()
+                    },
+                );
+                m.render_states = RenderStates {
+                    write_mask: WriteMask::COLOR,
+                    depth_test: DepthTest::LessOrEqual,
+                    cull: Cull::Back,
+                    blend: Blend::TRANSPARENCY,
+                };
+                m
             };
             for cp in cached_pieces.iter_mut() {
                 if !scene.options.piece_visible[cp.piece_idx]
@@ -1161,44 +1310,180 @@ impl ThreeDRenderer {
             }
         }
 
-        // Pass 2b: Translucent fading pieces sliding out of the puzzle (sorted back-to-front).
-        if !fading_indices.is_empty() {
-            fading_indices.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
-            let fade_states = RenderStates {
-                write_mask: WriteMask::COLOR,
-                depth_test: DepthTest::Less,
-                cull: Cull::Back,
-                blend: Blend::TRANSPARENCY,
+        // Pass 2b: Exact global back-to-front triangle-sorted translucent pass
+        // (covers both global Opacity < 1.0 and disassembly fade-outs, plus translucent solid cage).
+        let include_translucent_cage =
+            has_active_cage && scene.options.show_cage && global_opacity > 0.01 && global_opacity < 0.99;
+        if !fading_indices.is_empty() || include_translucent_cage {
+            let mut piece_alpha_u8 = [0u8; MAX_PIECES];
+            for &(ci, opacity, _) in &fading_indices {
+                let pidx = cached_pieces[ci].piece_idx;
+                piece_alpha_u8[pidx] = (opacity * 255.0).round().clamp(1.0, 254.0) as u8;
+            }
+            let cage_alpha_u8 = if include_translucent_cage {
+                (global_opacity * 255.0).round().clamp(1.0, 254.0) as u8
+            } else {
+                0
             };
-            for (ci, opacity, _) in fading_indices {
-                let cp = &cached_pieces[ci];
-                let alpha = (opacity * 255.0).round().clamp(0.0, 255.0) as u8;
+            let material_tag = match scene.options.material {
+                MaterialMode::SolidColors => 0u8,
+                MaterialMode::WoodPerPiece => 1u8,
+                MaterialMode::Wood(idx) => 2u8.saturating_add(idx as u8),
+            };
+            let cam_dir_v = cam_pos - camera.target();
+            let cam_dist = cam_dir_v.magnitude();
+            let cam_dir_n = if cam_dist > 1e-4 {
+                cam_dir_v / cam_dist
+            } else {
+                vec3(0.0, 0.0, 1.0)
+            };
+            let sort_key = TranslucentSortKey {
+                cache_key: cache_key.clone(),
+                cage_key: active_cage_key.clone(),
+                include_cage: include_translucent_cage,
+                piece_visible: scene.options.piece_visible,
+                piece_alpha_u8,
+                cage_alpha_u8,
+                translations_mm,
+                material_tag,
+                cam_dir_q: [
+                    (cam_dir_n.x * 40.0).round() as i32,
+                    (cam_dir_n.y * 40.0).round() as i32,
+                    (cam_dir_n.z * 40.0).round() as i32,
+                ],
+                cam_dist_q: (cam_dist * 4.0).round() as i32,
+            };
+
+            let need_resort = self
+                .translucent_cache
+                .as_ref()
+                .is_none_or(|tc| tc.key != sort_key);
+            if need_resort {
+                let use_atlas = !matches!(scene.options.material, MaterialMode::SolidColors)
+                    && self.wood_atlas.is_some();
+                let num_slots = self.wood_atlas_slots;
+                let tile_w = self.wood_atlas_tile_w;
+                let white_slot = num_slots.saturating_sub(1);
+
+                let mut total_tris = 0usize;
+                for &(ci, _, _) in &fading_indices {
+                    total_tris += cached_pieces[ci].tri_centroids.len();
+                }
+                if include_translucent_cage {
+                    if let Some(ref c) = self.cage_cache {
+                        total_tris += c.mesh.tri_centroids.len();
+                    }
+                }
+
+                // `(dist_sq, source_is_cage, cache_piece_idx, tri_idx)`
+                let mut order: Vec<(f32, bool, usize, usize)> = Vec::with_capacity(total_tris);
+                for &(ci, _, _) in &fading_indices {
+                    let cp = &cached_pieces[ci];
+                    let t = piece_translations[cp.piece_idx];
+                    for (ti, &tc) in cp.tri_centroids.iter().enumerate() {
+                        let d2 = (tc + t - cam_pos).magnitude2();
+                        order.push((d2, false, ci, ti));
+                    }
+                }
+                if include_translucent_cage {
+                    if let Some(ref c) = self.cage_cache {
+                        for (ti, &tc) in c.mesh.tri_centroids.iter().enumerate() {
+                            let d2 = (tc - cam_pos).magnitude2();
+                            order.push((d2, true, 0, ti));
+                        }
+                    }
+                }
+                order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+
+                let mut pos_out = Vec::with_capacity(order.len() * 3);
+                let mut norm_out = Vec::with_capacity(order.len() * 3);
+                let mut uv_out = Vec::with_capacity(order.len() * 3);
+                let mut col_out = Vec::with_capacity(order.len() * 3);
+
+                for &(_, is_cage, ci, ti) in &order {
+                    let (cp, trans, alpha, slot) = if is_cage {
+                        let c = self.cage_cache.as_ref().unwrap();
+                        (&c.mesh, vec3(0.0, 0.0, 0.0), cage_alpha_u8, white_slot)
+                    } else {
+                        let cp = &cached_pieces[ci];
+                        let s = match scene.options.material {
+                            MaterialMode::SolidColors => white_slot,
+                            MaterialMode::Wood(idx) => idx.min(white_slot.saturating_sub(1)),
+                            MaterialMode::WoodPerPiece => {
+                                if white_slot == 0 {
+                                    0
+                                } else {
+                                    cp.piece_idx % white_slot
+                                }
+                            }
+                        };
+                        (
+                            cp,
+                            piece_translations[cp.piece_idx],
+                            piece_alpha_u8[cp.piece_idx],
+                            s,
+                        )
+                    };
+                    let base = ti * 3;
+                    let tri_uvs = [
+                        cp.solid_uvs[base],
+                        cp.solid_uvs[base + 1],
+                        cp.solid_uvs[base + 2],
+                    ];
+                    let mapped_uvs = if use_atlas {
+                        map_tri_uvs_to_atlas(tri_uvs, slot, num_slots, tile_w)
+                    } else {
+                        tri_uvs
+                    };
+                    for k in 0..3 {
+                        let vi = base + k;
+                        pos_out.push(cp.solid_positions[vi] + trans);
+                        norm_out.push(cp.solid_normals[vi]);
+                        uv_out.push(mapped_uvs[k]);
+                        let c = cp.solid_colors[vi];
+                        col_out.push(Srgba::new(c.r, c.g, c.b, alpha));
+                    }
+                }
+
+                let cpu = CpuMesh {
+                    positions: three_d::Positions::F32(pos_out),
+                    normals: Some(norm_out),
+                    uvs: Some(uv_out),
+                    colors: Some(col_out),
+                    ..Default::default()
+                };
+                self.translucent_cache = Some(TranslucentSortCache {
+                    key: sort_key,
+                    mesh: Mesh::new(&self.context, &cpu),
+                });
+            }
+
+            if let Some(ref tc) = self.translucent_cache {
                 let mut tmat = PhysicalMaterial::new_transparent(
                     &self.context,
                     &CpuMaterial {
-                        albedo: Srgba::new(255, 255, 255, alpha),
+                        albedo: Srgba::WHITE,
                         roughness: 0.44,
                         metallic: 0.06,
                         ..Default::default()
                     },
                 );
-                tmat.albedo_texture = match scene.options.material {
-                    MaterialMode::SolidColors => None,
-                    MaterialMode::Wood(idx) => self.wood_textures.get(idx).cloned(),
-                    MaterialMode::WoodPerPiece => {
-                        if self.wood_textures.is_empty() {
-                            None
-                        } else {
-                            Some(self.wood_textures[cp.piece_idx % self.wood_textures.len()].clone())
-                        }
-                    }
+                tmat.albedo_texture = if matches!(scene.options.material, MaterialMode::SolidColors) {
+                    None
+                } else {
+                    self.wood_atlas.clone()
                 };
-                tmat.render_states = fade_states;
+                tmat.render_states = RenderStates {
+                    write_mask: WriteMask::COLOR,
+                    depth_test: DepthTest::Less,
+                    cull: Cull::Back,
+                    blend: Blend::TRANSPARENCY,
+                };
                 target.render_partially_with_material(
                     scissor,
                     &tmat,
                     camera,
-                    [&cp.solid_mesh],
+                    [&tc.mesh],
                     &[
                         &self.ambient_light,
                         &self.key_light,
@@ -1207,6 +1492,50 @@ impl ThreeDRenderer {
                         &self.rim_light,
                     ],
                 );
+            }
+        }
+
+        // Pass 2c (translucent / X-ray mode): draw edges AFTER translucent fills so internal edges remain visible.
+        if show_edges && global_opacity < 0.99 {
+            let edge_alpha = (edges_amount * 255.0).round().clamp(1.0, 255.0) as u8;
+            let mut cmat = ColorMaterial::new_transparent(
+                &self.context,
+                &CpuMaterial {
+                    albedo: Srgba::new(15, 16, 20, edge_alpha),
+                    ..Default::default()
+                },
+            );
+            cmat.render_states = RenderStates {
+                write_mask: WriteMask::COLOR,
+                depth_test: DepthTest::LessOrEqual,
+                cull: Cull::Back,
+                blend: Blend::TRANSPARENCY,
+            };
+            for cp in cached_pieces.iter_mut() {
+                if !scene.options.piece_visible[cp.piece_idx]
+                    || scene.piece_opacity[cp.piece_idx] < 0.5
+                {
+                    continue;
+                }
+                if let Some(ref mut edge_gpu) = cp.edge_mesh {
+                    edge_gpu.set_transformation(Mat4::from_translation(
+                        piece_translations[cp.piece_idx],
+                    ));
+                    target.render_partially_with_material(scissor, &cmat, camera, [edge_gpu], &[]);
+                }
+            }
+            if has_active_cage && scene.options.show_cage {
+                if let Some(ref c) = self.cage_cache {
+                    if let Some(ref edge_gpu) = c.mesh.edge_mesh {
+                        target.render_partially_with_material(
+                            scissor,
+                            &cmat,
+                            camera,
+                            [edge_gpu],
+                            &[],
+                        );
+                    }
+                }
             }
         }
 
@@ -1609,7 +1938,12 @@ pub fn show_3d_viewport(
         let cell_w = rect.width() / cols as f32;
         let cell_h = rect.height() / rows as f32;
         let painter = ui.painter_at(rect);
-        let border = egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28));
+        let border_col = if ui.visuals().dark_mode {
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28)
+        } else {
+            egui::Color32::from_rgba_unmultiplied(0, 0, 0, 36)
+        };
+        let border = egui::Stroke::new(1.0, border_col);
         for c in 1..cols {
             let x = rect.left() + c as f32 * cell_w;
             painter.line_segment(
@@ -1875,6 +2209,129 @@ fn decode_png_to_texture(context: &Context, png_bytes: &[u8]) -> Option<Texture2
         wrap_t: three_d::Wrapping::MirroredRepeat,
     };
     Some(Texture2DRef::from_cpu_texture(context, &cpu_tex))
+}
+
+/// Pack all embedded wood textures horizontally into one texture atlas plus a final solid-white slot
+/// (used for translucent cages), disabling mipmaps and clamping horizontally so tiles never bleed.
+fn build_wood_atlas(context: &Context) -> Option<(Texture2DRef, f32, usize)> {
+    let mut decoded: Vec<(u32, u32, Vec<[u8; 3]>)> = Vec::with_capacity(WOOD_TEXTURES.len());
+    for asset in WOOD_TEXTURES {
+        let decoder = png::Decoder::new(std::io::Cursor::new(asset.png_bytes));
+        let mut reader = decoder.read_info().ok()?;
+        let mut buf = vec![0u8; reader.output_buffer_size()?];
+        let info = reader.next_frame(&mut buf).ok()?;
+        let raw = &buf[..info.buffer_size()];
+        let pixels: Vec<[u8; 3]> = match info.color_type {
+            png::ColorType::Rgb => raw.as_chunks::<3>().0.to_vec(),
+            png::ColorType::Rgba => raw
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| [c[0], c[1], c[2]])
+                .collect(),
+            _ => return None,
+        };
+        decoded.push((info.width, info.height, pixels));
+    }
+    let (tile_w, tile_h) = (decoded.first()?.0, decoded.first()?.1);
+    if tile_w == 0 || tile_h == 0 || decoded.iter().any(|(w, h, _)| *w != tile_w || *h != tile_h) {
+        return None;
+    }
+    let num_slots = decoded.len() + 1;
+    let atlas_w = tile_w * num_slots as u32;
+    let mut atlas_pixels = vec![[255u8, 255, 255]; (atlas_w * tile_h) as usize];
+    for (slot, (_, _, pixels)) in decoded.iter().enumerate() {
+        let x_off = slot as u32 * tile_w;
+        for y in 0..tile_h {
+            let src_start = (y * tile_w) as usize;
+            let dst_start = (y * atlas_w + x_off) as usize;
+            atlas_pixels[dst_start..dst_start + tile_w as usize]
+                .copy_from_slice(&pixels[src_start..src_start + tile_w as usize]);
+        }
+    }
+    let cpu_tex = CpuTexture {
+        name: "wood_atlas".to_string(),
+        data: TextureData::RgbU8(atlas_pixels),
+        width: atlas_w,
+        height: tile_h,
+        min_filter: three_d::Interpolation::Linear,
+        mag_filter: three_d::Interpolation::Linear,
+        mipmap: None,
+        wrap_s: three_d::Wrapping::ClampToEdge,
+        wrap_t: three_d::Wrapping::MirroredRepeat,
+    };
+    Some((
+        Texture2DRef::from_cpu_texture(context, &cpu_tex),
+        tile_w as f32,
+        num_slots,
+    ))
+}
+
+/// Map a triangle's UVs into horizontal atlas slot `slot` of `num_slots` without cross-tile bleeding.
+fn map_tri_uvs_to_atlas(uvs: [TdVec2; 3], slot: usize, num_slots: usize, tile_w: f32) -> [TdVec2; 3] {
+    if num_slots == 0 {
+        return uvs;
+    }
+    let white_slot = num_slots.saturating_sub(1);
+    if slot >= white_slot {
+        return [vec2((slot as f32 + 0.5) / num_slots as f32, 0.5); 3];
+    }
+    let u0 = uvs[0].x;
+    let u1 = uvs[1].x;
+    let u2 = uvs[2].x;
+    let u_min = u0.min(u1).min(u2);
+    let base = u_min.floor();
+    let mut s = [u0 - base, u1 - base, u2 - base];
+    if s[0].max(s[1]).max(s[2]) > 1.0 {
+        s = [u0 - u_min, u1 - u_min, u2 - u_min];
+    }
+    let pad = 0.5 / tile_w.max(1.0);
+    let span = (1.0 - 2.0 * pad).max(0.0);
+    let inv_n = 1.0 / num_slots as f32;
+    [
+        vec2((slot as f32 + pad + s[0].clamp(0.0, 1.0) * span) * inv_n, uvs[0].y),
+        vec2((slot as f32 + pad + s[1].clamp(0.0, 1.0) * span) * inv_n, uvs[1].y),
+        vec2((slot as f32 + pad + s[2].clamp(0.0, 1.0) * span) * inv_n, uvs[2].y),
+    ]
+}
+
+fn build_sorted_single_piece_mesh(
+    context: &Context,
+    cp: &CachedPieceMeshes,
+    cam_pos: Vec3,
+    alpha: u8,
+) -> Mesh {
+    let mut order: Vec<(f32, usize)> = cp
+        .tri_centroids
+        .iter()
+        .enumerate()
+        .map(|(ti, &tc)| ((tc - cam_pos).magnitude2(), ti))
+        .collect();
+    order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+
+    let mut pos_out = Vec::with_capacity(order.len() * 3);
+    let mut norm_out = Vec::with_capacity(order.len() * 3);
+    let mut uv_out = Vec::with_capacity(order.len() * 3);
+    let mut col_out = Vec::with_capacity(order.len() * 3);
+    for (_, ti) in order {
+        let base = ti * 3;
+        for k in 0..3 {
+            let vi = base + k;
+            pos_out.push(cp.solid_positions[vi]);
+            norm_out.push(cp.solid_normals[vi]);
+            uv_out.push(cp.solid_uvs[vi]);
+            let c = cp.solid_colors[vi];
+            col_out.push(Srgba::new(c.r, c.g, c.b, alpha));
+        }
+    }
+    let cpu = CpuMesh {
+        positions: three_d::Positions::F32(pos_out),
+        normals: Some(norm_out),
+        uvs: Some(uv_out),
+        colors: Some(col_out),
+        ..Default::default()
+    };
+    Mesh::new(context, &cpu)
 }
 
 /// Compute UV coordinates aligned with `grain_axis` (our wood textures have grain running along `V`).
@@ -2153,11 +2610,13 @@ fn build_all_piece_meshes(
                     (255.0 + (rgb[2] as f32 - 255.0) * tint_amount).round() as u8,
                 ];
             }
-            if options.checkered && ((x + y + z) & 1) == 1 {
+            let checker = options.checkered_amount.clamp(0.0, 1.0);
+            if checker > 0.005 && ((x + y + z) & 1) == 1 {
+                let factor = 1.0 - 0.30 * checker;
                 rgb = [
-                    rgb[0].saturating_sub(18),
-                    rgb[1].saturating_sub(18),
-                    rgb[2].saturating_sub(18),
+                    (rgb[0] as f32 * factor).round() as u8,
+                    (rgb[1] as f32 * factor).round() as u8,
+                    (rgb[2] as f32 * factor).round() as u8,
                 ];
             }
             let ao_base_rgb = rgb;
@@ -2445,7 +2904,7 @@ fn build_all_piece_meshes(
             }
 
             // Edge bars (outer convex edges + concave inner creases when `piece_edges_only`).
-            if options.show_edges {
+            if options.edges_amount > 0.005 {
                 for e_axis in 0..3usize {
                     let a1 = (e_axis + 1) % 3;
                     let a2 = (e_axis + 2) % 3;
@@ -2509,11 +2968,15 @@ fn build_all_piece_meshes(
             }
         }
 
+        let tri_centroids: Vec<Vec3> = positions
+            .chunks_exact(3)
+            .map(|tri| (tri[0] + tri[1] + tri[2]) * (1.0 / 3.0))
+            .collect();
         let solid_cpu = CpuMesh {
-            positions: three_d::Positions::F32(positions),
-            normals: Some(normals),
-            uvs: Some(uvs),
-            colors: Some(colors),
+            positions: three_d::Positions::F32(positions.clone()),
+            normals: Some(normals.clone()),
+            uvs: Some(uvs.clone()),
+            colors: Some(colors.clone()),
             ..Default::default()
         };
         let solid_mesh = Mesh::new(context, &solid_cpu);
@@ -2540,6 +3003,11 @@ fn build_all_piece_meshes(
         result.push(CachedPieceMeshes {
             piece_idx: idx,
             solid_mesh,
+            solid_positions: positions,
+            solid_normals: normals,
+            solid_uvs: uvs,
+            solid_colors: colors,
+            tri_centroids,
             edge_mesh,
             ghost_raster_mesh,
             centroid,

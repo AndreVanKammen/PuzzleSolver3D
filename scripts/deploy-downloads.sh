@@ -29,5 +29,5 @@ if [[ ! -d "$SRC" ]]; then
 fi
 
 echo "Deploying contents of $SRC to $DEST"
-rsync -avz --delete "${SRC%/}/" "$DEST"
+rsync -avz --delete --chmod=D755,F644 "${SRC%/}/" "$DEST"
 echo "Done!"

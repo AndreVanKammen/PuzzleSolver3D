@@ -357,6 +357,10 @@
     </div>
 
     <div class="note">
+      <strong>On Android or iOS?</strong> Open the <a href="./" style="color:inherit;font-weight:600;">Web App</a> and tap <strong>Install app</strong> (Chrome/Android) or <strong>Share &rarr; Add to Home Screen</strong> (Safari/iOS) to install PuzzleSolver 3D as an offline fullscreen app.
+    </div>
+
+    <div class="note">
       <strong>First-run notice:</strong> These portable builds are not code-signed. Your operating system may show a warning the first time you launch the app — see the quick steps below.
     </div>
 
@@ -368,11 +372,15 @@
       </ul>
     </details>
 
-    <details>
+    <details open>
       <summary>macOS — first-run instructions (Apple Silicon &amp; Intel)</summary>
       <ul>
-        <li>Unzip the archive and drag <strong>PuzzleSolver 3D.app</strong> into your <strong>Applications</strong> folder (or run it directly).</li>
-        <li>If macOS says the app cannot be opened or is from an unidentified developer, either go to <strong>System Settings &rarr; Privacy &amp; Security &rarr; Open Anyway</strong>, or run: <code>xattr -cr "/Applications/PuzzleSolver 3D.app"</code></li>
+        <li>Unzip the archive and drag <strong>PuzzleSolver 3D.app</strong> into your <strong>Applications</strong> folder (or leave it in Downloads).</li>
+        <li>Because the app is not Apple-notarized, macOS may say <strong>“PuzzleSolver 3D.app is damaged and can’t be opened”</strong> or warn about an unidentified developer. The file is fine — open <strong>Terminal</strong> and remove the download quarantine flag:
+          <br /><code>xattr -cr "/Applications/PuzzleSolver 3D.app"</code>
+          <br /><span style="font-size:0.84em;">(or if still in Downloads: <code>xattr -cr ~/Downloads/"PuzzleSolver 3D.app"</code>)</span>
+        </li>
+        <li>Alternatively, after trying to open it once, check <strong>System Settings &rarr; Privacy &amp; Security &rarr; Open Anyway</strong>.</li>
       </ul>
     </details>
 

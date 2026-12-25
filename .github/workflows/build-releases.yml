@@ -47,7 +47,7 @@ jobs:
 
   build-macos:
     name: macOS (ARM64 + x86_64)
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -67,6 +67,8 @@ jobs:
           iconutil -c icns "$ICONSET" -o AppIcon.icns
           rm -rf "$ICONSET"
       - name: Build Apple Silicon (ARM64) & Intel (x86_64)
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: |
           cargo build --release -p puzzlesolver-ui --target aarch64-apple-darwin
           cargo build --release -p puzzlesolver-ui --target x86_64-apple-darwin

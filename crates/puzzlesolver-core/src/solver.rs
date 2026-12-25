@@ -1090,7 +1090,7 @@ struct BfsNode {
     from_axis: u8,
     /// Canonical anchor-free moving subset mask (`piece1_index` bit is 0) of the move
     /// that reached this node.
-    from_s_mask: u32,
+    from_s_mask: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -1098,7 +1098,7 @@ struct FoundExit {
     move_count: usize,
     from_idx: usize,
     new_pos: [Int3D; MAX_PIECES],
-    move_mask: u32,
+    move_mask: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -1315,10 +1315,10 @@ impl Disassembler {
                 if stats.disasm_diag.best_removed_count == 0
                     && stats.disasm_diag.best_locked_mask == 0
                 {
-                    let all_mask = if piece_count == 32 {
-                        u32::MAX
+                    let all_mask = if piece_count == 64 {
+                        u64::MAX
                     } else {
-                        (1u32 << piece_count) - 1
+                        (1u64 << piece_count) - 1
                     };
                     stats.disasm_diag.best_locked_mask = all_mask;
                     stats.disasm_diag.best_locked_with_cage = cage_present;
@@ -1338,20 +1338,20 @@ impl Disassembler {
             let mut inactive = [false; MAX_PIECES];
             let mut active_list = [0usize; MAX_PIECES];
             let mut active_len = 0usize;
-            let mut active_mask = 0u32;
+            let mut active_mask = 0u64;
             for i in 0..piece_count {
                 inactive[i] = out_of_puzzle[i] || sub_move_level[i] != 0;
                 if !inactive[i] {
                     active_list[active_len] = i;
                     active_len += 1;
-                    active_mask |= 1u32 << i;
+                    active_mask |= 1u64 << i;
                 }
             }
             if active_len == 0 {
                 return None;
             }
             let piece1_index = active_list[0];
-            let anchor_bit = 1u32 << piece1_index;
+            let anchor_bit = 1u64 << piece1_index;
 
             // Single remaining piece in a cage-free sub-assembly (or all remaining active pieces
             // belonging to the same non-zero disassembly group) is considered done.
@@ -1463,7 +1463,7 @@ impl Disassembler {
                         // otherwise `piece1_index`): any piece that can reach the anchor via 0-gap
                         // pushes can never belong to a moving subset.
                         let (mut reaches_anchor, mut b_frontier) = if cage_active {
-                            let mut blocked = 0u32;
+                            let mut blocked = 0u64;
                             let mut am = active_mask;
                             while am != 0 {
                                 let u = am.trailing_zeros() as usize;
@@ -1474,7 +1474,7 @@ impl Disassembler {
                                     self.cage_dist_pos[u][axis]
                                 };
                                 if hit == 0 {
-                                    blocked |= 1u32 << u;
+                                    blocked |= 1u64 << u;
                                 }
                             }
                             (blocked, blocked)
@@ -1494,7 +1494,7 @@ impl Disassembler {
                                     self.dist[u][target][axis]
                                 };
                                 if hit == 0 {
-                                    let bit = 1u32 << u;
+                                    let bit = 1u64 << u;
                                     reaches_anchor |= bit;
                                     b_frontier |= bit;
                                 }
@@ -1541,10 +1541,10 @@ impl Disassembler {
                             cand_len += 1;
                         }
 
-                        let mut reach = [0u32; MAX_PIECES];
+                        let mut reach = [0u64; MAX_PIECES];
                         for idx_u in 0..cand_len {
                             let u = cand_list[idx_u];
-                            let mut mask = 1u32 << u;
+                            let mut mask = 1u64 << u;
                             for idx_v in 0..cand_len {
                                 let v = cand_list[idx_v];
                                 if v == u {
@@ -1556,7 +1556,7 @@ impl Disassembler {
                                     self.dist[u][v][axis]
                                 };
                                 if hit == 0 {
-                                    mask |= 1u32 << v;
+                                    mask |= 1u64 << v;
                                 }
                             }
                             reach[u] = mask;
@@ -1564,7 +1564,7 @@ impl Disassembler {
                         for idx_k in 0..cand_len {
                             let k = cand_list[idx_k];
                             let rk = reach[k];
-                            let kbit = 1u32 << k;
+                            let kbit = 1u64 << k;
                             for idx_i in 0..cand_len {
                                 let i = cand_list[idx_i];
                                 if (reach[i] & kbit) != 0 {
@@ -1575,8 +1575,8 @@ impl Disassembler {
 
                         // Compress `cand_list` into distinct SCCs (`u, v` share an SCC iff
                         // `reach[u] == reach[v]`).
-                        let mut scc_bits = [0u32; MAX_PIECES];
-                        let mut scc_reach = [0u32; MAX_PIECES];
+                        let mut scc_bits = [0u64; MAX_PIECES];
+                        let mut scc_reach = [0u64; MAX_PIECES];
                         let mut num_sccs = 0usize;
                         for idx_u in 0..cand_len {
                             let u = cand_list[idx_u];
@@ -1589,9 +1589,9 @@ impl Disassembler {
                                 }
                             }
                             if let Some(s) = found {
-                                scc_bits[s] |= 1u32 << u;
+                                scc_bits[s] |= 1u64 << u;
                             } else {
-                                scc_bits[num_sccs] = 1u32 << u;
+                                scc_bits[num_sccs] = 1u64 << u;
                                 scc_reach[num_sccs] = ru;
                                 num_sccs += 1;
                             }
@@ -1609,13 +1609,13 @@ impl Disassembler {
                                 j -= 1;
                             }
                         }
-                        let mut scc_dep = [0u32; MAX_PIECES];
+                        let mut scc_dep = [0u64; MAX_PIECES];
                         for i in 0..num_sccs {
-                            let mut dep = 0u32;
+                            let mut dep = 0u64;
                             let ri = scc_reach[i];
                             for j in 0..i {
                                 if (ri & scc_bits[j]) != 0 {
-                                    dep |= 1u32 << j;
+                                    dep |= 1u64 << j;
                                 }
                             }
                             scc_dep[i] = dep;
@@ -1648,7 +1648,7 @@ impl Disassembler {
                         //    independent pieces/groups in the same direction).
                         if num_sccs > 1 {
                             const MAX_MULTI_SUBSETS_PER_DIR: usize = 4096;
-                            let mut dfs_stack = [(0u8, 0u32, 0u32, 0u8); MAX_PIECES + 2];
+                            let mut dfs_stack = [(0u8, 0u64, 0u64, 0u8); MAX_PIECES + 2];
                             let mut sp = 1usize;
                             dfs_stack[0] = (0, 0, 0, 0);
                             let mut multi_checked = 0usize;
@@ -1660,7 +1660,7 @@ impl Disassembler {
                                 if idx == num_sccs {
                                     if chosen != 0 {
                                         let hi = hi_u8 as usize;
-                                        if chosen != ((1u32 << hi) | scc_dep[hi]) {
+                                        if chosen != ((1u64 << hi) | scc_dep[hi]) {
                                             if self.eval_subset_move(
                                                 &node,
                                                 piece_mask,
@@ -1691,7 +1691,7 @@ impl Disassembler {
                                 if (chosen & scc_dep[idx]) == scc_dep[idx] {
                                     dfs_stack[sp] = (
                                         (idx + 1) as u8,
-                                        chosen | (1u32 << idx),
+                                        chosen | (1u64 << idx),
                                         piece_mask | scc_bits[idx],
                                         idx as u8,
                                     );
@@ -1726,7 +1726,7 @@ impl Disassembler {
                         let escaped_all_from_cage = cage_active && ex.move_mask == active_mask;
                         if !escaped_all_from_cage {
                             for q in 0..piece_count {
-                                if (ex.move_mask & (1u32 << q)) == 0 && !out_of_puzzle[q] {
+                                if (ex.move_mask & (1u64 << q)) == 0 && !out_of_puzzle[q] {
                                     if sub_move_level[q] == 0 {
                                         pieces_remaining -= 1;
                                     }
@@ -1855,13 +1855,13 @@ impl Disassembler {
     /// can slide along `angle` (equivalently, some piece cannot reach the fixed anchor via 0-edges).
     fn has_any_initial_move(&self, angle: i8, piece_count: usize, cage_active: bool) -> bool {
         let axis = (angle.abs() - 1) as usize;
-        let all_mask = if piece_count == 32 {
-            u32::MAX
+        let all_mask = if piece_count == 64 {
+            u64::MAX
         } else {
-            (1u32 << piece_count) - 1
+            (1u64 << piece_count) - 1
         };
         let (mut reaches_zero, mut frontier) = if cage_active {
-            let mut blocked = 0u32;
+            let mut blocked = 0u64;
             for u in 0..piece_count {
                 let hit = if angle > 0 {
                     self.cage_dist_neg[u][axis]
@@ -1869,12 +1869,12 @@ impl Disassembler {
                     self.cage_dist_pos[u][axis]
                 };
                 if hit == 0 {
-                    blocked |= 1u32 << u;
+                    blocked |= 1u64 << u;
                 }
             }
             (blocked, blocked)
         } else {
-            (1u32, 1u32)
+            (1u64, 1u64)
         };
         while frontier != 0 && reaches_zero != all_mask {
             let target = frontier.trailing_zeros() as usize;
@@ -1889,7 +1889,7 @@ impl Disassembler {
                     self.dist[u][target][axis]
                 };
                 if hit == 0 {
-                    let bit = 1u32 << u;
+                    let bit = 1u64 << u;
                     reaches_zero |= bit;
                     frontier |= bit;
                 }
@@ -1904,10 +1904,10 @@ impl Disassembler {
     fn eval_subset_move(
         &mut self,
         node: &BfsNode,
-        s_mask: u32,
+        s_mask: u64,
         angle: i8,
         axis: usize,
-        active_mask: u32,
+        active_mask: u64,
         active_len: usize,
         piece1_index: usize,
         piece_count: usize,
@@ -1924,7 +1924,7 @@ impl Disassembler {
         let s_count = s_mask.count_ones() as usize;
         let stay_mask = active_mask & !s_mask;
         let stay_count = active_len - s_count;
-        let sum_weight = |mut m: u32| -> u64 {
+        let sum_weight = |mut m: u64| -> u64 {
             let mut w = 0u64;
             while m != 0 {
                 let i = m.trailing_zeros() as usize;
@@ -2459,7 +2459,7 @@ fn scan_axis_fallback(
 #[inline]
 fn apply_move_mask(
     positions: &[Int3D; MAX_PIECES],
-    move_mask: u32,
+    move_mask: u64,
     angle: i8,
     dist: i16,
 ) -> [Int3D; MAX_PIECES] {

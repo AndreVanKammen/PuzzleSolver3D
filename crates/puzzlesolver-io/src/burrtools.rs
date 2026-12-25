@@ -1652,7 +1652,7 @@ pub fn import_burrtools_problem(
         truncated_pieces = selected_slots.len() - MAX_PIECES;
         selected_slots.truncate(MAX_PIECES);
         report.push_omitted(
-            "Pieces beyond 32-piece limit",
+            format!("Pieces beyond {MAX_PIECES}-piece limit"),
             format!(
                 "PuzzleSolver3D supports at most {MAX_PIECES} pieces; omitted {truncated_pieces} extra piece(s)."
             ),
@@ -2021,7 +2021,7 @@ pub fn import_burrtools_problem(
     } else if options.include_solutions && truncated_pieces > 0 && !prob.solutions.is_empty() {
         report.push_omitted(
             format!("{} stored solution(s)", prob.solutions.len()),
-            "Solutions were omitted because the puzzle exceeded the 32-piece limit.",
+            format!("Solutions were omitted because the puzzle exceeded the {MAX_PIECES}-piece limit."),
         );
     }
 

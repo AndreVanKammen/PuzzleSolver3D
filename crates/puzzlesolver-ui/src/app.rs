@@ -31,6 +31,9 @@ use crate::icons::{
     nav_icon_toggle_button, nav_tab_button, toggle_button, toolbar_icon_button,
     AppIcons, MediaIcon, NavIcon, ToolbarIcon, MOBILE_BREAKPOINT,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::library::BatchImportDialog;
+use crate::library::{LibraryAction, PuzzleLibrary, PuzzleRecord, PuzzleSource};
 use crate::maker_panel::{
     show_maker_panel, MakerAction, MakerGltfAnimChoice, MakerGltfMaterial, MakerState,
     MakerStlTarget,
@@ -325,6 +328,12 @@ pub struct PuzzleSolverApp {
     auto_cam_moving: bool,
     auto_cam_settled_step: Option<usize>,
 
+    // Local puzzle library database & batch importer
+    library: PuzzleLibrary,
+    show_library: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    batch_import: BatchImportDialog,
+
     // Movie editor timeline & export
     movie: MovieTimeline,
     movie_undo_stack: Vec<puzzlesolver_core::SavedMovieData>,
@@ -470,6 +479,10 @@ impl PuzzleSolverApp {
             auto_cam_speed: 1.0,
             auto_cam_moving: false,
             auto_cam_settled_step: None,
+            library: PuzzleLibrary::load(),
+            show_library: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            batch_import: BatchImportDialog::default(),
             movie: MovieTimeline::default(),
             movie_undo_stack: Vec::new(),
             movie_redo_stack: Vec::new(),
@@ -1088,6 +1101,7 @@ impl PuzzleSolverApp {
             self.desktop_autosave_dirty = false;
             self.desktop_autosave_last_fp = self.autosave_fingerprint();
         }
+        self.record_current_puzzle_in_library();
         self.status_message = if has_gen_state {
             format!(
                 "Loaded {name} ({} generated, paused at {:.1}% — ready to Continue)",
@@ -1186,6 +1200,138 @@ impl PuzzleSolverApp {
         self.status_message = "Cleared solver results".to_string();
     }
 
+    fn record_current_puzzle_in_library(&mut self) {
+        let source = if let Some(ref p) = self.puzzle_path {
+            PuzzleSource::File(p.clone())
+        } else if SAMPLE_PUZZLES.iter().any(|s| s.filename == self.puzzle_name) {
+            PuzzleSource::Sample(self.puzzle_name.clone())
+        } else {
+            return;
+        };
+        let rec = PuzzleRecord::from_puzzle(source, self.puzzle_name.clone(), &self.puzzle);
+        self.library.upsert(rec);
+        self.library.save();
+    }
+
+    fn open_from_library(&mut self, source: PuzzleSource) {
+        match source {
+            PuzzleSource::Sample(fname) => {
+                if let Some(sample) = SAMPLE_PUZZLES.iter().find(|s| s.filename == fname) {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _ = save_last_puzzle_ref(&LastPuzzleRef::Sample(fname.clone()));
+                    self.load_puz_bytes(sample.filename.to_string(), None, sample.bytes);
+                } else {
+                    self.status_message = format!("Sample {fname} not found");
+                }
+            }
+            PuzzleSource::File(path) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let fname = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| path.display().to_string());
+                    match std::fs::read(&path) {
+                        Ok(bytes) => {
+                            let _ = save_last_puzzle_ref(&LastPuzzleRef::File(path.clone()));
+                            self.load_puz_bytes(fname.clone(), Some(path.clone()), &bytes);
+                            self.maybe_queue_autosave_recovery(fname, &path);
+                        }
+                        Err(err) => {
+                            self.status_message =
+                                format!("Could not open {}: {err}", path.display());
+                        }
+                    }
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _ = path;
+                    self.status_message =
+                        "Opening local file paths is only available in the desktop app".to_string();
+                }
+            }
+            PuzzleSource::BurrTools {
+                path,
+                problem_index,
+                cage_slot,
+                use_solution_ranges,
+            } => {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let fname = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| path.display().to_string());
+                    match std::fs::read(&path)
+                        .map_err(|e| e.to_string())
+                        .and_then(|bytes| {
+                            puzzlesolver_io::parse_burrtools_bytes(&bytes)
+                                .map_err(|e| e.to_string())
+                        }) {
+                        Ok(doc) => {
+                            let pi = problem_index.min(doc.problems.len().saturating_sub(1));
+                            let mut opts =
+                                puzzlesolver_io::BurrToolsImportOptions::default_for_problem(
+                                    &doc, pi,
+                                );
+                            opts.cage_slot = cage_slot;
+                            if doc.problems[pi].has_variable_ranges() {
+                                opts.range_mode = if use_solution_ranges
+                                    && !doc.problems[pi].solutions.is_empty()
+                                {
+                                    puzzlesolver_io::RangeImportMode::FromSolution(0)
+                                } else {
+                                    puzzlesolver_io::RangeImportMode::FixedCounts
+                                };
+                            }
+                            match puzzlesolver_io::import_burrtools_problem(&doc, &opts) {
+                                Ok((puz, _)) => {
+                                    let stem = path
+                                        .file_stem()
+                                        .map(|s| s.to_string_lossy().to_string())
+                                        .unwrap_or(fname);
+                                    let name = if doc.problems.len() > 1 {
+                                        format!("{stem}_p{}.puz", pi + 1)
+                                    } else {
+                                        format!("{stem}.puz")
+                                    };
+                                    self.apply_loaded_puzzle(name.clone(), None, puz);
+                                    let rec = PuzzleRecord::from_puzzle(
+                                        PuzzleSource::BurrTools {
+                                            path,
+                                            problem_index: pi,
+                                            cage_slot,
+                                            use_solution_ranges,
+                                        },
+                                        name,
+                                        &self.puzzle,
+                                    );
+                                    self.library.upsert(rec);
+                                    self.library.save();
+                                }
+                                Err(err) => {
+                                    self.status_message =
+                                        format!("BurrTools import failed: {err}");
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            self.status_message =
+                                format!("Could not open {}: {err}", path.display());
+                        }
+                    }
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _ = (path, problem_index, cage_slot, use_solution_ranges);
+                    self.status_message =
+                        "Opening local BurrTools paths is only available in the desktop app"
+                            .to_string();
+                }
+            }
+        }
+    }
+
     fn start_solver(&mut self) {
         self.puzzle.solutions.clear();
         self.puzzle.stats = Default::default();
@@ -1267,6 +1413,7 @@ impl PuzzleSolverApp {
                         }
                         self.puzzle_path = Some(p);
                     }
+                    self.record_current_puzzle_in_library();
                     self.status_message = format!("Saved {name}");
                 }
                 FileEvent::BurrToolsOpened { name, bytes } => {
@@ -1391,6 +1538,7 @@ impl PuzzleSolverApp {
         }
         if solver_done {
             self.solver_runner = None;
+            self.record_current_puzzle_in_library();
             self.mark_web_autosave_dirty(true);
         }
 
@@ -3937,6 +4085,15 @@ impl PuzzleSolverApp {
                     }
                     if ui.button("Open .puz…").clicked() {
                         self.files.open_puz(&ctx);
+                        ui.close();
+                    }
+                    if ui.button("Puzzle Library…  (Ctrl+L)").clicked() {
+                        self.show_library = true;
+                        ui.close();
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if ui.button("Batch Import…").clicked() {
+                        self.batch_import.open_dialog();
                         ui.close();
                     }
                     if ui.button("Save  (Ctrl+S)").clicked() {
@@ -7357,6 +7514,10 @@ impl PuzzleSolverApp {
                                     self.files.open_puz(ctx);
                                     ui.close();
                                 }
+                                if ui.button("Puzzle Library…").clicked() {
+                                    self.show_library = true;
+                                    ui.close();
+                                }
                                 if ui.button("Save").clicked() {
                                     self.save_puzzle(ctx);
                                     ui.close();
@@ -8968,15 +9129,28 @@ impl eframe::App for PuzzleSolverApp {
         self.step_movie_export(&ctx, frame);
         let _ = frame;
 
-        // Keyboard shortcuts: Ctrl/Cmd+S (Save), Ctrl/Cmd+Z (Undo), Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y (Redo).
-        let do_save = ctx.input_mut(|i| {
-            i.consume_shortcut(&egui::KeyboardShortcut::new(
-                egui::Modifiers::COMMAND,
-                egui::Key::S,
-            ))
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.batch_import.tick(&mut self.library) {
+            ctx.request_repaint();
+        }
+        // Keyboard shortcuts: Ctrl/Cmd+S (Save), Ctrl/Cmd+L (Library), Ctrl/Cmd+Z (Undo), Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y (Redo).
+        let (do_save, do_library) = ctx.input_mut(|i| {
+            (
+                i.consume_shortcut(&egui::KeyboardShortcut::new(
+                    egui::Modifiers::COMMAND,
+                    egui::Key::S,
+                )),
+                i.consume_shortcut(&egui::KeyboardShortcut::new(
+                    egui::Modifiers::COMMAND,
+                    egui::Key::L,
+                )),
+            )
         });
         if do_save {
             self.save_puzzle(&ctx);
+        }
+        if do_library {
+            self.show_library = !self.show_library;
         }
         if !ctx.egui_wants_keyboard_input() {
             if self.mode == AppMode::Movie {
@@ -9279,6 +9453,16 @@ impl eframe::App for PuzzleSolverApp {
 
         #[cfg(not(target_arch = "wasm32"))]
         self.show_autosave_recovery_dialog(&ctx);
+        match self.library.show_window(&ctx, &mut self.show_library) {
+            LibraryAction::None => {}
+            LibraryAction::Open(src) => self.open_from_library(src),
+            LibraryAction::OpenBatchImport => {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.batch_import.open_dialog();
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.batch_import.show(&ctx, &mut self.library);
         self.show_movie_note_dialog(&ctx);
         self.show_movie_rebuild_dialog(&ctx);
         self.show_movie_export_dialog(&ctx);

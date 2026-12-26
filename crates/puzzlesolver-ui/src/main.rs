@@ -4,6 +4,7 @@ mod editor_2d;
 mod file_dialog;
 mod generator_runner;
 mod icons;
+mod library;
 mod maker_panel;
 mod movie;
 mod movie_export;

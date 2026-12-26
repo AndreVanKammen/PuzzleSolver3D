@@ -782,7 +782,7 @@ impl LastPuzzleRef {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn native_config_dir() -> Option<std::path::PathBuf> {
+pub(crate) fn native_config_dir() -> Option<std::path::PathBuf> {
     use std::path::PathBuf;
 
     #[cfg(target_os = "windows")]

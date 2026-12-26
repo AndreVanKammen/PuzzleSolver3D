@@ -696,14 +696,75 @@ pub struct SavedStepClip {
     pub to_step_milli: i32,
 }
 
-/// Saved movie timeline attached to a `PuzzleSolution` (serialized via `MOVIE`).
+/// Saved viewport settings keyframe stored inside `.puz` `MOVIE` directive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SavedViewportKey {
+    pub time_ms: u32,
+    pub ease: u8,
+    pub exploded_milli: u16,
+    pub opacity_milli: u16,
+    pub open_milli: u16,
+    pub edges_milli: u16,
+    pub wood_tint_milli: u16,
+    pub texture_milli: u16,
+    pub shadow_milli: u16,
+    pub checkered_milli: u16,
+    pub chamfer_milli: u16,
+    pub solid_pieces: bool,
+    /// `0` = SolidColors, `1` = WoodPerPiece, `2 + idx` = Wood(idx).
+    pub material_tag: u8,
+}
+
+/// Saved visibility / pieces-grid keyframe stored inside `.puz` `MOVIE` directive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SavedVisibilityKey {
+    pub time_ms: u32,
+    pub fade_ms: u32,
+    /// Bit `i` (0..32) indicates whether piece `i` is visible.
+    pub piece_visible_mask: u32,
+    pub show_result_overlay: bool,
+    pub show_cage: bool,
+    pub show_pieces_grid: bool,
+}
+
+/// Saved text/info overlay clip stored inside `.puz` `MOVIE` directive.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedOverlayClip {
+    pub start_ms: u32,
+    pub end_ms: u32,
+    pub fade_in_ms: u32,
+    pub fade_out_ms: u32,
+    pub position: u8,
+    pub font_family: u8,
+    pub font_size_milli: u32,
+    pub text_color: [u8; 4],
+    pub bg_color: [u8; 4],
+    pub show_backdrop: bool,
+    pub title: String,
+    pub subtitle: String,
+    pub body: String,
+}
+
+/// Saved movie timeline attached to a `PuzzleSolution` (serialized via `MOVIE`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SavedMovieData {
     pub duration_ms: u32,
     pub looping: bool,
     pub speed_pct: u32,
     pub camera_clips: Vec<SavedCameraClip>,
     pub step_clips: Vec<SavedStepClip>,
+    pub viewport_keys: Vec<SavedViewportKey>,
+    pub visibility_keys: Vec<SavedVisibilityKey>,
+    pub overlay_clips: Vec<SavedOverlayClip>,
+    pub step_badge_enabled: bool,
+    pub step_badge_pos: u8,
+    pub step_badge_font: u8,
+    pub step_badge_size_milli: u32,
+    pub step_badge_text_color: [u8; 4],
+    pub step_badge_bg_color: [u8; 4],
+    pub step_badge_show_backdrop: bool,
+    pub show_aspect_guide: bool,
+    pub custom_bg: Option<[u8; 3]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

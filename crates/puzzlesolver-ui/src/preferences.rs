@@ -70,6 +70,7 @@ pub struct AppearancePreferences {
     pub theme: ThemeMode,
     pub load_last_puzzle: bool,
     pub web_autosave: bool,
+    pub desktop_autosave: bool,
 }
 
 impl Default for AppearancePreferences {
@@ -79,6 +80,7 @@ impl Default for AppearancePreferences {
             theme: ThemeMode::Auto,
             load_last_puzzle: true,
             web_autosave: true,
+            desktop_autosave: true,
         }
     }
 }
@@ -194,6 +196,7 @@ impl GeneratingPreferences {
 pub struct ViewPreferences {
     pub material: MaterialMode,
     pub wood_tint_amount: f32,
+    pub texture_amount: f32,
     pub edges_amount: f32,
     pub solid_pieces: bool,
     pub open_amount: f32,
@@ -214,6 +217,7 @@ impl ViewPreferences {
         Self {
             material: opts.material,
             wood_tint_amount: opts.wood_tint_amount,
+            texture_amount: opts.texture_amount,
             edges_amount: opts.edges_amount,
             solid_pieces: opts.solid_pieces,
             open_amount: opts.open_amount,
@@ -227,6 +231,7 @@ impl ViewPreferences {
     pub fn apply_to(&self, opts: &mut VoxelRenderOptions) {
         opts.material = self.material;
         opts.wood_tint_amount = self.wood_tint_amount.clamp(0.0, 1.0);
+        opts.texture_amount = self.texture_amount.clamp(0.0, 1.0);
         opts.edges_amount = self.edges_amount.clamp(0.0, 1.0);
         opts.solid_pieces = self.solid_pieces;
         opts.open_amount = self.open_amount.clamp(0.0, 1.0);
@@ -284,6 +289,7 @@ impl AppPreferences {
             }
         }
         self.view.wood_tint_amount = sanitize_f32(self.view.wood_tint_amount, 0.0, 0.0, 1.0);
+        self.view.texture_amount = sanitize_f32(self.view.texture_amount, 1.0, 0.0, 1.0);
         self.view.edges_amount = sanitize_f32(self.view.edges_amount, 0.0, 0.0, 1.0);
         self.view.open_amount = sanitize_f32(self.view.open_amount, 0.03, 0.0, 1.0);
         self.view.chamfer_amount = sanitize_f32(self.view.chamfer_amount, 0.03, 0.0, 0.16);
@@ -305,8 +311,12 @@ impl AppPreferences {
             self.appearance.load_last_puzzle
         ));
         out.push_str(&format!(
-            "web_autosave = {}\n\n",
+            "web_autosave = {}\n",
             self.appearance.web_autosave
+        ));
+        out.push_str(&format!(
+            "desktop_autosave = {}\n\n",
+            self.appearance.desktop_autosave
         ));
 
         out.push_str("[solving]\n");
@@ -400,6 +410,10 @@ impl AppPreferences {
             "wood_tint_amount = {:.4}\n",
             self.view.wood_tint_amount
         ));
+        out.push_str(&format!(
+            "texture_amount = {:.4}\n",
+            self.view.texture_amount
+        ));
         out.push_str(&format!("edges_amount = {:.4}\n", self.view.edges_amount));
         out.push_str(&format!("solid_pieces = {}\n", self.view.solid_pieces));
         out.push_str(&format!("open_amount = {:.4}\n", self.view.open_amount));
@@ -455,6 +469,11 @@ impl AppPreferences {
                     "web_autosave" => {
                         if let Some(b) = parse_bool(val) {
                             prefs.appearance.web_autosave = b;
+                        }
+                    }
+                    "desktop_autosave" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.appearance.desktop_autosave = b;
                         }
                     }
                     _ => {}
@@ -594,6 +613,11 @@ impl AppPreferences {
                     "wood_tint_amount" => {
                         if let Ok(f) = val.parse::<f32>() {
                             prefs.view.wood_tint_amount = f;
+                        }
+                    }
+                    "texture_amount" => {
+                        if let Ok(f) = val.parse::<f32>() {
+                            prefs.view.texture_amount = f;
                         }
                     }
                     "edges_amount" => {

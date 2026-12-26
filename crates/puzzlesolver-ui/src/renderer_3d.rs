@@ -8,12 +8,11 @@ use eframe::glow::{self, HasContext};
 use puzzlesolver_core::{Int3D, VoxelGrid, MAX_PIECES};
 use three_d::{
     degrees, vec2, vec3, AmbientLight, Blend, Camera, ClearState, ColorMaterial, Context,
-    CpuMaterial, CpuMesh, CpuTexture, Cull, DepthTest, DirectionalLight, InnerSpace, Mat4, Mesh,
-    PhysicalMaterial, Quat, Rad, RenderStates, RenderTarget, Rotation3, ScissorBox, Srgba,
-    Texture2DRef, TextureData, Vec2 as TdVec2, Vec3, Viewport, WriteMask,
+    CpuMaterial, CpuMesh, CpuTexture, Cull, DepthTest, DepthTexture2D, DirectionalLight,
+    EffectMaterialId, InnerSpace, Light, Mat4, Material, MaterialType, Mesh, PhysicalMaterial,
+    Program, Quat, Rad, RenderStates, RenderTarget, Rotation3, ScissorBox, Srgba, Texture2D,
+    Texture2DRef, TextureData, Vec2 as TdVec2, Vec3, Viewer, Viewport, WriteMask,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use three_d::{DepthTexture2D, Texture2D};
 
 use crate::palette::{piece_color, CAGE_COLOR};
 use crate::samples::WOOD_TEXTURES;
@@ -32,6 +31,8 @@ pub struct VoxelRenderOptions {
     pub material: MaterialMode,
     /// Wood tint strength from `0.0` (no tint / pure wood) to `1.0` (full piece-color tint).
     pub wood_tint_amount: f32,
+    /// Wood texture visibility from `0.0` (hidden / solid piece colors) to `1.0` (full wood texture).
+    pub texture_amount: f32,
     /// Edge outline intensity: `0.0` (off) to `1.0` (solid opaque edge outlines).
     pub edges_amount: f32,
     /// When `true`, adjacent blocks of each piece are merged into solid pieces with chamfers and edges only on outer boundaries.
@@ -60,6 +61,7 @@ impl Default for VoxelRenderOptions {
         Self {
             material: MaterialMode::WoodPerPiece, // Mixed Woods
             wood_tint_amount: 0.0,
+            texture_amount: 1.0,
             edges_amount: 0.0,
             solid_pieces: true,
             shadow_amount: 1.0,
@@ -88,6 +90,8 @@ pub struct RenderSceneData {
     pub piece_offsets: [Vec3; MAX_PIECES],
     /// Per-piece (0-based) opacity (`1.0` = opaque, `0.0` = hidden after exiting puzzle).
     pub piece_opacity: [f32; MAX_PIECES],
+    /// Immovable cage opacity (`1.0` = opaque, `0.0` = faded out).
+    pub cage_opacity: f32,
     /// Voxel coordinates currently hovered in the 2D editor (previewed in 3D).
     pub hover_cells: Vec<Int3D>,
     /// Active Z-layer slice shown as a subtle frame in 3D while hovering in the 2D editor.
@@ -96,8 +100,12 @@ pub struct RenderSceneData {
     pub hover_is_erase: bool,
     /// Optional list of individual pieces to render in a shared-camera grid of sub-viewports.
     pub piece_grid: Option<Vec<VoxelGrid>>,
+    /// Opacity (`0.0..=1.0`) of the piece grid when crossfading to/from the solution view.
+    pub piece_grid_alpha: f32,
     /// Use a light neutral backdrop matching the Light UI theme.
     pub light_background: bool,
+    /// Optional custom RGB background color (`0.0..=1.0` per channel), overriding theme backdrop.
+    pub custom_background: Option<[f32; 3]>,
     pub options: VoxelRenderOptions,
 }
 
@@ -109,11 +117,14 @@ impl Default for RenderSceneData {
             cage: None,
             piece_offsets: [Vec3::new(0.0, 0.0, 0.0); MAX_PIECES],
             piece_opacity: [1.0; MAX_PIECES],
+            cage_opacity: 1.0,
             hover_cells: Vec::new(),
             hover_layer: None,
             hover_is_erase: false,
             piece_grid: None,
+            piece_grid_alpha: 1.0,
             light_background: false,
+            custom_background: None,
             options: VoxelRenderOptions::default(),
         }
     }
@@ -132,7 +143,7 @@ pub fn compute_grid_dims(count: usize, aspect: f32) -> (usize, usize) {
         let rows = count.div_ceil(cols);
         let cell_aspect = (aspect / cols as f32) * rows as f32;
         let empty = (cols * rows - count) as f32;
-        let score = cell_aspect.ln().abs() + 0.12 * (empty / count as f32);
+        let score = cell_aspect.ln().abs() + 0.45 * (empty / count as f32);
         if score < best_score {
             best_score = score;
             best = (cols, rows);
@@ -142,6 +153,20 @@ pub fn compute_grid_dims(count: usize, aspect: f32) -> (usize, usize) {
 }
 
 const CAMERA_FOV_DEG: f32 = 42.0;
+
+/// Compute vertical FOV in degrees for a viewport with `aspect = width / height`.
+/// In portrait viewports (`aspect < 1.0`), expands vertical FOV so horizontal FOV stays at least
+/// `CAMERA_FOV_DEG` wide—preventing the puzzle from zooming in and clipping out of frame.
+#[inline]
+fn effective_vertical_fov_deg(aspect: f32) -> f32 {
+    if aspect < 1.0 {
+        let half_v = (CAMERA_FOV_DEG * 0.5).to_radians().tan();
+        let adj_half_v = half_v / aspect.max(0.25);
+        (2.0 * adj_half_v.atan().to_degrees()).clamp(CAMERA_FOV_DEG, 105.0)
+    } else {
+        CAMERA_FOV_DEG
+    }
+}
 
 #[inline]
 pub fn quat_from_yaw_pitch(yaw: f32, pitch: f32) -> Quat {
@@ -263,6 +288,7 @@ struct PieceCacheKey {
     highlight_piece: Option<u8>,
     is_wood: bool,
     wood_tint_pct: u8,
+    texture_pct: u8,
     /// When assembled, include neighboring visible pieces in baked vertex AO for tight contact shadows.
     contact_ao: bool,
     contact_ao_visible: [bool; MAX_PIECES],
@@ -360,6 +386,50 @@ struct CachedPieceMeshes {
     color: Srgba,
 }
 
+/// Raw sRGB-passthrough alpha-blend material for 2D offscreen crossfading without double gamma.
+struct RawCrossfadeMaterial {
+    texture: Texture2DRef,
+    alpha: f32,
+}
+
+impl Material for RawCrossfadeMaterial {
+    fn id(&self) -> EffectMaterialId {
+        EffectMaterialId(0x0001)
+    }
+
+    fn fragment_shader_source(&self, _lights: &[&dyn Light]) -> String {
+        r#"
+uniform sampler2D tex;
+uniform float alpha;
+in vec2 uvs;
+layout (location = 0) out vec4 outColor;
+void main() {
+    vec4 c = texture(tex, uvs);
+    outColor = vec4(c.rgb, alpha);
+}
+"#
+        .to_string()
+    }
+
+    fn use_uniforms(&self, program: &Program, _viewer: &dyn Viewer, _lights: &[&dyn Light]) {
+        program.use_texture("tex", &self.texture);
+        program.use_uniform("alpha", self.alpha);
+    }
+
+    fn render_states(&self) -> RenderStates {
+        RenderStates {
+            write_mask: WriteMask::COLOR,
+            depth_test: DepthTest::Always,
+            cull: Cull::None,
+            blend: Blend::TRANSPARENCY,
+        }
+    }
+
+    fn material_type(&self) -> MaterialType {
+        MaterialType::Transparent
+    }
+}
+
 struct PieceMeshCache {
     key: PieceCacheKey,
     pieces: Vec<CachedPieceMeshes>,
@@ -367,7 +437,9 @@ struct PieceMeshCache {
 
 pub struct ThreeDRenderer {
     context: Context,
+    wood_textures_cpu: Vec<(u32, u32, Vec<[u8; 3]>)>,
     wood_textures: Vec<Texture2DRef>,
+    wood_textures_pct: u8,
     wood_atlas: Option<Texture2DRef>,
     wood_atlas_tile_w: f32,
     wood_atlas_slots: usize,
@@ -391,14 +463,16 @@ impl ThreeDRenderer {
         let context = Context::from_gl_context(gl.clone())
             .expect("failed to initialize three-d context from glow");
 
-        let wood_textures = WOOD_TEXTURES
+        let wood_textures_cpu: Vec<(u32, u32, Vec<[u8; 3]>)> = WOOD_TEXTURES
             .iter()
-            .filter_map(|asset| decode_png_to_texture(&context, asset.png_bytes))
+            .filter_map(|asset| decode_png_to_rgb(asset.png_bytes))
             .collect();
-        let (wood_atlas, wood_atlas_tile_w, wood_atlas_slots) = match build_wood_atlas(&context) {
-            Some((tex, tw, slots)) => (Some(tex), tw, slots),
-            None => (None, 128.0, 1),
-        };
+        let wood_textures = build_wood_textures_from_cpu(&context, &wood_textures_cpu, 100);
+        let (wood_atlas, wood_atlas_tile_w, wood_atlas_slots) =
+            match build_wood_atlas_from_cpu(&context, &wood_textures_cpu, 100) {
+                Some((tex, tw, slots)) => (Some(tex), tw, slots),
+                None => (None, 128.0, 1),
+            };
 
         // Viewer-fixed three-point lighting rig:
         // - Warm key light from upper-left-front casting real-time shadow maps.
@@ -432,7 +506,9 @@ impl ThreeDRenderer {
 
         Self {
             context,
+            wood_textures_cpu,
             wood_textures,
+            wood_textures_pct: 100,
             wood_atlas,
             wood_atlas_tile_w,
             wood_atlas_slots,
@@ -478,12 +554,13 @@ impl ThreeDRenderer {
             screen_size_px[1].max(1),
         );
 
+        let aspect = viewport.width as f32 / viewport.height.max(1) as f32;
         let camera = Camera::new_perspective(
             viewport,
             cam_state.position(),
             cam_state.target,
             cam_state.up(),
-            degrees(CAMERA_FOV_DEG),
+            degrees(effective_vertical_fov_deg(aspect)),
             0.1,
             500.0,
         );
@@ -492,7 +569,9 @@ impl ThreeDRenderer {
         if scissor.width == 0 || scissor.height == 0 {
             return;
         }
-        let clear = if scene.light_background {
+        let clear = if let Some([r, g, b]) = scene.custom_background {
+            ClearState::color_and_depth(r, g, b, 1.0, 1.0)
+        } else if scene.light_background {
             ClearState::color_and_depth(0.89, 0.905, 0.93, 1.0, 1.0)
         } else {
             ClearState::color_and_depth(0.075, 0.082, 0.105, 1.0, 1.0)
@@ -501,7 +580,31 @@ impl ThreeDRenderer {
 
         if let Some(ref pieces) = scene.piece_grid {
             if !pieces.is_empty() {
-                self.render_piece_grid(&target, viewport, scissor, cam_state, scene, pieces);
+                let ga = scene.piece_grid_alpha.clamp(0.0, 1.0);
+                if ga >= 0.99 {
+                    self.render_piece_grid(&target, viewport, scissor, cam_state, scene, pieces);
+                } else if ga <= 0.01 {
+                    if scene.grid.max.x > 0 && scene.grid.max.y > 0 && scene.grid.max.z > 0 {
+                        self.render_scene(&target, scissor, &camera, scene);
+                    }
+                } else {
+                    // True 2D opaque crossfade: render solution fully opaque, render All Pieces
+                    // grid fully opaque into an offscreen texture, then alpha-blend the 2D image
+                    // so neither the solution nor the pieces ever reveal internal faces.
+                    if scene.grid.max.x > 0 && scene.grid.max.y > 0 && scene.grid.max.z > 0 {
+                        self.render_scene(&target, scissor, &camera, scene);
+                    }
+                    self.composite_opaque_piece_grid_crossfade(
+                        &target,
+                        viewport,
+                        scissor,
+                        cam_state,
+                        scene,
+                        pieces,
+                        clear,
+                        ga,
+                    );
+                }
             }
         } else if scene.grid.max.x > 0 && scene.grid.max.y > 0 && scene.grid.max.z > 0 {
             self.render_scene(&target, scissor, &camera, scene);
@@ -578,23 +681,54 @@ impl ThreeDRenderer {
         let target = RenderTarget::new(color_tex.as_color_target(None), depth_tex.as_depth_target());
         let viewport = Viewport::new_at_origo(width, height);
         let scissor = ScissorBox::new_at_origo(width, height);
+        let aspect = viewport.width as f32 / viewport.height.max(1) as f32;
         let camera = Camera::new_perspective(
             viewport,
             cam_state.position(),
             cam_state.target,
             cam_state.up(),
-            degrees(CAMERA_FOV_DEG),
+            degrees(effective_vertical_fov_deg(aspect)),
             0.1,
             500.0,
         );
-        let clear = if scene.light_background {
+        let clear = if let Some([r, g, b]) = scene.custom_background {
+            ClearState::color_and_depth(r, g, b, 1.0, 1.0)
+        } else if scene.light_background {
             ClearState::color_and_depth(0.89, 0.905, 0.93, 1.0, 1.0)
         } else {
             ClearState::color_and_depth(0.075, 0.082, 0.105, 1.0, 1.0)
         };
         target.clear_partially(scissor, clear);
 
-        if scene.grid.max.x > 0 && scene.grid.max.y > 0 && scene.grid.max.z > 0 {
+        if let Some(ref pieces) = scene.piece_grid {
+            if !pieces.is_empty() {
+                let ga = scene.piece_grid_alpha.clamp(0.0, 1.0);
+                if ga >= 0.99 {
+                    self.render_piece_grid(&target, viewport, scissor, cam_state, scene, pieces);
+                } else if ga <= 0.01 {
+                    if scene.grid.max.x > 0 && scene.grid.max.y > 0 && scene.grid.max.z > 0 {
+                        self.render_scene(&target, scissor, &camera, scene);
+                    }
+                } else {
+                    // True 2D opaque crossfade: render solution fully opaque, render All Pieces
+                    // grid fully opaque into an offscreen texture, then alpha-blend the 2D image
+                    // so neither the solution nor the pieces ever reveal internal faces.
+                    if scene.grid.max.x > 0 && scene.grid.max.y > 0 && scene.grid.max.z > 0 {
+                        self.render_scene(&target, scissor, &camera, scene);
+                    }
+                    self.composite_opaque_piece_grid_crossfade(
+                        &target,
+                        viewport,
+                        scissor,
+                        cam_state,
+                        scene,
+                        pieces,
+                        clear,
+                        ga,
+                    );
+                }
+            }
+        } else if scene.grid.max.x > 0 && scene.grid.max.y > 0 && scene.grid.max.z > 0 {
             self.render_scene(&target, scissor, &camera, scene);
         }
 
@@ -635,6 +769,105 @@ impl ThreeDRenderer {
             }
         }
         out
+    }
+
+    fn ensure_wood_texture_amount(&mut self, pct: u8) {
+        let pct = pct.min(100);
+        if pct == self.wood_textures_pct || self.wood_textures_cpu.is_empty() {
+            return;
+        }
+        self.wood_textures =
+            build_wood_textures_from_cpu(&self.context, &self.wood_textures_cpu, pct);
+        if let Some((tex, tw, slots)) =
+            build_wood_atlas_from_cpu(&self.context, &self.wood_textures_cpu, pct)
+        {
+            self.wood_atlas = Some(tex);
+            self.wood_atlas_tile_w = tw;
+            self.wood_atlas_slots = slots;
+        }
+        self.wood_textures_pct = pct;
+    }
+
+    /// Render `pieces` fully opaque into an offscreen texture matching `viewport` and blend that
+    /// 2D image onto `target` with opacity `alpha` for a clean crossfade with zero X-ray bleed.
+    #[allow(clippy::too_many_arguments)]
+    fn composite_opaque_piece_grid_crossfade(
+        &mut self,
+        target: &RenderTarget<'_>,
+        viewport: Viewport,
+        scissor: ScissorBox,
+        cam_state: &OrbitCamera,
+        scene: &RenderSceneData,
+        pieces: &[VoxelGrid],
+        clear: ClearState,
+        alpha: f32,
+    ) {
+        let w = viewport.width.max(1);
+        let h = viewport.height.max(1);
+        let color_tex = Texture2D::new_empty::<[u8; 4]>(
+            &self.context,
+            w,
+            h,
+            three_d::Interpolation::Linear,
+            three_d::Interpolation::Linear,
+            None,
+            three_d::Wrapping::ClampToEdge,
+            three_d::Wrapping::ClampToEdge,
+        );
+        let depth_tex = DepthTexture2D::new::<f32>(
+            &self.context,
+            w,
+            h,
+            three_d::Wrapping::ClampToEdge,
+            three_d::Wrapping::ClampToEdge,
+        );
+        let off_target =
+            RenderTarget::new(color_tex.as_color_target(None), depth_tex.as_depth_target());
+        let off_vp = Viewport::new_at_origo(w, h);
+        let off_sc = ScissorBox::new_at_origo(w, h);
+        off_target.clear_partially(off_sc, clear);
+        self.render_piece_grid(&off_target, off_vp, off_sc, cam_state, scene, pieces);
+        drop(off_target);
+
+        // Composite the offscreen opaque piece-grid image onto `target` with a 2D fullscreen quad.
+        let quad_cpu = CpuMesh {
+            positions: three_d::Positions::F32(vec![
+                vec3(-1.0, -1.0, 0.0),
+                vec3(1.0, -1.0, 0.0),
+                vec3(1.0, 1.0, 0.0),
+                vec3(-1.0, -1.0, 0.0),
+                vec3(1.0, 1.0, 0.0),
+                vec3(-1.0, 1.0, 0.0),
+            ]),
+            uvs: Some(vec![
+                vec2(0.0, 1.0),
+                vec2(1.0, 1.0),
+                vec2(1.0, 0.0),
+                vec2(0.0, 1.0),
+                vec2(1.0, 0.0),
+                vec2(0.0, 0.0),
+            ]),
+            ..Default::default()
+        };
+        let quad_mesh = Mesh::new(&self.context, &quad_cpu);
+        let quad_mat = RawCrossfadeMaterial {
+            texture: Texture2DRef::from_texture(color_tex),
+            alpha: alpha.clamp(0.0, 1.0),
+        };
+        let ortho_cam = Camera::new_orthographic(
+            viewport,
+            vec3(0.0, 0.0, 1.0),
+            vec3(0.0, 0.0, 0.0),
+            vec3(0.0, 1.0, 0.0),
+            2.0,
+            0.0,
+            2.0,
+        );
+        // Scale quad X to match viewport aspect so orthographic NDC fills the entire viewport.
+        let mut quad = quad_mesh;
+        let aspect = w as f32 / h as f32;
+        quad.set_transformation(Mat4::from_nonuniform_scale(aspect, 1.0, 1.0));
+        target.render_partially_with_material(scissor, &quad_mat, &ortho_cam, [&quad], &[]);
     }
 
     fn render_piece_grid(
@@ -686,6 +919,14 @@ impl ThreeDRenderer {
 
         let is_wood = !matches!(scene.options.material, MaterialMode::SolidColors);
         let wood_tint_pct = (scene.options.wood_tint_amount.clamp(0.0, 1.0) * 100.0).round() as u8;
+        let texture_pct = if is_wood {
+            (scene.options.texture_amount.clamp(0.0, 1.0) * 100.0).round() as u8
+        } else {
+            0
+        };
+        if is_wood && texture_pct > 0 {
+            self.ensure_wood_texture_amount(texture_pct);
+        }
         let open_pct = (scene.options.open_amount.clamp(0.0, 1.0) * 100.0).round() as u8;
         let chamfer_mm = (scene.options.chamfer_amount.clamp(0.0, 0.25) * 1000.0).round() as u16;
 
@@ -767,6 +1008,7 @@ impl ThreeDRenderer {
                 highlight_piece: None,
                 is_wood,
                 wood_tint_pct,
+                texture_pct,
                 contact_ao: false,
                 contact_ao_visible: [true; MAX_PIECES],
             };
@@ -789,12 +1031,13 @@ impl ThreeDRenderer {
                 });
             }
 
+            let sub_aspect = sub_vp.width as f32 / sub_vp.height.max(1) as f32;
             let cell_cam = Camera::new_perspective(
                 sub_vp,
                 cam_pos,
                 vec3(0.0, 0.0, 0.0),
                 cam_up,
-                degrees(CAMERA_FOV_DEG),
+                degrees(effective_vertical_fov_deg(sub_aspect)),
                 0.1,
                 500.0,
             );
@@ -802,14 +1045,21 @@ impl ThreeDRenderer {
             if let Some(ref cache) = self.piece_grid_cache[idx] {
                 if global_opacity >= 0.99 {
                     for cp in &cache.pieces {
-                        phys.albedo_texture = match grid_opts.material {
-                            MaterialMode::SolidColors => None,
-                            MaterialMode::Wood(widx) => self.wood_textures.get(widx).cloned(),
-                            MaterialMode::WoodPerPiece => {
-                                if self.wood_textures.is_empty() {
-                                    None
-                                } else {
-                                    Some(self.wood_textures[idx % self.wood_textures.len()].clone())
+                        phys.albedo_texture = if texture_pct == 0 {
+                            None
+                        } else {
+                            match grid_opts.material {
+                                MaterialMode::SolidColors => None,
+                                MaterialMode::Wood(widx) => self.wood_textures.get(widx).cloned(),
+                                MaterialMode::WoodPerPiece => {
+                                    if self.wood_textures.is_empty() {
+                                        None
+                                    } else {
+                                        Some(
+                                            self.wood_textures[idx % self.wood_textures.len()]
+                                                .clone(),
+                                        )
+                                    }
                                 }
                             }
                         };
@@ -844,14 +1094,21 @@ impl ThreeDRenderer {
                         blend: Blend::TRANSPARENCY,
                     };
                     for cp in &cache.pieces {
-                        tmat.albedo_texture = match grid_opts.material {
-                            MaterialMode::SolidColors => None,
-                            MaterialMode::Wood(widx) => self.wood_textures.get(widx).cloned(),
-                            MaterialMode::WoodPerPiece => {
-                                if self.wood_textures.is_empty() {
-                                    None
-                                } else {
-                                    Some(self.wood_textures[idx % self.wood_textures.len()].clone())
+                        tmat.albedo_texture = if texture_pct == 0 {
+                            None
+                        } else {
+                            match grid_opts.material {
+                                MaterialMode::SolidColors => None,
+                                MaterialMode::Wood(widx) => self.wood_textures.get(widx).cloned(),
+                                MaterialMode::WoodPerPiece => {
+                                    if self.wood_textures.is_empty() {
+                                        None
+                                    } else {
+                                        Some(
+                                            self.wood_textures[idx % self.wood_textures.len()]
+                                                .clone(),
+                                        )
+                                    }
                                 }
                             }
                         };
@@ -942,6 +1199,14 @@ impl ThreeDRenderer {
 
         let is_wood = !matches!(scene.options.material, MaterialMode::SolidColors);
         let wood_tint_pct = (scene.options.wood_tint_amount.clamp(0.0, 1.0) * 100.0).round() as u8;
+        let texture_pct = if is_wood {
+            (scene.options.texture_amount.clamp(0.0, 1.0) * 100.0).round() as u8
+        } else {
+            0
+        };
+        if is_wood && texture_pct > 0 {
+            self.ensure_wood_texture_amount(texture_pct);
+        }
 
         let open_pct = (scene.options.open_amount.clamp(0.0, 1.0) * 100.0).round() as u8;
         let chamfer_mm = (scene.options.chamfer_amount.clamp(0.0, 0.25) * 1000.0).round() as u16;
@@ -977,6 +1242,7 @@ impl ThreeDRenderer {
             highlight_piece: scene.options.highlight_piece,
             is_wood,
             wood_tint_pct,
+            texture_pct,
             contact_ao,
             contact_ao_visible,
         };
@@ -1120,7 +1386,8 @@ impl ThreeDRenderer {
             shadow_casters[i] = scene.options.piece_visible[i]
                 && (scene.piece_opacity[i].clamp(0.0, 1.0) * global_opacity) >= 0.5;
         }
-        let cage_casts_shadow = has_active_cage && scene.options.show_cage && global_opacity >= 0.5;
+        let cage_eff_opacity = scene.cage_opacity.clamp(0.0, 1.0) * global_opacity;
+        let cage_casts_shadow = has_active_cage && scene.options.show_cage && cage_eff_opacity >= 0.5;
         if s > 0.01 {
             let key_dir_mm = [
                 (key_dir.x * 1000.0).round() as i32,
@@ -1193,14 +1460,20 @@ impl ThreeDRenderer {
                 fading_indices.push((ci, opacity, (world_c - cam_pos).magnitude2()));
                 continue;
             }
-            phys.albedo_texture = match scene.options.material {
-                MaterialMode::SolidColors => None,
-                MaterialMode::Wood(idx) => self.wood_textures.get(idx).cloned(),
-                MaterialMode::WoodPerPiece => {
-                    if self.wood_textures.is_empty() {
-                        None
-                    } else {
-                        Some(self.wood_textures[cp.piece_idx % self.wood_textures.len()].clone())
+            phys.albedo_texture = if texture_pct == 0 {
+                None
+            } else {
+                match scene.options.material {
+                    MaterialMode::SolidColors => None,
+                    MaterialMode::Wood(idx) => self.wood_textures.get(idx).cloned(),
+                    MaterialMode::WoodPerPiece => {
+                        if self.wood_textures.is_empty() {
+                            None
+                        } else {
+                            Some(
+                                self.wood_textures[cp.piece_idx % self.wood_textures.len()].clone(),
+                            )
+                        }
                     }
                 }
             };
@@ -1220,7 +1493,7 @@ impl ThreeDRenderer {
         }
 
         // Pass 1b: Stationary brushed-steel immovable cage (never explodes or slides).
-        if has_active_cage && scene.options.show_cage && global_opacity >= 0.99 {
+        if has_active_cage && scene.options.show_cage && cage_eff_opacity >= 0.99 {
             if let Some(ref c) = self.cage_cache {
                 let mut cage_mat = PhysicalMaterial::new_opaque(
                     &self.context,
@@ -1295,7 +1568,7 @@ impl ThreeDRenderer {
                     target.render_partially_with_material(scissor, &cmat, camera, [edge_gpu], &[]);
                 }
             }
-            if has_active_cage && scene.options.show_cage {
+            if has_active_cage && scene.options.show_cage && cage_eff_opacity >= 0.5 {
                 if let Some(ref c) = self.cage_cache {
                     if let Some(ref edge_gpu) = c.mesh.edge_mesh {
                         target.render_partially_with_material(
@@ -1312,8 +1585,10 @@ impl ThreeDRenderer {
 
         // Pass 2b: Exact global back-to-front triangle-sorted translucent pass
         // (covers both global Opacity < 1.0 and disassembly fade-outs, plus translucent solid cage).
-        let include_translucent_cage =
-            has_active_cage && scene.options.show_cage && global_opacity > 0.01 && global_opacity < 0.99;
+        let include_translucent_cage = has_active_cage
+            && scene.options.show_cage
+            && cage_eff_opacity > 0.01
+            && cage_eff_opacity < 0.99;
         if !fading_indices.is_empty() || include_translucent_cage {
             let mut piece_alpha_u8 = [0u8; MAX_PIECES];
             for &(ci, opacity, _) in &fading_indices {
@@ -1321,7 +1596,7 @@ impl ThreeDRenderer {
                 piece_alpha_u8[pidx] = (opacity * 255.0).round().clamp(1.0, 254.0) as u8;
             }
             let cage_alpha_u8 = if include_translucent_cage {
-                (global_opacity * 255.0).round().clamp(1.0, 254.0) as u8
+                (cage_eff_opacity * 255.0).round().clamp(1.0, 254.0) as u8
             } else {
                 0
             };
@@ -1524,7 +1799,7 @@ impl ThreeDRenderer {
                     target.render_partially_with_material(scissor, &cmat, camera, [edge_gpu], &[]);
                 }
             }
-            if has_active_cage && scene.options.show_cage {
+            if has_active_cage && scene.options.show_cage && cage_eff_opacity >= 0.5 {
                 if let Some(ref c) = self.cage_cache {
                     if let Some(ref edge_gpu) = c.mesh.edge_mesh {
                         target.render_partially_with_material(
@@ -1570,7 +1845,7 @@ impl ThreeDRenderer {
             }
         }
 
-        if has_active_cage && !scene.options.show_cage {
+        if has_active_cage && !scene.options.show_cage && scene.cage_opacity > 0.01 {
             if let Some(ref c) = self.cage_cache {
                 if let Some(ref ghost_gpu) = c.mesh.ghost_raster_mesh {
                     let mut cmat = ColorMaterial::new_transparent(
@@ -1991,8 +2266,8 @@ fn pick_voxel_pivot(
     let h = rect.height().max(1.0);
     let ndc_x = ((screen_pos.x - rect.center().x) / (w * 0.5)).clamp(-2.0, 2.0);
     let ndc_y = -((screen_pos.y - rect.center().y) / (h * 0.5)).clamp(-2.0, 2.0);
-    let tan_half_fov = (CAMERA_FOV_DEG.to_radians() * 0.5).tan();
     let aspect = w / h;
+    let tan_half_fov = (effective_vertical_fov_deg(aspect).to_radians() * 0.5).tan();
 
     let ray_origin = camera.position();
     let ray_dir = (camera.forward()
@@ -2168,71 +2443,77 @@ fn pick_voxel_pivot(
     best_pivot
 }
 
-fn decode_png_to_texture(context: &Context, png_bytes: &[u8]) -> Option<Texture2DRef> {
+fn decode_png_to_rgb(png_bytes: &[u8]) -> Option<(u32, u32, Vec<[u8; 3]>)> {
     let decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
     let mut reader = decoder.read_info().ok()?;
     let mut buf = vec![0u8; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut buf).ok()?;
     let raw = &buf[..info.buffer_size()];
-
-    let data = match info.color_type {
-        png::ColorType::Rgb => {
-            let pixels = raw
-                .chunks_exact(3)
-                .map(|c| [c[0], c[1], c[2]])
-                .collect::<Vec<_>>();
-            TextureData::RgbU8(pixels)
-        }
-        png::ColorType::Rgba => {
-            let pixels = raw
-                .chunks_exact(4)
-                .map(|c| [c[0], c[1], c[2], c[3]])
-                .collect::<Vec<_>>();
-            TextureData::RgbaU8(pixels)
-        }
+    let pixels: Vec<[u8; 3]> = match info.color_type {
+        png::ColorType::Rgb => raw.as_chunks::<3>().0.to_vec(),
+        png::ColorType::Rgba => raw
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| [c[0], c[1], c[2]])
+            .collect(),
         _ => return None,
     };
+    Some((info.width, info.height, pixels))
+}
 
-    let cpu_tex = CpuTexture {
-        name: String::new(),
-        data,
-        width: info.width,
-        height: info.height,
-        min_filter: three_d::Interpolation::Linear,
-        mag_filter: three_d::Interpolation::Linear,
-        mipmap: Some(three_d::Mipmap {
-            max_levels: 4,
-            max_ratio: 4,
-            filter: three_d::Interpolation::Linear,
-        }),
-        wrap_s: three_d::Wrapping::MirroredRepeat,
-        wrap_t: three_d::Wrapping::MirroredRepeat,
-    };
-    Some(Texture2DRef::from_cpu_texture(context, &cpu_tex))
+fn blend_wood_pixels(pixels: &[[u8; 3]], pct: u8) -> Vec<[u8; 3]> {
+    if pct >= 100 {
+        return pixels.to_vec();
+    }
+    let t = pct as f32 / 100.0;
+    pixels
+        .iter()
+        .map(|&[r, g, b]| {
+            [
+                (255.0 + (r as f32 - 255.0) * t).round() as u8,
+                (255.0 + (g as f32 - 255.0) * t).round() as u8,
+                (255.0 + (b as f32 - 255.0) * t).round() as u8,
+            ]
+        })
+        .collect()
+}
+
+fn build_wood_textures_from_cpu(
+    context: &Context,
+    decoded: &[(u32, u32, Vec<[u8; 3]>)],
+    pct: u8,
+) -> Vec<Texture2DRef> {
+    decoded
+        .iter()
+        .map(|(w, h, pixels)| {
+            let cpu_tex = CpuTexture {
+                name: String::new(),
+                data: TextureData::RgbU8(blend_wood_pixels(pixels, pct)),
+                width: *w,
+                height: *h,
+                min_filter: three_d::Interpolation::Linear,
+                mag_filter: three_d::Interpolation::Linear,
+                mipmap: Some(three_d::Mipmap {
+                    max_levels: 4,
+                    max_ratio: 4,
+                    filter: three_d::Interpolation::Linear,
+                }),
+                wrap_s: three_d::Wrapping::MirroredRepeat,
+                wrap_t: three_d::Wrapping::MirroredRepeat,
+            };
+            Texture2DRef::from_cpu_texture(context, &cpu_tex)
+        })
+        .collect()
 }
 
 /// Pack all embedded wood textures horizontally into one texture atlas plus a final solid-white slot
 /// (used for translucent cages), disabling mipmaps and clamping horizontally so tiles never bleed.
-fn build_wood_atlas(context: &Context) -> Option<(Texture2DRef, f32, usize)> {
-    let mut decoded: Vec<(u32, u32, Vec<[u8; 3]>)> = Vec::with_capacity(WOOD_TEXTURES.len());
-    for asset in WOOD_TEXTURES {
-        let decoder = png::Decoder::new(std::io::Cursor::new(asset.png_bytes));
-        let mut reader = decoder.read_info().ok()?;
-        let mut buf = vec![0u8; reader.output_buffer_size()?];
-        let info = reader.next_frame(&mut buf).ok()?;
-        let raw = &buf[..info.buffer_size()];
-        let pixels: Vec<[u8; 3]> = match info.color_type {
-            png::ColorType::Rgb => raw.as_chunks::<3>().0.to_vec(),
-            png::ColorType::Rgba => raw
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|c| [c[0], c[1], c[2]])
-                .collect(),
-            _ => return None,
-        };
-        decoded.push((info.width, info.height, pixels));
-    }
+fn build_wood_atlas_from_cpu(
+    context: &Context,
+    decoded: &[(u32, u32, Vec<[u8; 3]>)],
+    pct: u8,
+) -> Option<(Texture2DRef, f32, usize)> {
     let (tile_w, tile_h) = (decoded.first()?.0, decoded.first()?.1);
     if tile_w == 0 || tile_h == 0 || decoded.iter().any(|(w, h, _)| *w != tile_w || *h != tile_h) {
         return None;
@@ -2240,7 +2521,8 @@ fn build_wood_atlas(context: &Context) -> Option<(Texture2DRef, f32, usize)> {
     let num_slots = decoded.len() + 1;
     let atlas_w = tile_w * num_slots as u32;
     let mut atlas_pixels = vec![[255u8, 255, 255]; (atlas_w * tile_h) as usize];
-    for (slot, (_, _, pixels)) in decoded.iter().enumerate() {
+    for (slot, (_, _, raw_pixels)) in decoded.iter().enumerate() {
+        let pixels = blend_wood_pixels(raw_pixels, pct);
         let x_off = slot as u32 * tile_w;
         for y in 0..tile_h {
             let src_start = (y * tile_w) as usize;
@@ -2548,6 +2830,11 @@ fn build_all_piece_meshes(
         0.014 * per_voxel_scale
     };
     let tint_amount = options.wood_tint_amount.clamp(0.0, 1.0);
+    let tex_amount = if is_wood {
+        options.texture_amount.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
 
     for idx in 0..MAX_PIECES {
         let voxels = &piece_voxels[idx];
@@ -2603,11 +2890,17 @@ fn build_all_piece_meshes(
 
             let mut rgb = base_rgb;
             if is_wood {
-                // Blend wood tint smoothly from pure white (0.0 = no tint) to piece color (1.0 = full tint).
+                // Blend wood tint smoothly from pure white (0.0 = no tint) to piece color (1.0 = full tint),
+                // then blend from solid piece color (texture_amount = 0.0) to wood-tinted color (1.0).
+                let wood_rgb = [
+                    255.0 + (rgb[0] as f32 - 255.0) * tint_amount,
+                    255.0 + (rgb[1] as f32 - 255.0) * tint_amount,
+                    255.0 + (rgb[2] as f32 - 255.0) * tint_amount,
+                ];
                 rgb = [
-                    (255.0 + (rgb[0] as f32 - 255.0) * tint_amount).round() as u8,
-                    (255.0 + (rgb[1] as f32 - 255.0) * tint_amount).round() as u8,
-                    (255.0 + (rgb[2] as f32 - 255.0) * tint_amount).round() as u8,
+                    (rgb[0] as f32 + (wood_rgb[0] - rgb[0] as f32) * tex_amount).round() as u8,
+                    (rgb[1] as f32 + (wood_rgb[1] - rgb[1] as f32) * tex_amount).round() as u8,
+                    (rgb[2] as f32 + (wood_rgb[2] - rgb[2] as f32) * tex_amount).round() as u8,
                 ];
             }
             let checker = options.checkered_amount.clamp(0.0, 1.0);

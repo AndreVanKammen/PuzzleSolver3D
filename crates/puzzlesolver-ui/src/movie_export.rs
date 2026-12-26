@@ -54,16 +54,18 @@ pub enum ResolutionPreset {
     Qhd1440,
     Uhd4k,
     Square1080,
+    Vertical1080,
     Custom,
 }
 
 impl ResolutionPreset {
-    pub const ALL: [ResolutionPreset; 6] = [
+    pub const ALL: [ResolutionPreset; 7] = [
         ResolutionPreset::Hd720,
         ResolutionPreset::FullHd1080,
         ResolutionPreset::Qhd1440,
         ResolutionPreset::Uhd4k,
         ResolutionPreset::Square1080,
+        ResolutionPreset::Vertical1080,
         ResolutionPreset::Custom,
     ];
 
@@ -74,6 +76,7 @@ impl ResolutionPreset {
             ResolutionPreset::Qhd1440 => "QHD (2560×1440)",
             ResolutionPreset::Uhd4k => "4K UHD (3840×2160)",
             ResolutionPreset::Square1080 => "Square (1080×1080)",
+            ResolutionPreset::Vertical1080 => "Vertical 9:16 (1080×1920)",
             ResolutionPreset::Custom => "Custom",
         }
     }
@@ -85,6 +88,7 @@ impl ResolutionPreset {
             ResolutionPreset::Qhd1440 => Some((2560, 1440)),
             ResolutionPreset::Uhd4k => Some((3840, 2160)),
             ResolutionPreset::Square1080 => Some((1080, 1080)),
+            ResolutionPreset::Vertical1080 => Some((1080, 1920)),
             ResolutionPreset::Custom => None,
         }
     }

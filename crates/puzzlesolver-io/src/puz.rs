@@ -6,7 +6,8 @@ use std::path::Path;
 use puzzlesolver_core::{
     ExactCoverWorkItem, FirstMoveWorkItem, GeneratorCheckpoint, GeneratorCheckpointKind,
     GeneratorOptions, GeneratorStats, Int3D, PiecePlacement, Puzzle, PuzzleSolution,
-    SavedCameraClip, SavedCameraPose, SavedMovieData, SavedStepClip, ShiftEntry, UniquenessReport,
+    SavedCameraClip, SavedCameraPose, SavedMovieData, SavedOverlayClip, SavedStepClip,
+    SavedViewportKey, SavedVisibilityKey, ShiftEntry, UniquenessReport,
     VoxelGrid, MAX_PIECES, MAX_PLACEMENTS, SOLVE_ENGINE_VERSION,
 };
 
@@ -365,6 +366,84 @@ fn read_solution_directive(
             let speed_pct = parse_u64(mline_no, peek_tokens[3])? as u32;
             let cam_count = parse_usize(mline_no, peek_tokens[4])?;
             let step_count = parse_usize(mline_no, peek_tokens[5])?;
+            let view_count = peek_tokens
+                .get(6)
+                .map(|t| parse_usize(mline_no, t))
+                .transpose()?
+                .unwrap_or(0);
+            let vis_count = peek_tokens
+                .get(7)
+                .map(|t| parse_usize(mline_no, t))
+                .transpose()?
+                .unwrap_or(0);
+            let ov_count = peek_tokens
+                .get(8)
+                .map(|t| parse_usize(mline_no, t))
+                .transpose()?
+                .unwrap_or(0);
+            let step_badge_enabled = peek_tokens
+                .get(9)
+                .map(|t| parse_u8(mline_no, t))
+                .transpose()?
+                .unwrap_or(0)
+                != 0;
+            let step_badge_pos = peek_tokens
+                .get(10)
+                .map(|t| parse_u8(mline_no, t))
+                .transpose()?
+                .unwrap_or(2);
+            let step_badge_size_milli = peek_tokens
+                .get(11)
+                .map(|t| parse_u64(mline_no, t))
+                .transpose()?
+                .map_or(18_000, |v| v as u32);
+            let show_aspect_guide = peek_tokens
+                .get(12)
+                .map(|t| parse_u8(mline_no, t))
+                .transpose()?
+                .unwrap_or(0)
+                != 0;
+            let custom_bg = if peek_tokens.len() >= 17
+                && parse_u8(mline_no, peek_tokens[13])? != 0
+            {
+                Some([
+                    parse_u8(mline_no, peek_tokens[14])?,
+                    parse_u8(mline_no, peek_tokens[15])?,
+                    parse_u8(mline_no, peek_tokens[16])?,
+                ])
+            } else {
+                None
+            };
+            let step_badge_font = peek_tokens
+                .get(17)
+                .map(|t| parse_u8(mline_no, t))
+                .transpose()?
+                .unwrap_or(1);
+            let step_badge_text_color = if peek_tokens.len() >= 22 {
+                [
+                    parse_u8(mline_no, peek_tokens[18])?,
+                    parse_u8(mline_no, peek_tokens[19])?,
+                    parse_u8(mline_no, peek_tokens[20])?,
+                    parse_u8(mline_no, peek_tokens[21])?,
+                ]
+            } else {
+                [242, 246, 255, 255]
+            };
+            let step_badge_bg_color = if peek_tokens.len() >= 26 {
+                [
+                    parse_u8(mline_no, peek_tokens[22])?,
+                    parse_u8(mline_no, peek_tokens[23])?,
+                    parse_u8(mline_no, peek_tokens[24])?,
+                    parse_u8(mline_no, peek_tokens[25])?,
+                ]
+            } else {
+                [16, 20, 28, 165]
+            };
+            let step_badge_show_backdrop = peek_tokens
+                .get(26)
+                .map(|t| parse_u8(mline_no, t))
+                .transpose()?
+                .map_or(true, |v| v != 0);
             let mut camera_clips = Vec::with_capacity(cam_count);
             for _ in 0..cam_count {
                 if *cursor >= lines.len() {
@@ -441,12 +520,160 @@ fn read_solution_directive(
                     to_step_milli,
                 });
             }
+            let mut viewport_keys = Vec::with_capacity(view_count);
+            for _ in 0..view_count {
+                if *cursor >= lines.len() {
+                    return Err(ParseError::UnexpectedEof {
+                        line: *cursor + 1,
+                        context: "MOVIE viewport key",
+                    });
+                }
+                let vline_no = *cursor + 1;
+                let toks: Vec<&str> = lines[*cursor]
+                    .split(|c: char| c == ',' || c == ' ' || c == '\t')
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                *cursor += 1;
+                if toks.len() < 13 || !toks[0].eq_ignore_ascii_case("V") {
+                    return Err(ParseError::InvalidSyntax {
+                        line: vline_no,
+                        message: "MOVIE viewport key expects V + 12 fields".to_string(),
+                    });
+                }
+                let shadow_milli = if toks.len() >= 14 {
+                    parse_u64(vline_no, toks[13])? as u16
+                } else {
+                    1000
+                };
+                viewport_keys.push(SavedViewportKey {
+                    time_ms: parse_u64(vline_no, toks[1])? as u32,
+                    ease: parse_u8(vline_no, toks[2])?,
+                    exploded_milli: parse_u64(vline_no, toks[3])? as u16,
+                    opacity_milli: parse_u64(vline_no, toks[4])? as u16,
+                    open_milli: parse_u64(vline_no, toks[5])? as u16,
+                    edges_milli: parse_u64(vline_no, toks[6])? as u16,
+                    wood_tint_milli: parse_u64(vline_no, toks[7])? as u16,
+                    texture_milli: parse_u64(vline_no, toks[8])? as u16,
+                    shadow_milli,
+                    checkered_milli: parse_u64(vline_no, toks[9])? as u16,
+                    chamfer_milli: parse_u64(vline_no, toks[10])? as u16,
+                    solid_pieces: parse_u8(vline_no, toks[11])? != 0,
+                    material_tag: parse_u8(vline_no, toks[12])?,
+                });
+            }
+            let mut visibility_keys = Vec::with_capacity(vis_count);
+            for _ in 0..vis_count {
+                if *cursor >= lines.len() {
+                    return Err(ParseError::UnexpectedEof {
+                        line: *cursor + 1,
+                        context: "MOVIE visibility key",
+                    });
+                }
+                let hline_no = *cursor + 1;
+                let toks: Vec<&str> = lines[*cursor]
+                    .split(|c: char| c == ',' || c == ' ' || c == '\t')
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                *cursor += 1;
+                if toks.len() < 7 || !toks[0].eq_ignore_ascii_case("H") {
+                    return Err(ParseError::InvalidSyntax {
+                        line: hline_no,
+                        message: "MOVIE visibility key expects H + 6 fields".to_string(),
+                    });
+                }
+                visibility_keys.push(SavedVisibilityKey {
+                    time_ms: parse_u64(hline_no, toks[1])? as u32,
+                    fade_ms: parse_u64(hline_no, toks[2])? as u32,
+                    piece_visible_mask: parse_u64(hline_no, toks[3])? as u32,
+                    show_result_overlay: parse_u8(hline_no, toks[4])? != 0,
+                    show_cage: parse_u8(hline_no, toks[5])? != 0,
+                    show_pieces_grid: parse_u8(hline_no, toks[6])? != 0,
+                });
+            }
+            let mut overlay_clips = Vec::with_capacity(ov_count);
+            for _ in 0..ov_count {
+                if *cursor >= lines.len() {
+                    return Err(ParseError::UnexpectedEof {
+                        line: *cursor + 1,
+                        context: "MOVIE overlay clip",
+                    });
+                }
+                let oline_no = *cursor + 1;
+                let toks: Vec<&str> = lines[*cursor]
+                    .split(|c: char| c == ',' || c == ' ' || c == '\t')
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                *cursor += 1;
+                if toks.len() < 17 || !toks[0].eq_ignore_ascii_case("O") {
+                    return Err(ParseError::InvalidSyntax {
+                        line: oline_no,
+                        message: "MOVIE overlay clip expects O + 16 fields".to_string(),
+                    });
+                }
+                let mut read_ov_text = |expected_tag: &str| -> Result<String, ParseError> {
+                    if *cursor >= lines.len() {
+                        return Err(ParseError::UnexpectedEof {
+                            line: *cursor + 1,
+                            context: "MOVIE overlay text",
+                        });
+                    }
+                    let raw = lines[*cursor];
+                    *cursor += 1;
+                    let trimmed = raw.trim_start();
+                    let rest = if let Some(after) = trimmed.strip_prefix(expected_tag) {
+                        after.strip_prefix(' ').unwrap_or(after)
+                    } else {
+                        trimmed
+                    };
+                    Ok(unescape_movie_text(rest))
+                };
+                let title = read_ov_text("OT")?;
+                let subtitle = read_ov_text("OS")?;
+                let body = read_ov_text("OB")?;
+                overlay_clips.push(SavedOverlayClip {
+                    start_ms: parse_u64(oline_no, toks[1])? as u32,
+                    end_ms: parse_u64(oline_no, toks[2])? as u32,
+                    fade_in_ms: parse_u64(oline_no, toks[3])? as u32,
+                    fade_out_ms: parse_u64(oline_no, toks[4])? as u32,
+                    position: parse_u8(oline_no, toks[5])?,
+                    font_family: parse_u8(oline_no, toks[6])?,
+                    font_size_milli: parse_u64(oline_no, toks[7])? as u32,
+                    text_color: [
+                        parse_u8(oline_no, toks[8])?,
+                        parse_u8(oline_no, toks[9])?,
+                        parse_u8(oline_no, toks[10])?,
+                        parse_u8(oline_no, toks[11])?,
+                    ],
+                    bg_color: [
+                        parse_u8(oline_no, toks[12])?,
+                        parse_u8(oline_no, toks[13])?,
+                        parse_u8(oline_no, toks[14])?,
+                        parse_u8(oline_no, toks[15])?,
+                    ],
+                    show_backdrop: parse_u8(oline_no, toks[16])? != 0,
+                    title,
+                    subtitle,
+                    body,
+                });
+            }
             movie = Some(SavedMovieData {
                 duration_ms,
                 looping,
                 speed_pct,
                 camera_clips,
                 step_clips,
+                viewport_keys,
+                visibility_keys,
+                overlay_clips,
+                step_badge_enabled,
+                step_badge_pos,
+                step_badge_font,
+                step_badge_size_milli,
+                step_badge_text_color,
+                step_badge_bg_color,
+                step_badge_show_backdrop,
+                show_aspect_guide,
+                custom_bg,
             });
         }
     }
@@ -538,13 +765,38 @@ fn write_solution_directive(
         ));
     }
     if let Some(ref m) = sol.movie {
+        let (bg_en, bg_rgb) = match m.custom_bg {
+            Some(rgb) => (1u8, rgb),
+            None => (0u8, [0, 0, 0]),
+        };
         out.push_str(&format!(
-            "MOVIE {},{},{},{},{}\r\n",
+            "MOVIE {},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\r\n",
             m.duration_ms,
             u8::from(m.looping),
             m.speed_pct,
             m.camera_clips.len(),
             m.step_clips.len(),
+            m.viewport_keys.len(),
+            m.visibility_keys.len(),
+            m.overlay_clips.len(),
+            u8::from(m.step_badge_enabled),
+            m.step_badge_pos,
+            m.step_badge_size_milli,
+            u8::from(m.show_aspect_guide),
+            bg_en,
+            bg_rgb[0],
+            bg_rgb[1],
+            bg_rgb[2],
+            m.step_badge_font,
+            m.step_badge_text_color[0],
+            m.step_badge_text_color[1],
+            m.step_badge_text_color[2],
+            m.step_badge_text_color[3],
+            m.step_badge_bg_color[0],
+            m.step_badge_bg_color[1],
+            m.step_badge_bg_color[2],
+            m.step_badge_bg_color[3],
+            u8::from(m.step_badge_show_backdrop),
         ));
         for c in &m.camera_clips {
             let st = c.start_pose.target();
@@ -574,6 +826,59 @@ fn write_solution_directive(
                 s.start_ms, s.end_ms, s.ease, s.from_step_milli, s.to_step_milli,
             ));
         }
+        for v in &m.viewport_keys {
+            out.push_str(&format!(
+                "V,{},{},{},{},{},{},{},{},{},{},{},{},{}\r\n",
+                v.time_ms,
+                v.ease,
+                v.exploded_milli,
+                v.opacity_milli,
+                v.open_milli,
+                v.edges_milli,
+                v.wood_tint_milli,
+                v.texture_milli,
+                v.checkered_milli,
+                v.chamfer_milli,
+                u8::from(v.solid_pieces),
+                v.material_tag,
+                v.shadow_milli,
+            ));
+        }
+        for h in &m.visibility_keys {
+            out.push_str(&format!(
+                "H,{},{},{},{},{},{}\r\n",
+                h.time_ms,
+                h.fade_ms,
+                h.piece_visible_mask,
+                u8::from(h.show_result_overlay),
+                u8::from(h.show_cage),
+                u8::from(h.show_pieces_grid),
+            ));
+        }
+        for o in &m.overlay_clips {
+            out.push_str(&format!(
+                "O,{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\r\n",
+                o.start_ms,
+                o.end_ms,
+                o.fade_in_ms,
+                o.fade_out_ms,
+                o.position,
+                o.font_family,
+                o.font_size_milli,
+                o.text_color[0],
+                o.text_color[1],
+                o.text_color[2],
+                o.text_color[3],
+                o.bg_color[0],
+                o.bg_color[1],
+                o.bg_color[2],
+                o.bg_color[3],
+                u8::from(o.show_backdrop),
+            ));
+            out.push_str(&format!("OT {}\r\n", escape_movie_text(&o.title)));
+            out.push_str(&format!("OS {}\r\n", escape_movie_text(&o.subtitle)));
+            out.push_str(&format!("OB {}\r\n", escape_movie_text(&o.body)));
+        }
     }
     if let Some(ref info) = sol.separation_info {
         let sanitized = info.replace(['\r', '\n'], " ");
@@ -582,6 +887,40 @@ fn write_solution_directive(
             out.push_str(&format!("SEPINFO {trimmed}\r\n"));
         }
     }
+}
+
+fn escape_movie_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => {}
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn unescape_movie_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 fn write_grid(out: &mut String, keyword: &str, grid: &VoxelGrid, forced_color: u8, extra: &str) {
@@ -1783,6 +2122,53 @@ mod tests {
                 from_step_milli: 0,
                 to_step_milli: 1000,
             }],
+            viewport_keys: vec![SavedViewportKey {
+                time_ms: 1000,
+                ease: 2,
+                exploded_milli: 350,
+                opacity_milli: 800,
+                open_milli: 100,
+                edges_milli: 500,
+                wood_tint_milli: 250,
+                texture_milli: 600,
+                shadow_milli: 850,
+                checkered_milli: 150,
+                chamfer_milli: 40,
+                solid_pieces: true,
+                material_tag: 1,
+            }],
+            visibility_keys: vec![SavedVisibilityKey {
+                time_ms: 500,
+                fade_ms: 350,
+                piece_visible_mask: 0b101,
+                show_result_overlay: true,
+                show_cage: false,
+                show_pieces_grid: true,
+            }],
+            overlay_clips: vec![SavedOverlayClip {
+                start_ms: 0,
+                end_ms: 3000,
+                fade_in_ms: 300,
+                fade_out_ms: 700,
+                position: 4,
+                font_family: 1,
+                font_size_milli: 28_000,
+                text_color: [255, 250, 240, 255],
+                bg_color: [10, 12, 18, 180],
+                show_backdrop: true,
+                title: "My Puzzle".to_string(),
+                subtitle: "6 pieces".to_string(),
+                body: "Line 1\nLine 2 \\ note".to_string(),
+            }],
+            step_badge_enabled: true,
+            step_badge_pos: 2,
+            step_badge_font: 0,
+            step_badge_size_milli: 20_000,
+            step_badge_text_color: [255, 240, 220, 255],
+            step_badge_bg_color: [12, 16, 24, 190],
+            step_badge_show_backdrop: true,
+            show_aspect_guide: true,
+            custom_bg: Some([32, 44, 60]),
         });
         p.solutions.push(sol);
 
@@ -1798,6 +2184,21 @@ mod tests {
         assert!((rm.camera_clips[0].end_pose.yaw() - 1.2).abs() < 1e-3);
         assert_eq!(rm.step_clips.len(), 1);
         assert_eq!(rm.step_clips[0].to_step_milli, 1000);
+        assert_eq!(rm.viewport_keys.len(), 1);
+        assert_eq!(rm.viewport_keys[0].texture_milli, 600);
+        assert_eq!(rm.visibility_keys.len(), 1);
+        assert_eq!(rm.visibility_keys[0].piece_visible_mask, 0b101);
+        assert!(rm.visibility_keys[0].show_pieces_grid);
+        assert_eq!(rm.overlay_clips.len(), 1);
+        assert_eq!(rm.overlay_clips[0].title, "My Puzzle");
+        assert_eq!(rm.overlay_clips[0].body, "Line 1\nLine 2 \\ note");
+        assert!(rm.step_badge_enabled);
+        assert!(rm.show_aspect_guide);
+        assert_eq!(rm.viewport_keys[0].shadow_milli, 850);
+        assert_eq!(rm.custom_bg, Some([32, 44, 60]));
+        assert_eq!(rm.step_badge_font, 0);
+        assert_eq!(rm.step_badge_text_color, [255, 240, 220, 255]);
+        assert!(rm.step_badge_show_backdrop);
     }
 
     #[test]

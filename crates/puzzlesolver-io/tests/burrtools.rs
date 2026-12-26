@@ -624,8 +624,7 @@ fn export_cage_and_omitted_features_report() {
             duration_ms: 1000,
             looping: false,
             speed_pct: 100,
-            camera_clips: Vec::new(),
-            step_clips: Vec::new(),
+            ..Default::default()
         });
         if let Some(sh) = sol.shifts.first_mut() {
             sh.camera = Some(SavedCameraPose::from_f32(0.5, 0.5, 10.0, [0.0, 0.0, 0.0]));

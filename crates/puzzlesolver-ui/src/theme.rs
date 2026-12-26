@@ -73,6 +73,9 @@ pub struct UiPalette {
     pub success_text: Color32,
     pub cam_accent: Color32,
     pub step_accent: Color32,
+    pub view_accent: Color32,
+    pub vis_accent: Color32,
+    pub overlay_accent: Color32,
 
     // Status banners
     pub banner_info: BannerStyle,
@@ -112,6 +115,9 @@ pub struct UiPalette {
     pub timeline_ruler_text: Color32,
     pub timeline_cam_text: Color32,
     pub timeline_step_text: Color32,
+    pub timeline_view_text: Color32,
+    pub timeline_vis_text: Color32,
+    pub timeline_overlay_text: Color32,
     pub timeline_selection_stroke: Color32,
     pub timeline_curve: Color32,
 }
@@ -184,6 +190,9 @@ impl UiPalette {
             success_text: Color32::from_rgb(112, 232, 162),
             cam_accent: Color32::from_rgb(80, 168, 255),
             step_accent: Color32::from_rgb(242, 166, 73),
+            view_accent: Color32::from_rgb(174, 128, 255),
+            vis_accent: Color32::from_rgb(76, 206, 152),
+            overlay_accent: Color32::from_rgb(245, 118, 156),
 
             banner_info: BannerStyle {
                 fill: Color32::from_rgb(24, 48, 62),
@@ -238,6 +247,9 @@ impl UiPalette {
             timeline_ruler_text: Color32::from_rgb(175, 182, 198),
             timeline_cam_text: Color32::from_rgb(185, 222, 255),
             timeline_step_text: Color32::from_rgb(255, 228, 185),
+            timeline_view_text: Color32::from_rgb(224, 204, 255),
+            timeline_vis_text: Color32::from_rgb(186, 246, 218),
+            timeline_overlay_text: Color32::from_rgb(255, 204, 220),
             timeline_selection_stroke: Color32::YELLOW,
             timeline_curve: Color32::from_rgb(100, 195, 255),
         }
@@ -298,6 +310,9 @@ impl UiPalette {
             success_text: Color32::from_rgb(24, 126, 62),
             cam_accent: Color32::from_rgb(24, 112, 198),
             step_accent: Color32::from_rgb(196, 114, 18),
+            view_accent: Color32::from_rgb(122, 68, 204),
+            vis_accent: Color32::from_rgb(24, 142, 92),
+            overlay_accent: Color32::from_rgb(196, 52, 98),
 
             banner_info: BannerStyle {
                 fill: Color32::from_rgb(226, 241, 250),
@@ -352,6 +367,9 @@ impl UiPalette {
             timeline_ruler_text: Color32::from_rgb(76, 86, 104),
             timeline_cam_text: Color32::from_rgb(18, 72, 132),
             timeline_step_text: Color32::from_rgb(122, 66, 8),
+            timeline_view_text: Color32::from_rgb(76, 38, 144),
+            timeline_vis_text: Color32::from_rgb(14, 92, 56),
+            timeline_overlay_text: Color32::from_rgb(136, 28, 64),
             timeline_selection_stroke: Color32::from_rgb(214, 122, 0),
             timeline_curve: Color32::from_rgb(22, 106, 154),
         }

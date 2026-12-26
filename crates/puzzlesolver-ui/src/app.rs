@@ -26,7 +26,7 @@ use crate::editor_2d::EditorState;
 use crate::file_dialog::{FileDialogBridge, FileEvent};
 use crate::generator_runner::{GeneratorRunner, RefineRunner};
 use crate::icons::{
-    camera_icon_button, checkbox_row_info, checkbox_tile, full_slider,
+    checkbox_row_info, checkbox_tile, full_slider,
     full_slider_info, icon_label_button, info_icon, media_button, nav_icon_button,
     nav_icon_toggle_button, nav_tab_button, toggle_button, toolbar_icon_button,
     AppIcons, MediaIcon, NavIcon, ToolbarIcon, MOBILE_BREAKPOINT,
@@ -35,8 +35,12 @@ use crate::maker_panel::{
     show_maker_panel, MakerAction, MakerGltfAnimChoice, MakerGltfMaterial, MakerState,
     MakerStlTarget,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::movie::composite_movie_overlays_rgba;
 use crate::movie::{
-    draw_easing_preview, format_timecode, EaseType, MovieSelection, MovieTimeline,
+    draw_easing_preview, format_timecode, paint_movie_overlays_egui, AutoCamStyle, EaseType,
+    MovieSelection, MovieTimeline, OverlayFont, OverlayPosition, PuzzleInfoSummary,
+    RebuildMovieOptions, RebuildPreset,
 };
 use crate::movie_export::{
     ffmpeg_available, ExportFormat, ExportQuality, MovieExportSettings, ResolutionPreset,
@@ -265,6 +269,38 @@ enum PrefsTab {
     View,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+struct PendingAutosaveRecovery {
+    name: String,
+    puz_path: PathBuf,
+    auto_path: PathBuf,
+    auto_bytes: Vec<u8>,
+    deferred_info_popup: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn autosave_path_for(puz_path: &std::path::Path) -> PathBuf {
+    puz_path.with_extension("puz_auto")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn check_newer_autosave(puz_path: &std::path::Path) -> Option<(PathBuf, Vec<u8>)> {
+    let auto_path = autosave_path_for(puz_path);
+    if auto_path == puz_path || !auto_path.is_file() {
+        return None;
+    }
+    let auto_mtime = std::fs::metadata(&auto_path).ok()?.modified().ok()?;
+    let is_newer = match std::fs::metadata(puz_path).and_then(|m| m.modified()) {
+        Ok(puz_mtime) => auto_mtime > puz_mtime,
+        Err(_) => true,
+    };
+    if !is_newer {
+        return None;
+    }
+    let bytes = std::fs::read(&auto_path).ok()?;
+    Some((auto_path, bytes))
+}
+
 pub struct PuzzleSolverApp {
     puzzle: Puzzle,
     puzzle_name: String,
@@ -291,6 +327,13 @@ pub struct PuzzleSolverApp {
 
     // Movie editor timeline & export
     movie: MovieTimeline,
+    movie_undo_stack: Vec<puzzlesolver_core::SavedMovieData>,
+    movie_redo_stack: Vec<puzzlesolver_core::SavedMovieData>,
+    movie_last_snapshot: Option<puzzlesolver_core::SavedMovieData>,
+    show_movie_rebuild: bool,
+    movie_rebuild_opts: RebuildMovieOptions,
+    movie_note_dialog_idx: Option<usize>,
+    movie_note_draft: String,
     show_movie_export: bool,
     movie_export_settings: MovieExportSettings,
     movie_export_status: Option<(String, bool)>,
@@ -355,6 +398,20 @@ pub struct PuzzleSolverApp {
     last_cam_grid_max: Int3D,
     last_dark_mode: bool,
 
+    // Desktop .puz_auto periodic autosave tracking
+    #[cfg(not(target_arch = "wasm32"))]
+    desktop_autosave_dirty: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    desktop_autosave_last_change: f64,
+    #[cfg(not(target_arch = "wasm32"))]
+    desktop_autosave_last_save: f64,
+    #[cfg(not(target_arch = "wasm32"))]
+    desktop_autosave_last_fp: u64,
+    #[cfg(not(target_arch = "wasm32"))]
+    desktop_autosave_last_fp_check: f64,
+    #[cfg(not(target_arch = "wasm32"))]
+    pending_autosave_recovery: Option<PendingAutosaveRecovery>,
+
     // Web localStorage autosave tracking
     #[cfg(target_arch = "wasm32")]
     web_autosave_dirty: bool,
@@ -414,6 +471,13 @@ impl PuzzleSolverApp {
             auto_cam_moving: false,
             auto_cam_settled_step: None,
             movie: MovieTimeline::default(),
+            movie_undo_stack: Vec::new(),
+            movie_redo_stack: Vec::new(),
+            movie_last_snapshot: None,
+            show_movie_rebuild: false,
+            movie_rebuild_opts: RebuildMovieOptions::default(),
+            movie_note_dialog_idx: None,
+            movie_note_draft: String::new(),
             show_movie_export: false,
             movie_export_settings: MovieExportSettings::default(),
             movie_export_status: None,
@@ -463,6 +527,18 @@ impl PuzzleSolverApp {
             last_mode_for_cam: AppMode::Pieces,
             last_cam_grid_max: Int3D::ZERO,
             last_dark_mode,
+            #[cfg(not(target_arch = "wasm32"))]
+            desktop_autosave_dirty: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            desktop_autosave_last_change: 0.0,
+            #[cfg(not(target_arch = "wasm32"))]
+            desktop_autosave_last_save: 0.0,
+            #[cfg(not(target_arch = "wasm32"))]
+            desktop_autosave_last_fp: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            desktop_autosave_last_fp_check: 0.0,
+            #[cfg(not(target_arch = "wasm32"))]
+            pending_autosave_recovery: None,
             #[cfg(target_arch = "wasm32")]
             web_autosave_dirty: false,
             #[cfg(target_arch = "wasm32")]
@@ -497,7 +573,8 @@ impl PuzzleSolverApp {
                         match std::fs::read(&path) {
                             Ok(bytes) => match parse_puz_bytes(&bytes) {
                                 Ok(puz) => {
-                                    app.apply_loaded_puzzle(fname, Some(path), puz);
+                                    app.apply_loaded_puzzle(fname.clone(), Some(path.clone()), puz);
+                                    app.maybe_queue_autosave_recovery(fname, &path);
                                     restored = true;
                                 }
                                 Err(err) => {
@@ -551,6 +628,11 @@ impl PuzzleSolverApp {
             }
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            app.desktop_autosave_last_fp = app.autosave_fingerprint();
+            app.desktop_autosave_dirty = false;
+        }
         #[cfg(target_arch = "wasm32")]
         {
             app.web_autosave_last_fp = app.autosave_fingerprint();
@@ -584,7 +666,6 @@ impl PuzzleSolverApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn reset_web_autosave_warning(&mut self) {}
 
-    #[cfg(target_arch = "wasm32")]
     fn autosave_fingerprint(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -627,6 +708,12 @@ impl PuzzleSolverApp {
         self.redo_stack.len().hash(&mut h);
         self.movie.camera_clips.len().hash(&mut h);
         self.movie.step_clips.len().hash(&mut h);
+        self.movie.viewport_keys.len().hash(&mut h);
+        self.movie.visibility_keys.len().hash(&mut h);
+        self.movie.overlay_clips.len().hash(&mut h);
+        self.movie.step_badge.enabled.hash(&mut h);
+        self.movie.show_aspect_guide.hash(&mut h);
+        self.movie.custom_bg.hash(&mut h);
         self.movie.duration.to_bits().hash(&mut h);
         h.finish()
     }
@@ -655,6 +742,163 @@ impl PuzzleSolverApp {
                     self.status_message = format!("Web autosave failed: {err}");
                 }
                 Err(err)
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn maybe_queue_autosave_recovery(&mut self, name: String, puz_path: &std::path::Path) {
+        if let Some((auto_path, auto_bytes)) = check_newer_autosave(puz_path) {
+            let deferred_info_popup = self.show_info_window;
+            self.show_info_window = false;
+            self.pending_autosave_recovery = Some(PendingAutosaveRecovery {
+                name,
+                puz_path: puz_path.to_path_buf(),
+                auto_path,
+                auto_bytes,
+                deferred_info_popup,
+            });
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn flush_desktop_autosave(&mut self, now: f64) {
+        if !self.prefs.appearance.desktop_autosave {
+            return;
+        }
+        let Some(puz_path) = self.puzzle_path.clone() else {
+            return;
+        };
+        let auto_path = autosave_path_for(&puz_path);
+        if auto_path == puz_path {
+            return;
+        }
+        let bytes = self.serialize_current_puzzle_bytes();
+        if std::fs::write(&auto_path, &bytes).is_ok() {
+            self.desktop_autosave_dirty = false;
+            self.desktop_autosave_last_save = now;
+            self.desktop_autosave_last_fp = self.autosave_fingerprint();
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn tick_desktop_autosave(&mut self, ctx: &egui::Context) {
+        if !self.prefs.appearance.desktop_autosave
+            || self.puzzle_path.is_none()
+            || self.pending_autosave_recovery.is_some()
+        {
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        if !self.desktop_autosave_dirty && now - self.desktop_autosave_last_fp_check >= 1.0 {
+            self.desktop_autosave_last_fp_check = now;
+            let fp = self.autosave_fingerprint();
+            if fp != self.desktop_autosave_last_fp {
+                self.desktop_autosave_last_fp = fp;
+                self.desktop_autosave_dirty = true;
+                self.desktop_autosave_last_change = now;
+            }
+        }
+        if !self.desktop_autosave_dirty {
+            return;
+        }
+        let active_run = self.solver_runner.as_ref().is_some_and(|r| r.is_running())
+            || self.gen_runner.as_ref().is_some_and(|r| r.is_running())
+            || self.refine_runner.as_ref().is_some_and(|r| r.is_running());
+        let should_flush = if active_run {
+            now - self.desktop_autosave_last_save >= 15.0
+        } else {
+            now - self.desktop_autosave_last_change >= 3.0
+                || now - self.desktop_autosave_last_save >= 15.0
+        };
+        if should_flush {
+            self.flush_desktop_autosave(now);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn show_autosave_recovery_dialog(&mut self, ctx: &egui::Context) {
+        let Some(ref rec) = self.pending_autosave_recovery else {
+            return;
+        };
+        let puz_name = rec.name.clone();
+        let auto_name = rec
+            .auto_path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| rec.auto_path.display().to_string());
+        let mut open = true;
+        let mut recover_clicked = false;
+        let mut keep_orig_clicked = false;
+
+        egui::Window::new("Recover Autosaved Puzzle")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .default_width(420.0)
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.label(format!(
+                    "A newer autosave file ({auto_name}) was found for {puz_name}."
+                ));
+                ui.weak(format!(
+                    "Choosing \"Recover autosave\" will replace {puz_name} with {auto_name} and load the newer version."
+                ));
+                ui.add_space(6.0);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new("Keep original (.puz)")
+                                .min_size(Vec2::new(142.0, 28.0)),
+                        )
+                        .on_hover_text("Continue with the original .puz file")
+                        .clicked()
+                    {
+                        keep_orig_clicked = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let recover_btn = egui::Button::new(
+                            RichText::new("Recover autosave").color(Color32::WHITE),
+                        )
+                        .fill(Color32::from_rgb(24, 108, 152))
+                        .min_size(Vec2::new(136.0, 28.0));
+                        if ui
+                            .add(recover_btn)
+                            .on_hover_text(
+                                "Delete the older .puz file, rename .puz_auto to .puz, and load it",
+                            )
+                            .clicked()
+                        {
+                            recover_clicked = true;
+                        }
+                    });
+                });
+            });
+
+        if recover_clicked {
+            if let Some(rec) = self.pending_autosave_recovery.take() {
+                let _ = std::fs::remove_file(&rec.puz_path);
+                let rename_res = std::fs::rename(&rec.auto_path, &rec.puz_path);
+                self.load_puz_bytes(rec.name.clone(), Some(rec.puz_path), &rec.auto_bytes);
+                self.desktop_autosave_dirty = false;
+                self.desktop_autosave_last_fp = self.autosave_fingerprint();
+                match rename_res {
+                    Ok(()) => {
+                        self.status_message = format!("Recovered autosave into {}", rec.name);
+                    }
+                    Err(err) => {
+                        self.status_message =
+                            format!("Loaded autosave, but could not rename file: {err}");
+                    }
+                }
+            }
+        } else if !open || keep_orig_clicked {
+            if let Some(rec) = self.pending_autosave_recovery.take() {
+                if rec.deferred_info_popup {
+                    self.show_info_window = true;
+                }
             }
         }
     }
@@ -839,6 +1083,11 @@ impl PuzzleSolverApp {
         for sol in &mut self.puzzle.solutions {
             populate_default_cameras(sol, default_dist);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.desktop_autosave_dirty = false;
+            self.desktop_autosave_last_fp = self.autosave_fingerprint();
+        }
         self.status_message = if has_gen_state {
             format!(
                 "Loaded {name} ({} generated, paused at {:.1}% — ready to Continue)",
@@ -995,7 +1244,11 @@ impl PuzzleSolverApp {
                     if let Some(ref p) = path {
                         let _ = save_last_puzzle_ref(&LastPuzzleRef::File(p.clone()));
                     }
-                    self.load_puz_bytes(name, path, &bytes);
+                    self.load_puz_bytes(name.clone(), path.clone(), &bytes);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if let Some(ref p) = path {
+                        self.maybe_queue_autosave_recovery(name, p);
+                    }
                     self.reset_web_autosave_warning();
                     self.mark_web_autosave_dirty(true);
                 }
@@ -1003,7 +1256,15 @@ impl PuzzleSolverApp {
                     self.puzzle_name = name.clone();
                     if let Some(p) = path {
                         #[cfg(not(target_arch = "wasm32"))]
-                        let _ = save_last_puzzle_ref(&LastPuzzleRef::File(p.clone()));
+                        {
+                            let _ = save_last_puzzle_ref(&LastPuzzleRef::File(p.clone()));
+                            let auto_p = autosave_path_for(&p);
+                            if auto_p != p {
+                                let _ = std::fs::remove_file(auto_p);
+                            }
+                            self.desktop_autosave_dirty = false;
+                            self.desktop_autosave_last_fp = self.autosave_fingerprint();
+                        }
                         self.puzzle_path = Some(p);
                     }
                     self.status_message = format!("Saved {name}");
@@ -1046,7 +1307,10 @@ impl PuzzleSolverApp {
                         if let Some(ref p) = path {
                             let _ = save_last_puzzle_ref(&LastPuzzleRef::File(p.clone()));
                         }
-                        self.load_puz_bytes(name, path, &bytes);
+                        self.load_puz_bytes(name.clone(), path.clone(), &bytes);
+                        if let Some(ref p) = path {
+                            self.maybe_queue_autosave_recovery(name, p);
+                        }
                     }
                 }
             }
@@ -1306,6 +1570,47 @@ impl PuzzleSolverApp {
 
     /// Smoothly transition the camera to the saved (or default automatic) angle for the current move.
     /// Sets `self.auto_cam_moving` so assembly/disassembly pauses while the camera is repositioning.
+    fn puzzle_info_summary(&self) -> PuzzleInfoSummary {
+        let title = self
+            .puzzle_name
+            .trim_end_matches(".puz")
+            .trim_end_matches(".puzzle")
+            .trim_end_matches(".xmpuzzle")
+            .trim()
+            .to_string();
+        let title = if title.is_empty() {
+            "Untitled Puzzle".to_string()
+        } else {
+            title
+        };
+        let (dims, level_str, move_count) =
+            if let Some(sol) = self.puzzle.solutions.get(self.selected_solution) {
+                (
+                    (sol.grid.max.x, sol.grid.max.y, sol.grid.max.z),
+                    sol.shift_level_string(),
+                    sol.positions.len().saturating_sub(1),
+                )
+            } else {
+                (
+                    (
+                        self.puzzle.result.max.x,
+                        self.puzzle.result.max.y,
+                        self.puzzle.result.max.z,
+                    ),
+                    String::new(),
+                    0,
+                )
+            };
+        PuzzleInfoSummary {
+            title,
+            piece_count: self.puzzle.pieces.len(),
+            dims,
+            level_str,
+            move_count,
+            has_cage: self.puzzle.has_cage(),
+        }
+    }
+
     fn rebuild_movie_from_solution(&mut self) {
         if let Some(sol) = self.puzzle.solutions.get(self.selected_solution) {
             let default_dist = {
@@ -1313,10 +1618,15 @@ impl PuzzleSolverApp {
                 let m = g.max.x.max(g.max.y).max(g.max.z).max(2) as f32;
                 m * 2.3 + 2.0
             };
-            self.movie.populate_from_solution(
+            let info = self.puzzle_info_summary();
+            self.movie.rebuild_with_options(
                 self.selected_solution,
                 sol,
                 default_dist,
+                &self.camera,
+                &self.render_options,
+                &info,
+                &self.movie_rebuild_opts,
                 compute_auto_camera_pose,
             );
             self.movie.apply_camera_to(&mut self.camera);
@@ -1380,19 +1690,43 @@ impl PuzzleSolverApp {
             .saturating_sub(1) as f32;
 
         ui.add_space(4.0);
+        let top_gap = 6.0;
+        let top_bw = ((ui.available_width() - top_gap) / 2.0).floor().max(80.0);
+        let top_bh = if is_mobile { 36.0 } else { 26.0 };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = top_gap;
+            if ui
+                .add(egui::Button::new("Rebuild…").min_size(Vec2::new(top_bw, top_bh)))
+                .on_hover_text("Open rebuild options (presets, pieces intro, info overlay, spoiler-free mode)")
+                .clicked()
+            {
+                self.show_movie_rebuild = true;
+            }
+            if ui
+                .add(egui::Button::new("Spoiler-Free").min_size(Vec2::new(top_bw, top_bh)))
+                .on_hover_text("Quickly build a spoiler-free showcase video (assembled turntable + all pieces, no solution moves)")
+                .clicked()
+            {
+                self.movie_rebuild_opts.preset = RebuildPreset::SpoilerFree;
+                self.rebuild_movie_from_solution();
+            }
+        });
+        ui.add_space(4.0);
+        let pal_exp = UiPalette::from_ui(ui);
         if ui
             .add(
-                egui::Button::new("Rebuild from solution")
-                    .min_size(Vec2::new(ui.available_width().max(120.0), if is_mobile { 36.0 } else { 26.0 })),
+                egui::Button::new(RichText::new("Export Video…").color(pal_exp.accent_fg))
+                    .fill(pal_exp.accent_bg)
+                    .min_size(Vec2::new(ui.available_width().max(120.0), top_bh + 2.0)),
             )
-            .on_hover_text("Automatically populate camera and disassembly keyframes from the selected solution")
+            .on_hover_text("Export movie to MP4, WebM, GIF, or PNG sequence (including overlays & piece grid)")
             .clicked()
         {
-            self.rebuild_movie_from_solution();
+            self.show_movie_export = true;
         }
 
         ui.add_space(4.0);
-        egui::CollapsingHeader::new(RichText::new("Playback").strong())
+        egui::CollapsingHeader::new(RichText::new("Playback & Frame").strong())
             .id_salt("movie_playback")
             .default_open(true)
             .show(ui, |ui| {
@@ -1405,6 +1739,13 @@ impl PuzzleSolverApp {
                     .monospace(),
                 );
                 checkbox_row_info(ui, &mut self.movie.looping, "Loop", INFO_MOVIE_LOOP, compact);
+                checkbox_row_info(
+                    ui,
+                    &mut self.movie.show_aspect_guide,
+                    "Export aspect frame guide",
+                    "Resize the 3D viewport to match your selected Export resolution aspect ratio.",
+                    compact,
+                );
                 let spd_txt = format!("{:.2}×", self.movie.speed);
                 full_slider_info(
                     ui,
@@ -1419,6 +1760,21 @@ impl PuzzleSolverApp {
                     info_icon(ui, INFO_MOVIE_DURATION);
                     ui.label("Duration (s)").on_hover_text(INFO_MOVIE_DURATION);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let can_crop =
+                            self.movie.playhead >= 0.5 && self.movie.playhead < self.movie.duration - 0.02;
+                        if ui
+                            .add_enabled(can_crop, egui::Button::new("Crop"))
+                            .on_hover_text(format!(
+                                "Trim the movie duration to the current playhead ({})",
+                                format_timecode(self.movie.playhead)
+                            ))
+                            .on_disabled_hover_text(
+                                "Move the playhead inside the timeline (≥ 0.5s) to trim the movie there",
+                            )
+                            .clicked()
+                        {
+                            self.movie.crop_to_playhead();
+                        }
                         ui.add(
                             egui::DragValue::new(&mut self.movie.duration)
                                 .range(1.0..=300.0)
@@ -1431,13 +1787,145 @@ impl PuzzleSolverApp {
             });
 
         ui.add_space(2.0);
-        egui::CollapsingHeader::new(RichText::new("Clips & Export").strong())
+        egui::CollapsingHeader::new(RichText::new("Options").strong())
+            .id_salt("movie_options")
+            .default_open(true)
+            .show(ui, |ui| {
+                checkbox_row_info(
+                    ui,
+                    &mut self.movie.step_badge.enabled,
+                    "Live move counter badge",
+                    "Display a subtle live step counter (e.g. Move 3 / 12) during disassembly.",
+                    compact,
+                );
+                if self.movie.step_badge.enabled {
+                    egui::CollapsingHeader::new(RichText::new("Badge settings").strong())
+                        .id_salt("movie_badge_settings")
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("Position");
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        egui::ComboBox::from_id_salt("movie_badge_pos")
+                                            .width(120.0)
+                                            .selected_text(self.movie.step_badge.position.label())
+                                            .show_ui(ui, |ui| {
+                                                for pos in OverlayPosition::ALL {
+                                                    ui.selectable_value(
+                                                        &mut self.movie.step_badge.position,
+                                                        pos,
+                                                        pos.label(),
+                                                    );
+                                                }
+                                            });
+                                    },
+                                );
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Font");
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        egui::ComboBox::from_id_salt("movie_badge_font")
+                                            .width(120.0)
+                                            .selected_text(
+                                                self.movie.step_badge.font_family.label(),
+                                            )
+                                            .show_ui(ui, |ui| {
+                                                for ff in OverlayFont::ALL {
+                                                    ui.selectable_value(
+                                                        &mut self.movie.step_badge.font_family,
+                                                        ff,
+                                                        ff.label(),
+                                                    );
+                                                }
+                                            });
+                                    },
+                                );
+                            });
+                            let fs_txt = format!("{:.0} px", self.movie.step_badge.font_size);
+                            full_slider(
+                                ui,
+                                "Font size",
+                                Some(&fs_txt),
+                                &mut self.movie.step_badge.font_size,
+                                12.0..=72.0,
+                                compact,
+                            );
+                            ui.horizontal(|ui| {
+                                ui.label("Text color");
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.color_edit_button_srgba_unmultiplied(
+                                            &mut self.movie.step_badge.text_color,
+                                        );
+                                    },
+                                );
+                            });
+                            checkbox_row_info(
+                                ui,
+                                &mut self.movie.step_badge.show_backdrop,
+                                "Backdrop card",
+                                "Draw a translucent rounded card behind the move counter badge.",
+                                compact,
+                            );
+                            if self.movie.step_badge.show_backdrop {
+                                ui.horizontal(|ui| {
+                                    ui.label("Backdrop color");
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.color_edit_button_srgba_unmultiplied(
+                                                &mut self.movie.step_badge.bg_color,
+                                            );
+                                        },
+                                    );
+                                });
+                            }
+                        });
+                }
+                let mut use_custom_bg = self.movie.custom_bg.is_some();
+                if checkbox_row_info(
+                    ui,
+                    &mut use_custom_bg,
+                    "Custom background",
+                    "Override the theme 3D backdrop with a custom background color for preview and video export.",
+                    compact,
+                )
+                .changed()
+                {
+                    if use_custom_bg {
+                        let def = if self.last_dark_mode {
+                            [19, 21, 27]
+                        } else {
+                            [227, 231, 237]
+                        };
+                        self.movie.custom_bg = Some(def);
+                    } else {
+                        self.movie.custom_bg = None;
+                    }
+                }
+                if let Some(ref mut rgb) = self.movie.custom_bg {
+                    ui.horizontal(|ui| {
+                        ui.label("Background color");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.color_edit_button_srgb(rgb);
+                        });
+                    });
+                }
+            });
+
+        ui.add_space(2.0);
+        egui::CollapsingHeader::new(RichText::new("Add Keys").strong())
             .id_salt("movie_clips_export")
             .default_open(true)
             .show(ui, |ui| {
                 let clip_gap = 6.0;
                 let clip_bw = ((ui.available_width() - clip_gap) / 2.0).floor().max(80.0);
-                let clip_bh = if is_mobile { 36.0 } else { 26.0 };
+                let clip_bh = if is_mobile { 36.0 } else { 25.0 };
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = clip_gap;
                     if ui
@@ -1449,11 +1937,35 @@ impl PuzzleSolverApp {
                             .add_camera_clip_at(self.movie.playhead, &self.camera);
                     }
                     if ui
-                        .add(egui::Button::new("Export…").min_size(Vec2::new(clip_bw, clip_bh)))
-                        .on_hover_text("Export movie to MP4, WebM, GIF, or PNG sequence")
+                        .add(egui::Button::new("+ View Key").min_size(Vec2::new(clip_bw, clip_bh)))
+                        .on_hover_text("Capture current 3D viewport settings (explode, opacity, edges, texture, material) at the playhead")
                         .clicked()
                     {
-                        self.show_movie_export = true;
+                        self.movie
+                            .add_viewport_key_at(self.movie.playhead, &self.render_options);
+                    }
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = clip_gap;
+                    if ui
+                        .add(egui::Button::new("+ Vis Key").min_size(Vec2::new(clip_bw, clip_bh)))
+                        .on_hover_text("Add a visibility keyframe to hide/show pieces, result overlay, or show all pieces grid")
+                        .clicked()
+                    {
+                        self.movie.add_visibility_key_at(
+                            self.movie.playhead,
+                            &self.render_options,
+                            false,
+                        );
+                    }
+                    if ui
+                        .add(egui::Button::new("+ Text Overlay").min_size(Vec2::new(clip_bw, clip_bh)))
+                        .on_hover_text("Add a puzzle title/info overlay clip with fade-out and font settings")
+                        .clicked()
+                    {
+                        let info = self.puzzle_info_summary();
+                        self.movie.add_overlay_clip_at(self.movie.playhead, &info);
                     }
                 });
             });
@@ -1677,8 +2189,398 @@ impl PuzzleSolverApp {
                     do_delete = true;
                 }
             }
+            Some(MovieSelection::ViewportKey(i)) if i < self.movie.viewport_keys.len() => {
+                let pal = UiPalette::from_ui(ui);
+                ui.colored_label(pal.view_accent, format!("Viewport key #{}", i + 1));
+                let dur = self.movie.duration;
+                let mut sort_needed = false;
+                let mut capture_now = false;
+                {
+                    let k = &mut self.movie.viewport_keys[i];
+                    ui.horizontal(|ui| {
+                        ui.label("Time (s)");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut k.time)
+                                        .range(0.0..=dur)
+                                        .speed(0.05)
+                                        .max_decimals(2),
+                                )
+                                .changed()
+                            {
+                                sort_needed = true;
+                                self.movie.playhead = k.time;
+                            }
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Easing");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            egui::ComboBox::from_id_salt("movie_view_ease")
+                                .width(120.0)
+                                .selected_text(k.ease.label())
+                                .show_ui(ui, |ui| {
+                                    for e in EaseType::ALL {
+                                        ui.selectable_value(&mut k.ease, e, e.label());
+                                    }
+                                });
+                        });
+                    });
+                    draw_easing_preview(ui, k.ease, Vec2::new(ui.available_width().max(120.0), 38.0));
+                    ui.add_space(4.0);
+                    Self::show_view_settings_groups(
+                        ui,
+                        "movie_view_key",
+                        &mut k.material,
+                        &mut k.wood_tint_amount,
+                        &mut k.texture_amount,
+                        &mut k.opacity,
+                        &mut k.shadow_amount,
+                        &mut k.checkered_amount,
+                        &mut k.open_amount,
+                        &mut k.chamfer_amount,
+                        &mut k.edges_amount,
+                        &mut k.solid_pieces,
+                        compact,
+                        is_mobile,
+                    );
+                    ui.add_space(4.0);
+                    Self::show_explode_control(
+                        ui,
+                        "Explode",
+                        Some(INFO_VIEW_EXPLODE),
+                        &mut k.exploded,
+                        compact,
+                    );
+                }
+                if ui
+                    .add(
+                        egui::Button::new("Capture from current view")
+                            .min_size(Vec2::new(ui.available_width().max(120.0), sel_btn_h)),
+                    )
+                    .on_hover_text("Copy all settings from the right View panel into this keyframe")
+                    .clicked()
+                {
+                    capture_now = true;
+                }
+                if capture_now {
+                    let t = self.movie.viewport_keys[i].time;
+                    let ease = self.movie.viewport_keys[i].ease;
+                    let mut nk = crate::movie::ViewportKey::from_options(t, &self.render_options);
+                    nk.ease = ease;
+                    self.movie.viewport_keys[i] = nk;
+                }
+                if sort_needed {
+                    self.movie.sort_viewport_keys();
+                }
+                ui.add_space(2.0);
+                if ui
+                    .add(
+                        egui::Button::new("Delete key (Del)")
+                            .min_size(Vec2::new(ui.available_width().max(120.0), sel_btn_h)),
+                    )
+                    .on_hover_text("Remove this viewport keyframe")
+                    .clicked()
+                {
+                    do_delete = true;
+                }
+            }
+            Some(MovieSelection::VisibilityKey(i)) if i < self.movie.visibility_keys.len() => {
+                let pal = UiPalette::from_ui(ui);
+                ui.colored_label(pal.vis_accent, format!("Visibility key #{}", i + 1));
+                let dur = self.movie.duration;
+                let piece_count = self.puzzle.pieces.len();
+                let has_cage = self.puzzle.has_cage();
+                let mut sort_needed = false;
+                {
+                    let k = &mut self.movie.visibility_keys[i];
+                    ui.horizontal(|ui| {
+                        ui.label("Time (s)");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::DragValue::new(&mut k.time)
+                                        .range(0.0..=dur)
+                                        .speed(0.05)
+                                        .max_decimals(2),
+                                )
+                                .changed()
+                            {
+                                sort_needed = true;
+                                self.movie.playhead = k.time;
+                            }
+                        });
+                    });
+                    let fade_txt = format!("{:.2}s", k.fade_duration);
+                    let (fade_lbl, fade_tip) = if k.show_pieces_grid {
+                        (
+                            "Piece fade",
+                            "Crossfade duration (seconds) when fading out of the All Pieces view into the solution view.",
+                        )
+                    } else {
+                        (
+                            "Piece fade",
+                            "Smooth fade duration (seconds) when showing or hiding individual pieces.",
+                        )
+                    };
+                    full_slider_info(
+                        ui,
+                        fade_lbl,
+                        Some(&fade_txt),
+                        fade_tip,
+                        &mut k.fade_duration,
+                        0.0..=2.0,
+                        compact,
+                    );
+                    checkbox_row_info(
+                        ui,
+                        &mut k.show_pieces_grid,
+                        "Show all pieces (3D grid)",
+                        "Display all individual puzzle pieces side-by-side in a synchronized rotating 3D grid.",
+                        compact,
+                    );
+                    if !k.show_pieces_grid {
+                        checkbox_row_info(
+                            ui,
+                            &mut k.show_result_overlay,
+                            "Show target result",
+                            "Show or hide the target result wireframe outline.",
+                            compact,
+                        );
+                        if has_cage {
+                            checkbox_row_info(
+                                ui,
+                                &mut k.show_cage,
+                                "Show cage",
+                                "Show or hide the immovable puzzle cage.",
+                                compact,
+                            );
+                        }
+                        ui.add_space(2.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let bw = ((ui.available_width() - 8.0) / 3.0).floor().max(48.0);
+                            if ui
+                                .add_sized([bw, 22.0], egui::Button::new("All"))
+                                .on_hover_text("Show all pieces")
+                                .clicked()
+                            {
+                                k.piece_visible = [true; MAX_PIECES];
+                            }
+                            if ui
+                                .add_sized([bw, 22.0], egui::Button::new("None"))
+                                .on_hover_text("Hide all pieces")
+                                .clicked()
+                            {
+                                k.piece_visible = [false; MAX_PIECES];
+                            }
+                            if ui
+                                .add_sized([bw, 22.0], egui::Button::new("Invert"))
+                                .on_hover_text("Invert visible/hidden pieces")
+                                .clicked()
+                            {
+                                for p in 0..piece_count.min(MAX_PIECES) {
+                                    k.piece_visible[p] = !k.piece_visible[p];
+                                }
+                            }
+                        });
+                        ui.add_space(2.0);
+                        let cols = 3usize;
+                        let gap = 4.0;
+                        let tile_w = ((ui.available_width() - gap * (cols - 1) as f32) / cols as f32)
+                            .floor()
+                            .max(50.0);
+                        let tile_sz = Vec2::new(tile_w, if is_mobile { 32.0 } else { 24.0 });
+                        for row_start in (0..piece_count.min(MAX_PIECES)).step_by(cols) {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = gap;
+                                let row_end = (row_start + cols).min(piece_count.min(MAX_PIECES));
+                                for p in row_start..row_end {
+                                    let c = piece_color((p + 1) as u8);
+                                    let label = RichText::new(format!("#{}", p + 1)).color(c).strong();
+                                    checkbox_tile(
+                                        ui,
+                                        &mut k.piece_visible[p],
+                                        label,
+                                        tile_sz,
+                                        compact,
+                                    );
+                                }
+                            });
+                        }
+                    }
+                }
+                if sort_needed {
+                    self.movie.sort_visibility_keys();
+                }
+                ui.add_space(2.0);
+                if ui
+                    .add(
+                        egui::Button::new("Delete key (Del)")
+                            .min_size(Vec2::new(ui.available_width().max(120.0), sel_btn_h)),
+                    )
+                    .on_hover_text("Remove this visibility keyframe")
+                    .clicked()
+                {
+                    do_delete = true;
+                }
+            }
+            Some(
+                MovieSelection::OverlayStart(i)
+                | MovieSelection::OverlayEnd(i)
+                | MovieSelection::OverlayBody(i),
+            ) if i < self.movie.overlay_clips.len() => {
+                let pal = UiPalette::from_ui(ui);
+                ui.colored_label(pal.overlay_accent, format!("Text Overlay #{}", i + 1));
+                let dur = self.movie.duration;
+                let mut changed_bounds = false;
+                let mut fill_info = false;
+                {
+                    let c = &mut self.movie.overlay_clips[i];
+                    ui.horizontal(|ui| {
+                        ui.label("Start (s)");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            changed_bounds |= ui
+                                .add(
+                                    egui::DragValue::new(&mut c.start)
+                                        .range(0.0..=dur)
+                                        .speed(0.05)
+                                        .max_decimals(2),
+                                )
+                                .changed();
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("End (s)");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            changed_bounds |= ui
+                                .add(
+                                    egui::DragValue::new(&mut c.end)
+                                        .range(0.0..=dur)
+                                        .speed(0.05)
+                                        .max_decimals(2),
+                                )
+                                .changed();
+                        });
+                    });
+                    let fi_txt = format!("{:.2}s", c.fade_in);
+                    full_slider(ui, "Fade in", Some(&fi_txt), &mut c.fade_in, 0.0..=3.0, compact);
+                    let fo_txt = format!("{:.2}s", c.fade_out);
+                    full_slider(ui, "Fade out", Some(&fo_txt), &mut c.fade_out, 0.0..=3.0, compact);
+                    ui.add_space(2.0);
+                    ui.label("Title");
+                    ui.add(egui::TextEdit::singleline(&mut c.title).desired_width(f32::INFINITY));
+                    ui.label("Subtitle / Stats");
+                    ui.add(egui::TextEdit::singleline(&mut c.subtitle).desired_width(f32::INFINITY));
+                    ui.horizontal(|ui| {
+                        ui.label("Extra note");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .button("Edit / Puzzle Info…")
+                                .on_hover_text("Open a multi-line editor for this note and optionally copy from Puzzle Information")
+                                .clicked()
+                            {
+                                self.movie_note_dialog_idx = Some(i);
+                                self.movie_note_draft = c.body.clone();
+                            }
+                        });
+                    });
+                    ui.add(egui::TextEdit::singleline(&mut c.body).desired_width(f32::INFINITY));
+                    ui.add_space(2.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Position");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            egui::ComboBox::from_id_salt("movie_ov_pos")
+                                .width(120.0)
+                                .selected_text(c.position.label())
+                                .show_ui(ui, |ui| {
+                                    for pos in OverlayPosition::ALL {
+                                        ui.selectable_value(&mut c.position, pos, pos.label());
+                                    }
+                                });
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Font");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            egui::ComboBox::from_id_salt("movie_ov_font")
+                                .width(120.0)
+                                .selected_text(c.font_family.label())
+                                .show_ui(ui, |ui| {
+                                    for ff in OverlayFont::ALL {
+                                        ui.selectable_value(&mut c.font_family, ff, ff.label());
+                                    }
+                                });
+                        });
+                    });
+                    let fs_txt = format!("{:.0} px", c.font_size);
+                    full_slider(ui, "Font size", Some(&fs_txt), &mut c.font_size, 14.0..=72.0, compact);
+                    ui.horizontal(|ui| {
+                        ui.label("Text color");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.color_edit_button_srgba_unmultiplied(&mut c.text_color);
+                        });
+                    });
+                    checkbox_row_info(
+                        ui,
+                        &mut c.show_backdrop,
+                        "Backdrop card",
+                        "Draw a translucent rounded card behind the overlay text for readability.",
+                        compact,
+                    );
+                    if c.show_backdrop {
+                        ui.horizontal(|ui| {
+                            ui.label("Backdrop color");
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.color_edit_button_srgba_unmultiplied(&mut c.bg_color);
+                            });
+                        });
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new("Fill from puzzle info")
+                                .min_size(Vec2::new(ui.available_width().max(120.0), sel_btn_h)),
+                        )
+                        .on_hover_text("Populate title and subtitle with the current puzzle's name, dimensions, pieces, and level")
+                        .clicked()
+                    {
+                        fill_info = true;
+                    }
+                }
+                if fill_info {
+                    let info = self.puzzle_info_summary();
+                    let cur = &self.movie.overlay_clips[i];
+                    let fresh = crate::movie::OverlayClip::from_puzzle_info(
+                        cur.start,
+                        cur.end,
+                        cur.fade_in,
+                        cur.fade_out,
+                        &info,
+                        self.movie.step_clips.is_empty(),
+                        cur.position,
+                        cur.font_size,
+                    );
+                    self.movie.overlay_clips[i].title = fresh.title;
+                    self.movie.overlay_clips[i].subtitle = fresh.subtitle;
+                }
+                if changed_bounds {
+                    self.movie.clamp_overlay_clip(i);
+                }
+                ui.add_space(2.0);
+                if ui
+                    .add(
+                        egui::Button::new("Delete overlay (Del)")
+                            .min_size(Vec2::new(ui.available_width().max(120.0), sel_btn_h)),
+                    )
+                    .on_hover_text("Remove this text overlay clip")
+                    .clicked()
+                {
+                    do_delete = true;
+                }
+            }
             _ => {
-                ui.weak("Click a diamond or clip bar on the timeline to edit it. Shift+Click to multi-select, double-click the Camera track to add a clip, double-click a diamond or press Delete to remove.");
+                ui.weak("Click any diamond or clip bar on the timeline to inspect & edit it. Double-click an empty track to add a key/clip, or press Space to play/pause.");
             }
         }
         }
@@ -1693,6 +2595,348 @@ impl PuzzleSolverApp {
         }
         if do_delete {
             self.movie.delete_selected();
+        }
+    }
+
+    fn show_movie_note_dialog(&mut self, ctx: &egui::Context) {
+        let Some(idx) = self.movie_note_dialog_idx else {
+            return;
+        };
+        if idx >= self.movie.overlay_clips.len() {
+            self.movie_note_dialog_idx = None;
+            return;
+        }
+        let mut open = true;
+        let mut close_clicked = false;
+        let mut apply_clicked = false;
+        let has_puzzle_info = !self.puzzle.info.is_empty();
+
+        egui::Window::new("Edit Overlay Extra Note")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .default_width(420.0)
+            .show(ctx, |ui| {
+                ui.weak("Multi-line text shown below the overlay subtitle. You can copy from the puzzle's Info notes and edit freely.");
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical()
+                    .max_height(200.0)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.movie_note_draft)
+                                .desired_rows(6)
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+                ui.add_space(8.0);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            has_puzzle_info,
+                            egui::Button::new("Copy from Puzzle Info")
+                                .min_size(Vec2::new(146.0, 28.0)),
+                        )
+                        .on_hover_text("Copy text from the puzzle's Information dialog into this note")
+                        .on_disabled_hover_text("This puzzle has no text in Puzzle Information yet")
+                        .clicked()
+                    {
+                        self.movie_note_draft = self.puzzle.info.join("\n");
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let apply_btn = egui::Button::new(
+                            RichText::new("Apply").color(Color32::WHITE),
+                        )
+                        .fill(Color32::from_rgb(24, 108, 152))
+                        .min_size(Vec2::new(80.0, 28.0));
+                        if ui
+                            .add(apply_btn)
+                            .on_hover_text("Save this note to the selected text overlay")
+                            .clicked()
+                        {
+                            apply_clicked = true;
+                            close_clicked = true;
+                        }
+                        if ui
+                            .add(egui::Button::new("Cancel").min_size(Vec2::new(72.0, 28.0)))
+                            .on_hover_text("Discard edits and close")
+                            .clicked()
+                        {
+                            close_clicked = true;
+                        }
+                    });
+                });
+            });
+
+        if apply_clicked {
+            if let Some(ov) = self.movie.overlay_clips.get_mut(idx) {
+                ov.body = self.movie_note_draft.clone();
+            }
+        }
+        if !open || close_clicked {
+            self.movie_note_dialog_idx = None;
+        }
+    }
+
+    fn show_movie_rebuild_dialog(&mut self, ctx: &egui::Context) {
+        if !self.show_movie_rebuild {
+            return;
+        }
+        let mut open = self.show_movie_rebuild;
+        let mut close_clicked = false;
+        let mut do_rebuild = false;
+        let is_mobile = ctx.content_rect().width() < MOBILE_BREAKPOINT;
+        let compact = !is_mobile;
+
+        egui::Window::new("Rebuild Movie Timeline")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .default_width(420.0)
+            .show(ctx, |ui| {
+                let pal = UiPalette::from_ui(ui);
+                ui.spacing_mut().item_spacing.y = 5.0;
+
+                // Preset selector
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Showcase mode").strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        egui::ComboBox::from_id_salt("rebuild_preset")
+                            .width(240.0)
+                            .selected_text(self.movie_rebuild_opts.preset.label())
+                            .show_ui(ui, |ui| {
+                                for preset in RebuildPreset::ALL {
+                                    ui.selectable_value(
+                                        &mut self.movie_rebuild_opts.preset,
+                                        preset,
+                                        preset.label(),
+                                    );
+                                }
+                            });
+                    });
+                });
+
+                let banner = if self.movie_rebuild_opts.preset == RebuildPreset::SpoilerFree {
+                    pal.banner_success
+                } else {
+                    pal.banner_info
+                };
+                egui::Frame::NONE
+                    .fill(banner.fill)
+                    .stroke(Stroke::new(1.0, banner.stroke))
+                    .corner_radius(4.0)
+                    .inner_margin(egui::Margin::same(7))
+                    .show(ui, |ui| {
+                        ui.colored_label(banner.text, self.movie_rebuild_opts.preset.description());
+                    });
+
+                let show_intro = matches!(
+                    self.movie_rebuild_opts.preset,
+                    RebuildPreset::FullShowcase | RebuildPreset::SpoilerFree
+                );
+
+                if show_intro {
+                    ui.add_space(2.0);
+                    egui::CollapsingHeader::new(RichText::new("Intro & Showcase").strong())
+                        .id_salt("rebuild_intro")
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            checkbox_row_info(
+                                ui,
+                                &mut self.movie_rebuild_opts.include_info_overlay,
+                                "Show puzzle info overlay intro",
+                                "Display puzzle name, piece count, dimensions, and difficulty level with a smooth fade-out.",
+                                compact,
+                            );
+                            if self.movie_rebuild_opts.include_info_overlay {
+                                let d_txt = format!("{:.1}s", self.movie_rebuild_opts.info_duration);
+                                full_slider(
+                                    ui,
+                                    "Info duration",
+                                    Some(&d_txt),
+                                    &mut self.movie_rebuild_opts.info_duration,
+                                    1.5..=10.0,
+                                    compact,
+                                );
+                                let f_txt = format!("{:.2}s", self.movie_rebuild_opts.info_fade_out);
+                                full_slider(
+                                    ui,
+                                    "Fade-out length",
+                                    Some(&f_txt),
+                                    &mut self.movie_rebuild_opts.info_fade_out,
+                                    0.0..=2.5,
+                                    compact,
+                                );
+                                let fs_txt = format!("{:.0} px", self.movie_rebuild_opts.overlay_font_size);
+                                full_slider(
+                                    ui,
+                                    "Title font size",
+                                    Some(&fs_txt),
+                                    &mut self.movie_rebuild_opts.overlay_font_size,
+                                    18.0..=60.0,
+                                    compact,
+                                );
+                            }
+
+                            checkbox_row_info(
+                                ui,
+                                &mut self.movie_rebuild_opts.include_pieces_intro,
+                                "Show all pieces showcase",
+                                "Display all individual puzzle pieces together in a synchronized 3D grid.",
+                                compact,
+                            );
+                            if self.movie_rebuild_opts.include_pieces_intro {
+                                let p_txt = format!("{:.1}s", self.movie_rebuild_opts.pieces_intro_duration);
+                                full_slider(
+                                    ui,
+                                    "Pieces duration",
+                                    Some(&p_txt),
+                                    &mut self.movie_rebuild_opts.pieces_intro_duration,
+                                    1.5..=10.0,
+                                    compact,
+                                );
+                                checkbox_row_info(
+                                    ui,
+                                    &mut self.movie_rebuild_opts.pieces_intro_turntable,
+                                    "Rotate all pieces 360°",
+                                    "Smoothly rotate all pieces in sync during the pieces showcase.",
+                                    compact,
+                                );
+                            }
+
+                            checkbox_row_info(
+                                ui,
+                                &mut self.movie_rebuild_opts.include_assembled_turntable,
+                                "Assembled puzzle 360° turntable",
+                                "Smoothly orbit around the assembled puzzle before moving on.",
+                                compact,
+                            );
+                            if self.movie_rebuild_opts.include_assembled_turntable {
+                                let a_txt = format!("{:.1}s", self.movie_rebuild_opts.assembled_turntable_duration);
+                                full_slider(
+                                    ui,
+                                    "Turntable duration",
+                                    Some(&a_txt),
+                                    &mut self.movie_rebuild_opts.assembled_turntable_duration,
+                                    1.5..=10.0,
+                                    compact,
+                                );
+                                if self.movie_rebuild_opts.preset != RebuildPreset::SpoilerFree {
+                                    checkbox_row_info(
+                                        ui,
+                                        &mut self.movie_rebuild_opts.include_explode_peek,
+                                        "Subtle explode peek during turntable",
+                                        "Briefly expand and re-close the assembled puzzle to tease internal joints.",
+                                        compact,
+                                    );
+                                }
+                            }
+                        });
+                }
+
+                if self.movie_rebuild_opts.preset.has_solution_moves() {
+                    ui.add_space(2.0);
+                    egui::CollapsingHeader::new(RichText::new("Solution & Camera").strong())
+                        .id_salt("rebuild_solution")
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("Camera style");
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    egui::ComboBox::from_id_salt("rebuild_cam_style")
+                                        .width(200.0)
+                                        .selected_text(self.movie_rebuild_opts.cam_style.label())
+                                        .show_ui(ui, |ui| {
+                                            for st in AutoCamStyle::ALL {
+                                                ui.selectable_value(
+                                                    &mut self.movie_rebuild_opts.cam_style,
+                                                    st,
+                                                    st.label(),
+                                                );
+                                            }
+                                        });
+                                });
+                            });
+                            let c_txt = format!("{:.2}s", self.movie_rebuild_opts.cam_duration);
+                            full_slider(
+                                ui,
+                                "Camera glide",
+                                Some(&c_txt),
+                                &mut self.movie_rebuild_opts.cam_duration,
+                                0.3..=2.5,
+                                compact,
+                            );
+                            let m_txt = format!("{:.2}s", self.movie_rebuild_opts.move_duration);
+                            full_slider(
+                                ui,
+                                "Piece move",
+                                Some(&m_txt),
+                                &mut self.movie_rebuild_opts.move_duration,
+                                0.3..=2.5,
+                                compact,
+                            );
+                            let ov_txt = format!("{:.0}%", self.movie_rebuild_opts.cam_move_overlap * 100.0);
+                            full_slider_info(
+                                ui,
+                                "Camera/move overlap",
+                                Some(&ov_txt),
+                                "Start sliding the piece during the last ease-out of the camera glide for fluid motion.",
+                                &mut self.movie_rebuild_opts.cam_move_overlap,
+                                0.0..=0.65,
+                                compact,
+                            );
+                            checkbox_row_info(
+                                ui,
+                                &mut self.movie_rebuild_opts.show_step_badge,
+                                "Show live move counter badge",
+                                "Show a subtle step counter overlay during disassembly moves.",
+                                compact,
+                            );
+                        });
+                }
+
+                ui.add_space(6.0);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(egui::Button::new("Reset defaults").min_size(Vec2::new(100.0, 28.0)))
+                        .on_hover_text("Restore default rebuild options")
+                        .clicked()
+                    {
+                        self.movie_rebuild_opts = RebuildMovieOptions::default();
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let rebuild_btn = egui::Button::new(
+                            RichText::new("Rebuild Timeline").color(Color32::WHITE),
+                        )
+                        .fill(Color32::from_rgb(24, 108, 152))
+                        .min_size(Vec2::new(124.0, 28.0));
+                        if ui
+                            .add(rebuild_btn)
+                            .on_hover_text("Replace the current movie timeline using these options")
+                            .clicked()
+                        {
+                            do_rebuild = true;
+                            close_clicked = true;
+                        }
+                        if ui
+                            .add(egui::Button::new("Cancel").min_size(Vec2::new(72.0, 28.0)))
+                            .on_hover_text("Close without changing the timeline")
+                            .clicked()
+                        {
+                            close_clicked = true;
+                        }
+                    });
+                });
+            });
+
+        self.show_movie_rebuild = open && !close_clicked;
+        if do_rebuild {
+            self.rebuild_movie_from_solution();
         }
     }
 
@@ -1954,7 +3198,24 @@ impl PuzzleSolverApp {
         let mut cam_snap = self.camera.clone();
         self.movie.apply_camera_to(&mut cam_snap);
         let scene = self.build_scene();
-        let rgba = renderer.render_offscreen_rgba(&gl, w, h, &scene, &cam_snap);
+        let mut rgba = renderer.render_offscreen_rgba(&gl, w, h, &scene, &cam_snap);
+        let max_step = self
+            .puzzle
+            .solutions
+            .get(self.selected_solution)
+            .map_or(0, |s| s.positions.len().saturating_sub(1));
+        let cur_step = self.movie.evaluate_step(t);
+        let hide_badge = scene.piece_grid.is_some() || self.movie.step_clips.is_empty();
+        composite_movie_overlays_rgba(
+            ctx,
+            &mut rgba,
+            w,
+            h,
+            &self.movie,
+            cur_step,
+            max_step,
+            hide_badge,
+        );
 
         if let Err(err) = self.active_export.as_mut().unwrap().write_frame(&rgba) {
             if let Some(ex) = self.active_export.take() {
@@ -2009,9 +3270,17 @@ impl PuzzleSolverApp {
             (i0 + 1).min(max_idx)
         };
 
-        let pose = sol.shifts[move_idx]
-            .camera
-            .unwrap_or_else(|| compute_auto_camera_pose(sol, move_idx, self.camera.distance));
+        let pose = sol.shifts[move_idx].camera.unwrap_or_else(|| {
+            let mut prev: Option<SavedCameraPose> = None;
+            let mut p = compute_auto_camera_pose(sol, 0, self.camera.distance, None);
+            for idx in 1..=move_idx {
+                p = sol.shifts[idx]
+                    .camera
+                    .unwrap_or_else(|| compute_auto_camera_pose(sol, idx, self.camera.distance, prev));
+                prev = Some(p);
+            }
+            p
+        });
         let target_orient = quat_from_yaw_pitch(pose.yaw(), pose.pitch().clamp(-1.48, 1.48));
         let target_dist = pose.distance().clamp(1.5, 120.0);
         let t_arr = pose.target();
@@ -2019,7 +3288,7 @@ impl PuzzleSolverApp {
 
         let dt = ctx.input(|i| i.unstable_dt).min(0.05);
         let speed = self.auto_cam_speed.clamp(0.1, 10.0);
-        let k = 1.0 - (-dt * 2.0 * speed).exp();
+        let k = 1.0 - (-dt * 2.2 * speed).exp();
 
         let cur_q = self.camera.orientation;
         let dot = cur_q.s * target_orient.s
@@ -2036,6 +3305,10 @@ impl PuzzleSolverApp {
         let dtgt = target_pt - self.camera.target;
 
         let needs_move = ang_diff > 0.008 || ddist.abs() > 0.05 || dtgt.magnitude2() > 0.0009;
+        // Release the piece move slightly before the camera finishes its last ease-out (~8.5° left)
+        // so separate camera/piece playback feels fluid instead of stop-and-go.
+        let still_blocking_piece =
+            ang_diff > 0.15 || ddist.abs() > 0.6 || dtgt.magnitude2() > 0.12;
 
         if self.auto_cam_settled_step != Some(move_idx) {
             self.camera.pivot = None;
@@ -2043,7 +3316,7 @@ impl PuzzleSolverApp {
                 self.camera.orientation = cur_q.slerp(aligned_target_q, k).normalize();
                 self.camera.distance = (self.camera.distance + ddist * k).clamp(1.5, 120.0);
                 self.camera.target += dtgt * k;
-                self.auto_cam_moving = true;
+                self.auto_cam_moving = still_blocking_piece;
                 ctx.request_repaint();
             } else {
                 // Snap cleanly on arrival so zero residual drift occurs while the piece slides.
@@ -2061,6 +3334,7 @@ impl PuzzleSolverApp {
         opts.highlight_piece = None;
         let mut offsets = [vec3(0.0, 0.0, 0.0); MAX_PIECES];
         let mut opacity = [1.0f32; MAX_PIECES];
+        let mut cage_opacity = 1.0f32;
 
         let mut result_overlay: Option<VoxelGrid> = None;
         let mut cage_overlay: Option<VoxelGrid> = None;
@@ -2190,6 +3464,17 @@ impl PuzzleSolverApp {
                 }
             }
             AppMode::Solutions | AppMode::Movie => {
+                if self.mode == AppMode::Movie && !self.movie.is_empty() {
+                    opts = self.movie.evaluate_viewport(self.movie.playhead, &opts);
+                    let vis = self.movie.evaluate_visibility(self.movie.playhead, &opts);
+                    opts.piece_visible = vis.piece_visible;
+                    opts.show_result_overlay = vis.show_result_overlay;
+                    opts.show_cage = vis.show_cage;
+                    cage_opacity = vis.cage_alpha;
+                    for p in 0..MAX_PIECES {
+                        opacity[p] *= vis.piece_alpha[p];
+                    }
+                }
                 if let Some(sol) = self.puzzle.solutions.get(self.selected_solution) {
                     if sol.positions.len() >= 2 {
                         let max_idx = sol.positions.len() - 1;
@@ -2274,7 +3559,7 @@ impl PuzzleSolverApp {
                                 offsets[p] =
                                     vec3(a.x as f32, a.y as f32, a.z as f32) + unit * (frac * slide_dist);
                                 let f = ((frac - 0.55) / 0.45).clamp(0.0, 1.0);
-                                opacity[p] = 1.0 - f * f;
+                                opacity[p] *= 1.0 - f * f;
                             } else if out_a && !out_b {
                                 // Re-entering during reverse playback: fade in early while sliding back.
                                 let dir = vec3(
@@ -2292,14 +3577,13 @@ impl PuzzleSolverApp {
                                 offsets[p] =
                                     vec3(b.x as f32, b.y as f32, b.z as f32) + unit * (inv * slide_dist);
                                 let f = ((inv - 0.55) / 0.45).clamp(0.0, 1.0);
-                                opacity[p] = 1.0 - f * f;
+                                opacity[p] *= 1.0 - f * f;
                             } else {
                                 offsets[p] = vec3(
                                     a.x as f32 + (b.x - a.x) as f32 * frac,
                                     a.y as f32 + (b.y - a.y) as f32 * frac,
                                     a.z as f32 + (b.z - a.z) as f32 * frac,
                                 );
-                                opacity[p] = 1.0;
                             }
                         }
                     }
@@ -2361,11 +3645,28 @@ impl PuzzleSolverApp {
             (Vec::new(), None, false)
         };
 
-        let piece_grid = if self.mode == AppMode::Solutions
-            && self.show_pieces_grid
+        let (movie_pieces_grid, piece_grid_alpha) = if self.mode == AppMode::Movie
+            && !self.movie.is_empty()
+        {
+            let vis = self
+                .movie
+                .evaluate_visibility(self.movie.playhead, &self.render_options);
+            (vis.show_pieces_grid, vis.pieces_grid_alpha)
+        } else {
+            (false, 1.0)
+        };
+        let piece_grid = if ((self.mode == AppMode::Solutions && self.show_pieces_grid)
+            || movie_pieces_grid)
             && !self.puzzle.pieces.is_empty()
         {
             Some(self.puzzle.pieces.clone())
+        } else {
+            None
+        };
+        let custom_background = if self.mode == AppMode::Movie {
+            self.movie.custom_bg.map(|[r, g, b]| {
+                [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0]
+            })
         } else {
             None
         };
@@ -2376,11 +3677,18 @@ impl PuzzleSolverApp {
             cage: cage_overlay,
             piece_offsets: offsets,
             piece_opacity: opacity,
+            cage_opacity,
             hover_cells,
             hover_layer,
             hover_is_erase,
             piece_grid,
+            piece_grid_alpha: if self.mode == AppMode::Solutions && self.show_pieces_grid {
+                1.0
+            } else {
+                piece_grid_alpha
+            },
             light_background: !self.last_dark_mode,
+            custom_background,
             options: opts,
         }
     }
@@ -2496,22 +3804,75 @@ impl PuzzleSolverApp {
     fn clear_history(&mut self) {
         self.undo_stack.clear();
         self.redo_stack.clear();
+        self.movie_undo_stack.clear();
+        self.movie_redo_stack.clear();
+        self.movie_last_snapshot = None;
         self.editor.reset_stroke_state();
     }
 
+    fn record_movie_undo_if_changed(&mut self, ctx: &egui::Context) {
+        if self.mode != AppMode::Movie || self.movie.is_empty() {
+            return;
+        }
+        let pointer_down = ctx.input(|i| i.pointer.any_down());
+        if pointer_down || self.movie.is_dragging() {
+            return;
+        }
+        let cur = self.movie.to_saved_data();
+        match &self.movie_last_snapshot {
+            Some(last) if *last != cur => {
+                if self.movie_undo_stack.len() >= MAX_UNDO_STEPS {
+                    self.movie_undo_stack.remove(0);
+                }
+                self.movie_undo_stack.push(last.clone());
+                self.movie_redo_stack.clear();
+                self.movie_last_snapshot = Some(cur);
+            }
+            None => {
+                self.movie_last_snapshot = Some(cur);
+            }
+            _ => {}
+        }
+    }
+
     fn can_undo_active(&self) -> bool {
+        if self.mode == AppMode::Movie {
+            return !self.movie_undo_stack.is_empty();
+        }
         let locked = self.puzzle.solve_analyzed
             && !matches!(self.mode, AppMode::Placements | AppMode::Pieces);
         !locked && !self.undo_stack.is_empty()
     }
 
     fn can_redo_active(&self) -> bool {
+        if self.mode == AppMode::Movie {
+            return !self.movie_redo_stack.is_empty();
+        }
         let locked = self.puzzle.solve_analyzed
             && !matches!(self.mode, AppMode::Placements | AppMode::Pieces);
         !locked && !self.redo_stack.is_empty()
     }
 
     fn apply_undo_active(&mut self) {
+        if self.mode == AppMode::Movie {
+            if let Some(prev) = self.movie_undo_stack.pop() {
+                let current = self.movie.to_saved_data();
+                self.movie_redo_stack.push(current);
+                let prev_ph = self.movie.playhead;
+                let sol_idx = self
+                    .movie
+                    .source_solution_idx
+                    .unwrap_or(self.selected_solution);
+                self.movie.load_from_saved(sol_idx, &prev);
+                self.movie.playhead = prev_ph.clamp(0.0, self.movie.duration);
+                self.movie.apply_camera_to(&mut self.camera);
+                self.movie_last_snapshot = Some(self.movie.to_saved_data());
+                self.mark_web_autosave_dirty(false);
+                self.status_message =
+                    format!("Movie Undo ({} remaining)", self.movie_undo_stack.len());
+            }
+            return;
+        }
         if self.puzzle.solve_analyzed
             && !matches!(self.mode, AppMode::Placements | AppMode::Pieces)
         {
@@ -2527,6 +3888,25 @@ impl PuzzleSolverApp {
     }
 
     fn apply_redo_active(&mut self) {
+        if self.mode == AppMode::Movie {
+            if let Some(next) = self.movie_redo_stack.pop() {
+                let current = self.movie.to_saved_data();
+                self.movie_undo_stack.push(current);
+                let prev_ph = self.movie.playhead;
+                let sol_idx = self
+                    .movie
+                    .source_solution_idx
+                    .unwrap_or(self.selected_solution);
+                self.movie.load_from_saved(sol_idx, &next);
+                self.movie.playhead = prev_ph.clamp(0.0, self.movie.duration);
+                self.movie.apply_camera_to(&mut self.camera);
+                self.movie_last_snapshot = Some(self.movie.to_saved_data());
+                self.mark_web_autosave_dirty(false);
+                self.status_message =
+                    format!("Movie Redo ({} remaining)", self.movie_redo_stack.len());
+            }
+            return;
+        }
         if self.puzzle.solve_analyzed
             && !matches!(self.mode, AppMode::Placements | AppMode::Pieces)
         {
@@ -5338,25 +6718,12 @@ impl PuzzleSolverApp {
 
         // Move sequence list
         let mut jump_to = None;
-        let mut save_cam_step = None;
-        let mut reset_cam_step = None;
         let sol_idx = self.selected_solution;
-        let default_dist = {
-            let g = &self.puzzle.solutions[sol_idx].grid;
-            let m = g.max.x.max(g.max.y).max(g.max.z).max(2) as f32;
-            m * 2.3 + 2.0
-        };
         egui::CollapsingHeader::new(RichText::new("Move sequence").strong())
             .id_salt("play_moves")
             .default_open(true)
             .show(ui, |ui| {
         let current_step = self.play_progress.round() as usize;
-
-        let cam_btn_sz = if is_mobile {
-            Vec2::new(40.0, 34.0)
-        } else {
-            Vec2::new(24.0, 20.0)
-        };
         let row_min_h = if is_mobile { 38.0 } else { 22.0 };
 
         let sol = &self.puzzle.solutions[sol_idx];
@@ -5375,52 +6742,33 @@ impl PuzzleSolverApp {
                     sh.delta.x, sh.delta.y, sh.delta.z
                 )
             };
-            let auto_pose = compute_auto_camera_pose(sol, i, default_dist);
-            let is_custom = sh.camera.is_some_and(|c| c != auto_pose);
 
-            ui.horizontal(|ui| {
-                ui.set_min_height(row_min_h);
-                let gap = 6.0;
-                ui.spacing_mut().item_spacing.x = gap;
-                let label_w = (ui.available_width() - cam_btn_sz.x - gap).max(60.0);
-                let (row_rect, row_resp) =
-                    ui.allocate_exact_size(Vec2::new(label_w, row_min_h), Sense::click());
-                let pal = UiPalette::from_ui(ui);
-                let selected = i == current_step;
-                let p = ui.painter();
-                if selected {
-                    p.rect_filled(row_rect, 4.0, pal.accent_bg);
-                } else if row_resp.hovered() {
-                    p.rect_filled(row_rect, 4.0, pal.list_row_bg);
-                }
-                let text_fg = if selected {
-                    pal.accent_fg
-                } else {
-                    pal.list_row_text
-                };
-                p.text(
-                    egui::Pos2::new(row_rect.left() + 8.0, row_rect.center().y),
-                    egui::Align2::LEFT_CENTER,
-                    text,
-                    egui::TextStyle::Button.resolve(ui.style()),
-                    text_fg,
-                );
-                if row_resp.clicked() {
-                    jump_to = Some(i as f32);
-                }
-
-                let tip = if is_custom {
-                    "Custom camera saved — click to overwrite, right-click to reset to default"
-                } else {
-                    "Save current camera position for this move"
-                };
-                let cam_resp = camera_icon_button(ui, cam_btn_sz, is_custom).on_hover_text(tip);
-                if cam_resp.clicked() {
-                    save_cam_step = Some(i);
-                } else if cam_resp.secondary_clicked() {
-                    reset_cam_step = Some(i);
-                }
-            });
+            let label_w = ui.available_width().max(80.0);
+            let (row_rect, row_resp) =
+                ui.allocate_exact_size(Vec2::new(label_w, row_min_h), Sense::click());
+            let pal = UiPalette::from_ui(ui);
+            let selected = i == current_step;
+            let p = ui.painter();
+            if selected {
+                p.rect_filled(row_rect, 4.0, pal.accent_bg);
+            } else if row_resp.hovered() {
+                p.rect_filled(row_rect, 4.0, pal.list_row_bg);
+            }
+            let text_fg = if selected {
+                pal.accent_fg
+            } else {
+                pal.list_row_text
+            };
+            p.text(
+                egui::Pos2::new(row_rect.left() + 8.0, row_rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                text,
+                egui::TextStyle::Button.resolve(ui.style()),
+                text_fg,
+            );
+            if row_resp.clicked() {
+                jump_to = Some(i as f32);
+            }
         }
         });
         if let Some(target) = jump_to {
@@ -5428,43 +6776,15 @@ impl PuzzleSolverApp {
             self.is_playing = false;
             self.auto_cam_settled_step = None;
         }
-        if let Some(step) = save_cam_step {
-            let (yaw, pitch) = self.camera.yaw_pitch();
-            let pose = SavedCameraPose::from_f32(
-                yaw,
-                pitch,
-                self.camera.distance,
-                [
-                    self.camera.target.x,
-                    self.camera.target.y,
-                    self.camera.target.z,
-                ],
-            );
-            if let Some(sh) = self.puzzle.solutions[sol_idx].shifts.get_mut(step) {
-                sh.camera = Some(pose);
-                self.auto_cam_settled_step = Some(step);
-                self.status_message = format!("Saved camera position for move {step}");
-            }
-        }
-        if let Some(step) = reset_cam_step {
-            let pose = compute_auto_camera_pose(
-                &self.puzzle.solutions[sol_idx],
-                step,
-                default_dist,
-            );
-            if let Some(sh) = self.puzzle.solutions[sol_idx].shifts.get_mut(step) {
-                sh.camera = Some(pose);
-                self.auto_cam_settled_step = None;
-                self.status_message = format!("Reset camera position for move {step} to default");
-            }
-        }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn show_view_settings_groups(
         ui: &mut egui::Ui,
         id_prefix: &str,
         material: &mut MaterialMode,
         wood_tint_amount: &mut f32,
+        texture_amount: &mut f32,
         opacity: &mut f32,
         shadow_amount: &mut f32,
         checkered_amount: &mut f32,
@@ -5512,6 +6832,16 @@ impl PuzzleSolverApp {
 
                 ui.add_space(6.0);
                 if !matches!(*material, MaterialMode::SolidColors) {
+                    let tex_txt = format!("{}%", (*texture_amount * 100.0).round() as i32);
+                    full_slider_info(
+                        ui,
+                        "Textured",
+                        Some(&tex_txt),
+                        "Gradually blend between pure solid piece colors (0%) and full wood grain texture (100%).",
+                        texture_amount,
+                        0.0..=1.0,
+                        compact,
+                    );
                     let tint_txt = format!("{}%", (*wood_tint_amount * 100.0).round() as i32);
                     full_slider_info(
                         ui,
@@ -5635,6 +6965,7 @@ impl PuzzleSolverApp {
                                 "right_view",
                                 &mut self.render_options.material,
                                 &mut self.render_options.wood_tint_amount,
+                                &mut self.render_options.texture_amount,
                                 &mut self.render_options.opacity,
                                 &mut self.render_options.shadow_amount,
                                 &mut self.render_options.checkered_amount,
@@ -5727,6 +7058,7 @@ impl PuzzleSolverApp {
             "mobile_view",
             &mut self.render_options.material,
             &mut self.render_options.wood_tint_amount,
+            &mut self.render_options.texture_amount,
             &mut self.render_options.opacity,
             &mut self.render_options.shadow_amount,
             &mut self.render_options.checkered_amount,
@@ -6756,6 +8088,13 @@ impl PuzzleSolverApp {
                                     );
                                 }
                             });
+                            checkbox_row_info(
+                                ui,
+                                &mut self.prefs_draft.appearance.desktop_autosave,
+                                "Automatically save backup copy (.puz_auto)",
+                                "Periodically saves unsaved changes to a .puz_auto file alongside your .puz file. Automatically deleted when you save normally (Ctrl+S).",
+                                compact,
+                            );
                         }
 
                         #[cfg(target_arch = "wasm32")]
@@ -7187,6 +8526,7 @@ impl PuzzleSolverApp {
                     "prefs_view",
                     &mut self.prefs_draft.view.material,
                     &mut self.prefs_draft.view.wood_tint_amount,
+                    &mut self.prefs_draft.view.texture_amount,
                     &mut self.prefs_draft.view.opacity,
                     &mut self.prefs_draft.view.shadow_amount,
                     &mut self.prefs_draft.view.checkered_amount,
@@ -7599,6 +8939,14 @@ impl PuzzleSolverApp {
 
 impl eframe::App for PuzzleSolverApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.prefs.appearance.desktop_autosave
+            && self.puzzle_path.is_some()
+            && (self.desktop_autosave_dirty
+                || self.autosave_fingerprint() != self.desktop_autosave_last_fp)
+        {
+            self.flush_desktop_autosave(self.desktop_autosave_last_save);
+        }
         #[cfg(target_arch = "wasm32")]
         if self.prefs.appearance.web_autosave && self.web_autosave_dirty {
             let _ = self.flush_web_autosave(self.web_autosave_last_save);
@@ -7610,6 +8958,8 @@ impl eframe::App for PuzzleSolverApp {
         self.last_dark_mode = ctx.theme() == egui::Theme::Dark;
         let pal = UiPalette::from_dark_mode(self.last_dark_mode);
         self.poll_background_events(&ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.tick_desktop_autosave(&ctx);
         #[cfg(target_arch = "wasm32")]
         self.tick_web_autosave(&ctx);
         self.update_auto_camera(&ctx);
@@ -7630,11 +8980,21 @@ impl eframe::App for PuzzleSolverApp {
         }
         if !ctx.egui_wants_keyboard_input() {
             if self.mode == AppMode::Movie {
-                let do_del = ctx.input_mut(|i| {
-                    i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)
+                let (do_del, do_space) = ctx.input_mut(|i| {
+                    (
+                        i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
+                        i.key_pressed(egui::Key::Space),
+                    )
                 });
                 if do_del {
                     self.movie.delete_selected();
+                }
+                if do_space && !self.puzzle.solutions.is_empty() {
+                    self.movie.is_playing = !self.movie.is_playing;
+                    self.movie.selected = None;
+                    if self.movie.is_playing && self.movie.playhead >= self.movie.duration - 0.01 {
+                        self.movie.playhead = 0.0;
+                    }
                 }
             }
             let (do_undo, do_redo) = ctx.input_mut(|i| {
@@ -7768,12 +9128,13 @@ impl eframe::App for PuzzleSolverApp {
 
             if self.mode == AppMode::Movie {
                 let has_sol = !self.puzzle.solutions.is_empty();
+                let piece_count = self.puzzle.pieces.len();
                 let prev_ph = self.movie.playhead;
-                let mut open_export = false;
+                let mut acts = crate::movie::TimelineActions::default();
                 egui::Panel::bottom("movie_timeline")
                     .resizable(true)
-                    .default_size(152.0)
-                    .size_range(128.0..=260.0)
+                    .default_size(214.0)
+                    .size_range(160.0..=340.0)
                     .frame(
                         egui::Frame::NONE
                             .fill(pal.panel_bg)
@@ -7781,13 +9142,33 @@ impl eframe::App for PuzzleSolverApp {
                             .stroke(Stroke::new(1.0, pal.border)),
                     )
                     .show(ui, |ui| {
-                        let acts = self
-                            .movie
-                            .show_timeline_ui(ui, &self.camera, has_sol);
-                        open_export = acts.open_export;
+                        acts = self.movie.show_timeline_ui(
+                            ui,
+                            &self.camera,
+                            has_sol,
+                            piece_count,
+                        );
                     });
-                if open_export {
+                if acts.open_export {
                     self.show_movie_export = true;
+                }
+                if acts.open_rebuild {
+                    self.show_movie_rebuild = true;
+                }
+                if acts.add_view_key {
+                    self.movie
+                        .add_viewport_key_at(self.movie.playhead, &self.render_options);
+                }
+                if acts.add_vis_key {
+                    self.movie.add_visibility_key_at(
+                        self.movie.playhead,
+                        &self.render_options,
+                        false,
+                    );
+                }
+                if acts.add_overlay {
+                    let info = self.puzzle_info_summary();
+                    self.movie.add_overlay_clip_at(self.movie.playhead, &info);
                 }
                 if (self.movie.playhead - prev_ph).abs() > 1e-5 {
                     self.movie.apply_camera_to(&mut self.camera);
@@ -7811,14 +9192,81 @@ impl eframe::App for PuzzleSolverApp {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(pal.viewport_bg))
                 .show(ui, |ui| {
-                    let avail = ui.available_size().max(Vec2::new(64.0, 64.0));
+                    let vp_rect = ui.available_rect_before_wrap();
+                    let hide_badge =
+                        scene.piece_grid.is_some() || self.movie.step_clips.is_empty();
+                    let fit_export_frame = self.mode == AppMode::Movie
+                        && !self.movie.is_empty()
+                        && self.movie.show_aspect_guide;
+                    let (ew, eh) = self.movie_export_settings.clamped_dims();
+                    let target_rect = if fit_export_frame {
+                        let matte = if self.last_dark_mode {
+                            Color32::from_rgb(10, 11, 15)
+                        } else {
+                            Color32::from_rgb(198, 204, 214)
+                        };
+                        ui.painter().rect_filled(vp_rect, 0.0, matte);
+                        let inner = vp_rect.shrink(6.0);
+                        let target_ar = ew as f32 / eh.max(1) as f32;
+                        let cur_ar = inner.width().max(1.0) / inner.height().max(1.0);
+                        let (fw, fh) = if cur_ar > target_ar {
+                            (inner.height() * target_ar, inner.height())
+                        } else {
+                            (inner.width(), inner.width() / target_ar)
+                        };
+                        egui::Rect::from_center_size(
+                            inner.center(),
+                            Vec2::new(fw.max(64.0), fh.max(64.0)),
+                        )
+                    } else {
+                        vp_rect
+                    };
+
                     if let Some(ref renderer) = self.renderer {
-                        if show_3d_viewport(ui, renderer, scene, &mut self.camera, avail) {
+                        let cam_moved = ui
+                            .scope_builder(egui::UiBuilder::new().max_rect(target_rect), |ui| {
+                                show_3d_viewport(
+                                    ui,
+                                    renderer,
+                                    scene,
+                                    &mut self.camera,
+                                    target_rect.size().max(Vec2::new(64.0, 64.0)),
+                                )
+                            })
+                            .inner;
+                        if cam_moved {
                             self.auto_camera = false;
                             if self.mode == AppMode::Movie {
                                 self.movie.is_playing = false;
                                 // If a camera diamond is selected, save the updated view straight into it.
                                 self.movie.update_selected_camera_from_view(&self.camera);
+                            }
+                        }
+                        if self.mode == AppMode::Movie && !self.movie.is_empty() {
+                            let max_step = self
+                                .puzzle
+                                .solutions
+                                .get(self.selected_solution)
+                                .map_or(0, |s| s.positions.len().saturating_sub(1));
+                            let cur_step = self.movie.evaluate_step(self.movie.playhead);
+                            paint_movie_overlays_egui(
+                                ui,
+                                target_rect,
+                                &self.movie,
+                                cur_step,
+                                max_step,
+                                hide_badge,
+                            );
+                            if fit_export_frame {
+                                ui.painter().rect_stroke(
+                                    target_rect,
+                                    0.0,
+                                    Stroke::new(
+                                        1.0,
+                                        Color32::from_rgba_unmultiplied(255, 255, 255, 120),
+                                    ),
+                                    egui::StrokeKind::Outside,
+                                );
                             }
                         }
                     } else {
@@ -7829,26 +9277,35 @@ impl eframe::App for PuzzleSolverApp {
                 });
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
+        self.show_autosave_recovery_dialog(&ctx);
+        self.show_movie_note_dialog(&ctx);
+        self.show_movie_rebuild_dialog(&ctx);
         self.show_movie_export_dialog(&ctx);
         self.show_dialogs(&ctx, is_mobile);
+        self.record_movie_undo_if_changed(&ctx);
     }
 }
 
-/// Compute the default best viewing camera pose for a given step in a solution.
-fn compute_auto_camera_pose(
+/// Compute a smooth, temporally coherent camera pose for a given step in a solution,
+/// focusing on keeping the interlocking contact voxels clearly visible without wild camera swings.
+pub(crate) fn compute_auto_camera_pose(
     sol: &PuzzleSolution,
     move_idx: usize,
     default_distance: f32,
+    prev_pose: Option<SavedCameraPose>,
 ) -> SavedCameraPose {
+    let base_pose = prev_pose
+        .unwrap_or_else(|| SavedCameraPose::from_f32(0.65, 0.45, default_distance, [0.0, 0.0, 0.0]));
     let shift = match sol.shifts.get(move_idx) {
         Some(s) => s,
-        None => return SavedCameraPose::from_f32(0.65, 0.45, default_distance, [0.0, 0.0, 0.0]),
+        None => return base_pose,
     };
     if move_idx == 0 || shift.delta == Int3D::ZERO || shift.pieces.is_empty() {
         return SavedCameraPose::from_f32(0.65, 0.45, default_distance, [0.0, 0.0, 0.0]);
     }
 
-    let d = vec3(
+    let d_world = vec3(
         shift.delta.x as f32,
         -shift.delta.y as f32,
         -shift.delta.z as f32,
@@ -7859,64 +9316,238 @@ fn compute_auto_camera_pose(
     let half_y = (sol.grid.max.y as f32 - 1.0) * 0.5;
     let half_z = (sol.grid.max.z as f32 - 1.0) * 0.5;
     let prev_pos = sol.positions.get(move_idx.saturating_sub(1));
-    let mut sum_local = vec3(0.0, 0.0, 0.0);
-    let mut sum_world = vec3(0.0, 0.0, 0.0);
-    let mut cnt = 0usize;
+    let out_thresh = OUT_OF_PUZ_POS - 1;
+
+    // Gather active moving and stationary voxels in world-grid coordinates before this move.
+    let mut stationary_set: std::collections::HashSet<(i16, i16, i16)> =
+        std::collections::HashSet::new();
+    let mut moving_cells: Vec<(i16, i16, i16)> = Vec::new();
+    let mut active_sum = vec3(0.0, 0.0, 0.0);
+    let mut active_cnt = 0usize;
+
     for z in 0..sol.grid.max.z {
         for y in 0..sol.grid.max.y {
             for x in 0..sol.grid.max.x {
                 let v = sol.grid.get(x, y, z);
-                if v > 0 && shift.pieces.contains(&v) {
-                    let local = vec3(
-                        x as f32 - half_x,
-                        -(y as f32 - half_y),
-                        -(z as f32 - half_z),
-                    );
-                    let anim = prev_pos
-                        .and_then(|row| row.get((v - 1) as usize))
-                        .map_or(vec3(0.0, 0.0, 0.0), |o| vec3(o.x as f32, -o.y as f32, -o.z as f32));
-                    sum_local += local;
-                    sum_world += local + anim;
-                    cnt += 1;
+                if v == 0 {
+                    continue;
+                }
+                let offset = prev_pos
+                    .and_then(|row| row.get((v - 1) as usize))
+                    .copied()
+                    .unwrap_or(Int3D::ZERO);
+                if offset.x.abs() >= out_thresh
+                    || offset.y.abs() >= out_thresh
+                    || offset.z.abs() >= out_thresh
+                {
+                    continue;
+                }
+                let gx = x as i16 + offset.x;
+                let gy = y as i16 + offset.y;
+                let gz = z as i16 + offset.z;
+                active_sum += vec3(
+                    gx as f32 - half_x,
+                    -(gy as f32 - half_y),
+                    -(gz as f32 - half_z),
+                );
+                active_cnt += 1;
+                if shift.pieces.contains(&v) {
+                    moving_cells.push((gx, gy, gz));
+                } else {
+                    stationary_set.insert((gx, gy, gz));
                 }
             }
         }
     }
-    let (c_local, c_world) = if cnt > 0 {
-        (sum_local / cnt as f32, sum_world / cnt as f32)
+
+    let puzzle_center = if active_cnt > 0 {
+        active_sum / active_cnt as f32
     } else {
-        (vec3(0.0, 0.0, 0.0), vec3(0.0, 0.0, 0.0))
-    };
-    let c_perp = c_local - d * c_local.dot(d);
-    let side = if c_perp.magnitude2() > 0.25 {
-        c_perp.normalize()
-    } else {
-        let s = d.cross(vec3(0.0, 1.0, 0.0));
-        if s.magnitude2() > 0.01 {
-            s.normalize()
-        } else {
-            vec3(1.0, 0.0, 0.0)
-        }
+        vec3(0.0, 0.0, 0.0)
     };
 
-    let view_dir = (side * 0.68 + d * 0.36 + vec3(0.0, 0.44, 0.0)).normalize();
-    let pitch = view_dir.y.clamp(-0.92, 0.92).asin().clamp(-1.05, 1.05);
-    let yaw = view_dir.x.atan2(view_dir.z);
+    // Identify interlocking voxels: moving voxels directly adjacent to stationary voxels.
+    const DIRS6: [(i16, i16, i16); 6] = [
+        (1, 0, 0),
+        (-1, 0, 0),
+        (0, 1, 0),
+        (0, -1, 0),
+        (0, 0, 1),
+        (0, 0, -1),
+    ];
+    let mut interlock_cells: Vec<((i16, i16, i16), f32)> = Vec::new();
+    let mut interlock_sum = vec3(0.0, 0.0, 0.0);
+    let mut interlock_weight = 0.0_f32;
+    let mut moving_sum = vec3(0.0, 0.0, 0.0);
+
+    let dx_s = shift.delta.x.signum();
+    let dy_s = shift.delta.y.signum();
+    let dz_s = shift.delta.z.signum();
+
+    for &(gx, gy, gz) in &moving_cells {
+        let wp = vec3(
+            gx as f32 - half_x,
+            -(gy as f32 - half_y),
+            -(gz as f32 - half_z),
+        );
+        moving_sum += wp;
+        let mut w = 0.0_f32;
+        for (nx, ny, nz) in DIRS6 {
+            if stationary_set.contains(&(gx + nx, gy + ny, gz + nz)) {
+                // Extra weight for contact faces perpendicular to slide direction (notch walls).
+                let is_perp = (nx * dx_s + ny * dy_s + nz * dz_s) == 0;
+                w += if is_perp { 1.5 } else { 1.0 };
+            }
+        }
+        if w > 0.0 {
+            interlock_cells.push(((gx, gy, gz), w));
+            interlock_sum += wp * w;
+            interlock_weight += w;
+        }
+    }
+
+    let focus_world = if interlock_weight > 0.0 {
+        interlock_sum / interlock_weight
+    } else if !moving_cells.is_empty() {
+        moving_sum / moving_cells.len() as f32
+    } else {
+        puzzle_center
+    };
+
+    // Keep the camera target smoothly anchored near the puzzle center so it never lurches.
+    let mut target = puzzle_center * 0.65 + focus_world * 0.35;
+    if let Some(prev) = prev_pose {
+        let pt = prev.target();
+        let prev_t = vec3(pt[0], pt[1], pt[2]);
+        target = prev_t * 0.35 + target * 0.65;
+    }
+
+    let prev_dir = {
+        let yaw = base_pose.yaw();
+        let pitch = base_pose.pitch().clamp(-1.2, 1.2);
+        vec3(
+            pitch.cos() * yaw.sin(),
+            pitch.sin(),
+            pitch.cos() * yaw.cos(),
+        )
+        .normalize()
+    };
+
+    // Subsample up to 36 interlocking voxels (or moving voxels) for fast visibility raymarch.
+    let sample_cells: Vec<(i16, i16, i16)> = if !interlock_cells.is_empty() {
+        let stride = (interlock_cells.len() / 36).max(1);
+        interlock_cells
+            .iter()
+            .step_by(stride)
+            .map(|(c, _)| *c)
+            .collect()
+    } else {
+        let stride = (moving_cells.len() / 24).max(1);
+        moving_cells.iter().step_by(stride).copied().collect()
+    };
+
+    let ray_steps = sol.grid.max.x.max(sol.grid.max.y).max(sol.grid.max.z).max(4) as i32;
+
+    // Score a candidate view direction (from target toward camera in world space).
+    let score_dir = |dir: three_d::Vec3| -> f32 {
+        // Convert world view direction to grid space (Y and Z are negated in world space).
+        let gdir = vec3(dir.x, -dir.y, -dir.z);
+        let vis_score = if sample_cells.is_empty() || stationary_set.is_empty() {
+            1.0
+        } else {
+            let mut visible = 0usize;
+            for &(gx, gy, gz) in &sample_cells {
+                let mut occluded = false;
+                for s in 1..=ray_steps {
+                    let sf = s as f32 * 0.85;
+                    let sx = (gx as f32 + gdir.x * sf).round() as i16;
+                    let sy = (gy as f32 + gdir.y * sf).round() as i16;
+                    let sz = (gz as f32 + gdir.z * sf).round() as i16;
+                    if (sx, sy, sz) != (gx, gy, gz) && stationary_set.contains(&(sx, sy, sz)) {
+                        occluded = true;
+                        break;
+                    }
+                }
+                if !occluded {
+                    visible += 1;
+                }
+            }
+            visible as f32 / sample_cells.len() as f32
+        };
+
+        // Oblique angle to slide direction (~50°–75° from motion axis is clearest).
+        let md = dir.dot(d_world);
+        let oblique = 1.0 - ((md.abs() - 0.36).abs() / 0.64).clamp(0.0, 1.0);
+        let exit_bonus = if md > -0.15 { 0.14 } else { 0.0 };
+
+        // Comfortable 3/4 elevation bonus (avoid top-down or underside whips).
+        let pitch = dir.y.clamp(-1.0, 1.0).asin();
+        let elev_score = 1.0 - ((pitch - 0.45).abs() / 0.65).clamp(0.0, 1.0);
+
+        // Strong temporal coherence: prefer minimal angular travel from previous camera pose.
+        let angle = dir.dot(prev_dir).clamp(-1.0, 1.0).acos();
+        let norm_ang = angle / std::f32::consts::PI;
+        let large_turn_pen = ((angle - 1.15).max(0.0) / 2.0).powi(2) * 0.9;
+        let coherence = -0.82 * norm_ang - large_turn_pen;
+
+        vis_score * 1.45 + oblique * 0.60 + exit_bonus + elev_score * 0.25 + coherence
+    };
+
+    let mut best_dir = prev_dir;
+    let mut best_score = score_dir(prev_dir) + 0.08; // Slight hysteresis to stay steady if already good.
+
+    // Evaluate a smooth spherical grid of candidate directions in comfortable showcase elevations.
+    const PITCHES: [f32; 3] = [0.28, 0.46, 0.68];
+    const AZ_STEPS: usize = 24;
+    for &pitch in &PITCHES {
+        let cp = pitch.cos();
+        let sp = pitch.sin();
+        for a in 0..AZ_STEPS {
+            let yaw = (a as f32 / AZ_STEPS as f32) * std::f32::consts::TAU;
+            let cand = vec3(cp * yaw.sin(), sp, cp * yaw.cos()).normalize();
+            let sc = score_dir(cand);
+            if sc > best_score {
+                best_score = sc;
+                best_dir = cand;
+            }
+        }
+    }
+
+    // Clamp maximum single-step turn to ~75° when a previous pose exists so it never snaps wildly.
+    let final_dir = if prev_pose.is_some() {
+        let ang = prev_dir.dot(best_dir).clamp(-1.0, 1.0).acos();
+        let max_turn = 1.32_f32; // ~75 deg
+        if ang > max_turn {
+            let t = max_turn / ang;
+            (prev_dir * (1.0 - t) + best_dir * t).normalize()
+        } else {
+            best_dir
+        }
+    } else {
+        best_dir
+    };
+
+    let pitch = final_dir.y.clamp(-0.92, 0.92).asin().clamp(0.18, 0.85);
+    let yaw = final_dir.x.atan2(final_dir.z);
     SavedCameraPose::from_f32(
         yaw,
         pitch,
         default_distance,
-        [c_world.x, c_world.y, c_world.z],
+        [target.x, target.y, target.z],
     )
 }
 
-/// Fill any unset shift camera poses with the default automatic camera positions.
+/// Fill any unset shift camera poses with smooth, coherent automatic camera positions.
 fn populate_default_cameras(sol: &mut PuzzleSolution, default_distance: f32) {
     let count = sol.shifts.len();
+    let mut prev: Option<SavedCameraPose> = None;
     for i in 0..count {
-        if sol.shifts[i].camera.is_none() {
-            let pose = compute_auto_camera_pose(sol, i, default_distance);
+        if let Some(existing) = sol.shifts[i].camera {
+            prev = Some(existing);
+        } else {
+            let pose = compute_auto_camera_pose(sol, i, default_distance, prev);
             sol.shifts[i].camera = Some(pose);
+            prev = Some(pose);
         }
     }
 }

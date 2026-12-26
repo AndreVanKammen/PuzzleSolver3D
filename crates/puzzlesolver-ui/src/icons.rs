@@ -1162,6 +1162,7 @@ pub fn nav_tab_button(
 }
 
 /// Compact vector-drawn camera icon button (tinted blue when a custom camera pose is saved).
+#[allow(dead_code)]
 pub fn camera_icon_button(ui: &mut egui::Ui, size: Vec2, saved: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let pal = crate::theme::UiPalette::from_ui(ui);

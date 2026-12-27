@@ -13,7 +13,7 @@ Compact conventions for keeping PuzzleSolver3D consistent across desktop and mob
 - Dialog footer: optional secondary/reset button on the **left**; `Cancel` / `Close` + primary action on the **right** (`Layout::right_to_left`).
 - Primary action style: `RichText::new(label).color(Color32::WHITE)` with `.fill(Color32::from_rgb(24, 108, 152))`.
 - Never mutate `.open(&mut open)` inside the window closure; use a local `cancel` flag and update `open` after `.show(...)`.
-- **Prevent hover growth:** On non-resizable popup dialogs (`.resizable(false)`) that contain `Layout::right_to_left(...)` or `available_width()` widgets, always constrain width explicitly with `.min_width(W).max_width(W)` on the `egui::Window` and `ui.set_width(W);` inside the closure. Otherwise `right_to_left` fills the padded width and feeds it back on every hover/repaint, making the dialog creep wider continuously.
+- **Prevent hover growth:** On non-resizable popup dialogs (`.resizable(false)`) that contain `Layout::right_to_left(...)`, `available_width()`, or long status messages/paths, omit width constraints on `egui::Window`, call `ui.set_min_width(W); ui.set_max_width(W);` at the top of the `.show(ctx, |ui| { ... })` closure, and use `egui::Label::new(...).truncate()` + `.on_hover_text(msg)` for file paths (unbroken path tokens exceed `W` even with `.wrap()` and cause the dialog to grow on hover).
 
 ## 3. Collapsible Groups & Workflow
 - Wrap related option groups and statistic blocks in `egui::CollapsingHeader::new(RichText::new("...").strong()).id_salt("unique_id")`.

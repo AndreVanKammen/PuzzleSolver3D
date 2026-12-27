@@ -3450,10 +3450,9 @@ impl PuzzleSolverApp {
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .min_width(380.0)
-            .max_width(380.0)
             .show(ctx, |ui| {
-                ui.set_width(380.0);
+                ui.set_min_width(380.0);
+                ui.set_max_width(380.0);
                 ui.add_enabled_ui(!exporting, |ui| {
                     ui.spacing_mut().item_spacing.y = 5.0;
                     ui.horizontal(|ui| {
@@ -3593,15 +3592,20 @@ impl PuzzleSolverApp {
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(ref exp) = self.active_export {
                     ui.add_space(6.0);
-                    let frac = exp.current_frame as f32 / exp.total_frames.max(1) as f32;
+                    let rendered = exp.rendered_frame();
+                    let encoded = exp.encoded_frame();
+                    let frac = encoded as f32 / exp.total_frames.max(1) as f32;
                     ui.add(
                         egui::ProgressBar::new(frac)
                             .text(format!(
-                                "Rendering frame {} / {} ({})",
-                                exp.current_frame, exp.total_frames, exp.encoder_name
+                                "Rendered {rendered} / {} • Encoded {encoded} / {} ({})",
+                                exp.total_frames, exp.total_frames, exp.encoder_name
                             ))
                             .animate(true),
                     );
+                    if exp.is_background() {
+                        ui.weak("Rendering in background threads — safe to switch desktops or minimize.");
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .button("Cancel export")
@@ -3646,10 +3650,20 @@ impl PuzzleSolverApp {
                                 .add_filter(self.movie_export_settings.format.label(), &[ext])
                                 .save_file()
                             {
+                                let snapshot = crate::movie_export::ExportJobSnapshot {
+                                    movie: self.movie.clone(),
+                                    puzzle: self.puzzle.clone(),
+                                    base_camera: self.camera.clone(),
+                                    base_render_options: self.render_options.clone(),
+                                    selected_solution: self.selected_solution,
+                                    dark_mode: self.last_dark_mode,
+                                    egui_ctx: ctx.clone(),
+                                };
                                 match ActiveMovieExport::start(
                                     self.movie_export_settings.clone(),
                                     path,
                                     self.movie.duration,
+                                    snapshot,
                                 ) {
                                     Ok(exp) => {
                                         self.movie.is_playing = false;
@@ -3680,7 +3694,9 @@ impl PuzzleSolverApp {
                     } else {
                         pal.error_text
                     };
-                    ui.colored_label(col, msg);
+                    // Truncate long file paths so unbroken tokens cannot push the non-resizable dialog wider on hover.
+                    ui.add(egui::Label::new(RichText::new(msg).color(col)).truncate())
+                        .on_hover_text(msg);
                 }
             });
         self.show_movie_export = open && !close_clicked;
@@ -3691,6 +3707,27 @@ impl PuzzleSolverApp {
         if self.active_export.is_none() {
             return;
         }
+        // Check completion from the background encoder thread first.
+        if let Some(outcome) = self.active_export.as_ref().and_then(|e| e.poll_finished()) {
+            let _ = self.active_export.take();
+            match outcome {
+                Ok(msg) => {
+                    self.status_message = msg.clone();
+                    self.movie_export_status = Some((msg, true));
+                }
+                Err(err) => {
+                    self.status_message = err.clone();
+                    self.movie_export_status = Some((err, false));
+                }
+            }
+            return;
+        }
+        // When running on the dedicated headless GL render thread, nothing to do on the UI thread!
+        if self.active_export.as_ref().is_some_and(|e| e.is_background()) {
+            return;
+        }
+
+        // Fallback mode (non-headless GL): render batches on the UI thread and feed the encoder thread.
         let Some(gl) = frame.gl().cloned() else {
             let ex = self.active_export.take().unwrap();
             ex.cancel();
@@ -3706,8 +3743,6 @@ impl PuzzleSolverApp {
             return;
         }
 
-        // Render multiple frames per UI tick (time-budgeted) so export runs at full speed
-        // even when the OS compositor throttles SwapBuffers while the window is in the background.
         let batch_start = std::time::Instant::now();
         let batch_budget = std::time::Duration::from_millis(120);
         let max_step = self
@@ -3715,10 +3750,32 @@ impl PuzzleSolverApp {
             .map_or(0, |s| s.positions.len().saturating_sub(1));
 
         loop {
-            let (t, w, h) = {
+            if let Some(outcome) = self.active_export.as_ref().and_then(|e| e.poll_finished()) {
+                let _ = self.active_export.take();
+                match outcome {
+                    Ok(msg) => {
+                        self.status_message = msg.clone();
+                        self.movie_export_status = Some((msg, true));
+                    }
+                    Err(err) => {
+                        self.status_message = err.clone();
+                        self.movie_export_status = Some((err, false));
+                    }
+                }
+                return;
+            }
+            let (t, w, h, done_submitting) = {
                 let exp = self.active_export.as_ref().unwrap();
-                (exp.current_time(), exp.width, exp.height)
+                (
+                    exp.current_time(),
+                    exp.width,
+                    exp.height,
+                    exp.rendered_frame() >= exp.total_frames,
+                )
             };
+            if done_submitting {
+                break;
+            }
             self.movie.playhead = t;
             let mut cam_snap = self.camera.clone();
             self.movie.apply_camera_to(&mut cam_snap);
@@ -3741,26 +3798,11 @@ impl PuzzleSolverApp {
                 hide_badge,
             );
 
-            if let Err(err) = self.active_export.as_mut().unwrap().write_frame(&rgba) {
+            if let Err(err) = self.active_export.as_mut().unwrap().push_ui_frame(rgba) {
                 if let Some(ex) = self.active_export.take() {
                     ex.cancel();
                 }
                 self.movie_export_status = Some((err, false));
-                return;
-            }
-
-            if self.active_export.as_ref().is_some_and(|e| e.is_finished()) {
-                let ex = self.active_export.take().unwrap();
-                match ex.finish() {
-                    Ok(msg) => {
-                        self.status_message = msg.clone();
-                        self.movie_export_status = Some((msg, true));
-                    }
-                    Err(err) => {
-                        self.status_message = err.clone();
-                        self.movie_export_status = Some((err, false));
-                    }
-                }
                 return;
             }
 
@@ -10518,6 +10560,198 @@ impl eframe::App for PuzzleSolverApp {
         self.show_dialogs(&ctx, is_mobile);
         self.record_movie_undo_if_changed(&ctx);
     }
+}
+
+/// Build a `RenderSceneData` for a single movie frame completely independently of the UI thread
+/// (used by the dedicated background movie render thread).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn build_movie_export_scene(
+    puzzle: &Puzzle,
+    movie: &MovieTimeline,
+    base_opts: &VoxelRenderOptions,
+    selected_solution: usize,
+    dark_mode: bool,
+) -> (RenderSceneData, usize) {
+    let mut opts = base_opts.clone();
+    let mut offsets = [vec3(0.0, 0.0, 0.0); MAX_PIECES];
+    let mut opacity = [1.0_f32; MAX_PIECES];
+    let mut cage_opacity = 1.0_f32;
+    let mut result_overlay: Option<VoxelGrid> = None;
+    let cage_overlay: Option<VoxelGrid>;
+
+    if !movie.is_empty() {
+        opts = movie.evaluate_viewport(movie.playhead, &opts);
+        let vis = movie.evaluate_visibility(movie.playhead, &opts);
+        opts.piece_visible = vis.piece_visible;
+        opts.show_result_overlay = vis.show_result_overlay;
+        opts.show_cage = vis.show_cage;
+        cage_opacity = vis.cage_alpha;
+        for p in 0..MAX_PIECES {
+            opacity[p] *= vis.piece_alpha[p];
+        }
+    }
+
+    let active_sol = movie
+        .source_solution
+        .as_ref()
+        .or_else(|| puzzle.solutions.get(selected_solution));
+    let max_step = active_sol.map_or(0, |s| s.positions.len().saturating_sub(1));
+
+    let grid = if let Some(sol) = active_sol {
+        if sol.positions.len() >= 2 {
+            let max_idx = sol.positions.len() - 1;
+            let active_progress = if !movie.is_empty() {
+                movie.evaluate_step(movie.playhead)
+            } else {
+                0.0
+            };
+            let clamped = active_progress.clamp(0.0, max_idx as f32);
+            let i0 = clamped.floor() as usize;
+            let i1 = (i0 + 1).min(max_idx);
+            let frac = clamped - i0 as f32;
+            let max_dim = sol
+                .grid
+                .max
+                .x
+                .max(sol.grid.max.y)
+                .max(sol.grid.max.z)
+                .max(2) as f32;
+            let slide_dist = max_dim * 1.9 + 3.5;
+
+            let is_out_pos = |pos: Int3D| -> bool {
+                let threshold = OUT_OF_PUZ_POS - 1;
+                pos.x.abs() >= threshold || pos.y.abs() >= threshold || pos.z.abs() >= threshold
+            };
+
+            let mut removed_a = [false; MAX_PIECES];
+            for s in 1..=i0 {
+                if let (Some(sh), Some(pos_row)) = (sol.shifts.get(s), sol.positions.get(s)) {
+                    if sh.pieces.len() == 1 {
+                        let p = sh.pieces[0].saturating_sub(1) as usize;
+                        if p < MAX_PIECES && is_out_pos(pos_row[p]) {
+                            removed_a[p] = true;
+                        }
+                    }
+                }
+            }
+            let mut removed_b = removed_a;
+            if i1 > i0 {
+                if let (Some(sh), Some(pos_row)) = (sol.shifts.get(i1), sol.positions.get(i1)) {
+                    if sh.pieces.len() == 1 {
+                        let p = sh.pieces[0].saturating_sub(1) as usize;
+                        if p < MAX_PIECES && is_out_pos(pos_row[p]) {
+                            removed_b[p] = true;
+                        }
+                    }
+                }
+            }
+
+            for p in 0..MAX_PIECES {
+                let a = sol.positions[i0][p];
+                let b = sol.positions[i1][p];
+                let out_a = removed_a[p];
+                let out_b = removed_b[p];
+                if out_a && out_b {
+                    opacity[p] = 0.0;
+                    offsets[p] = vec3(a.x as f32, a.y as f32, a.z as f32);
+                } else if !out_a && out_b {
+                    let dir = vec3((b.x - a.x) as f32, (b.y - a.y) as f32, (b.z - a.z) as f32);
+                    let len = dir.magnitude();
+                    let unit = if len > 0.001 {
+                        dir / len
+                    } else {
+                        vec3(0.0, 0.0, 0.0)
+                    };
+                    offsets[p] = vec3(a.x as f32, a.y as f32, a.z as f32) + unit * (frac * slide_dist);
+                    let f = ((frac - 0.55) / 0.45).clamp(0.0, 1.0);
+                    opacity[p] *= 1.0 - f * f;
+                } else if out_a && !out_b {
+                    let dir = vec3((a.x - b.x) as f32, (a.y - b.y) as f32, (a.z - b.z) as f32);
+                    let len = dir.magnitude();
+                    let unit = if len > 0.001 {
+                        dir / len
+                    } else {
+                        vec3(0.0, 0.0, 0.0)
+                    };
+                    let inv = 1.0 - frac;
+                    offsets[p] = vec3(b.x as f32, b.y as f32, b.z as f32) + unit * (inv * slide_dist);
+                    let f = ((inv - 0.55) / 0.45).clamp(0.0, 1.0);
+                    opacity[p] *= 1.0 - f * f;
+                } else {
+                    offsets[p] = vec3(
+                        a.x as f32 + (b.x - a.x) as f32 * frac,
+                        a.y as f32 + (b.y - a.y) as f32 * frac,
+                        a.z as f32 + (b.z - a.z) as f32 * frac,
+                    );
+                }
+            }
+        }
+        cage_overlay = puzzle.aligned_cage(sol.grid.max);
+        if opts.show_result_overlay {
+            result_overlay = Some(puzzle.effective_result_without_cage());
+        }
+        sol.grid.clone()
+    } else {
+        opts.show_result_overlay = false;
+        cage_overlay = puzzle.aligned_cage(puzzle.result.max);
+        puzzle.effective_result_without_cage()
+    };
+
+    let (movie_pieces_grid, piece_grid_alpha) = if !movie.is_empty() {
+        let vis = movie.evaluate_visibility(movie.playhead, base_opts);
+        (vis.show_pieces_grid, vis.pieces_grid_alpha)
+    } else {
+        (false, 1.0)
+    };
+    let piece_grid = if movie_pieces_grid && !puzzle.pieces.is_empty() {
+        Some(puzzle.pieces.clone())
+    } else {
+        None
+    };
+    let custom_background = movie
+        .custom_bg
+        .map(|[r, g, b]| [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0]);
+
+    let must_fill_mask = if opts.show_inside_amount > 0.005
+        && grid.max.x > 0
+        && grid.max.y > 0
+        && grid.max.z > 0
+    {
+        let base_edge = if puzzle.edge_edited {
+            puzzle.edge.clone()
+        } else {
+            puzzle.effective_result_without_cage().default_edge_grid(false)
+        };
+        let aligned = if base_edge.max == grid.max {
+            base_edge
+        } else {
+            base_edge.resized(grid.max)
+        };
+        (aligned.count_nonzero() > 0).then_some(aligned)
+    } else {
+        None
+    };
+
+    let scene = RenderSceneData {
+        grid,
+        result_overlay,
+        cage: cage_overlay,
+        piece_offsets: offsets,
+        piece_opacity: opacity,
+        cage_opacity,
+        hover_cells: Vec::new(),
+        hover_layer: None,
+        hover_is_erase: false,
+        piece_grid,
+        piece_grid_alpha,
+        light_background: !dark_mode,
+        custom_background,
+        voxel_colors: None,
+        color_palette: Vec::new(),
+        must_fill_mask,
+        options: opts,
+    };
+    (scene, max_step)
 }
 
 /// Compute a smooth, temporally coherent camera pose for a given step in a solution,

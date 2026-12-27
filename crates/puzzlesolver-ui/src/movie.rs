@@ -641,6 +641,7 @@ pub struct TimelineActions {
     pub add_overlay: bool,
 }
 
+#[derive(Clone)]
 pub struct MovieTimeline {
     pub source_solution_idx: Option<usize>,
     /// Independent snapshot of the solution used by this movie timeline, so playing with

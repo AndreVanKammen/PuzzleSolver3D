@@ -21,9 +21,9 @@ pub const SAMPLE_PUZZLES: &[SamplePuzzle] = &[
         bytes: include_bytes!("../../../test-data/dnorty.puz"),
     },
     SamplePuzzle {
-        name: "Checkerboard (9 pieces, 21×21×3)",
-        filename: "checkerboard.puz",
-        bytes: include_bytes!("../../../test-data/checkerboard.puz"),
+        name: "Burrholio (6 pieces, 8×8×8 burr)",
+        filename: "Burrholio.puz",
+        bytes: include_bytes!("../assets/samples/Burrholio.puz"),
     },
     SamplePuzzle {
         name: "Soma Cube (7 pieces, 3×3×3)",
@@ -68,3 +68,26 @@ pub const WOOD_TEXTURES: &[WoodTextureAsset] = &[
         png_bytes: include_bytes!("../assets/textures/texture_11.png"),
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_sample_puzzles_parse_and_burrholio_is_clean() {
+        let mut saw_burrholio = false;
+        for sample in SAMPLE_PUZZLES {
+            let puz = puzzlesolver_io::parse_puz_bytes(sample.bytes)
+                .unwrap_or_else(|e| panic!("failed to parse sample {}: {e}", sample.filename));
+            assert!(!puz.pieces.is_empty(), "{} has no pieces", sample.filename);
+            if sample.filename == "Burrholio.puz" {
+                saw_burrholio = true;
+                assert!(puz.generated_solutions.is_empty());
+                assert!(puz.generator_options.is_some());
+                assert!(puz.movie.is_some());
+                assert!(puz.movie.as_ref().unwrap().source_solution.is_some());
+            }
+        }
+        assert!(saw_burrholio);
+    }
+}

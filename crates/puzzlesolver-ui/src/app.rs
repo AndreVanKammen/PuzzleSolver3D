@@ -4,9 +4,10 @@ use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use puzzlesolver_core::{
     canonical_move_signature, check_generator_workload, checkpoint_fingerprint, disassembly_level,
     disassembly_stage_levels, extract_pieces_from_solution, generate_placements_from_pieces,
-    max_variable_empty_voxels, solution_difficulty_key, solution_piece_faces, DisassemblyLevel, GeneratorCheckpointKind,
-    GeneratorOptions, GeneratorSearchMode, GeneratorStats, GeneratorWorkloadWarning, Int3D, Puzzle,
-    PuzzleSolution, RefineOptions, SavedCameraPose, VoxelGrid, MAX_PIECES, OUT_OF_PUZ_POS,
+    max_variable_empty_voxels, solution_difficulty_key, solution_piece_faces, xyz_from_offset,
+    ConstraintColor, DisassemblyLevel, GeneratorCheckpointKind, GeneratorOptions,
+    GeneratorSearchMode, GeneratorStats, GeneratorWorkloadWarning, Int3D, Puzzle, PuzzleSolution,
+    RefineOptions, SavedCameraPose, VoxelGrid, MAX_PIECES, OUT_OF_PUZ_POS,
 };
 use puzzlesolver_io::{
     export_puzzle_glb, export_puzzle_stl, generate_cut_sheet_html, is_burrtools_bytes,
@@ -22,7 +23,7 @@ use three_d::{vec3, InnerSpace};
 use crate::burrtools_dialog::{
     BurrToolsExportDialog, BurrToolsImportDialog, ExportDialogAction, ImportDialogAction,
 };
-use crate::editor_2d::EditorState;
+use crate::editor_2d::{ColorPaintContext, EditorState};
 use crate::file_dialog::{FileDialogBridge, FileEvent};
 use crate::generator_runner::{GeneratorRunner, RefineRunner};
 use crate::icons::{
@@ -230,6 +231,10 @@ struct EditorSnapshot {
     edge: VoxelGrid,
     edge_edited: bool,
     cage: VoxelGrid,
+    color_palette: Vec<ConstraintColor>,
+    color_rules: Vec<(u8, u8)>,
+    result_colors: VoxelGrid,
+    piece_colors: Vec<VoxelGrid>,
     placement_volumes: Vec<VoxelGrid>,
     selected_piece: usize,
     selected_placement: usize,
@@ -314,6 +319,8 @@ pub struct PuzzleSolverApp {
     selected_placement: usize,
     selected_solution: usize,
     show_pieces_grid: bool,
+    active_constraint_color: u8,
+    show_color_rules_dialog: bool,
 
     // Playback state (Solutions mode)
     play_progress: f32,
@@ -468,6 +475,8 @@ impl PuzzleSolverApp {
             selected_placement: 0,
             selected_solution: 0,
             show_pieces_grid: false,
+            active_constraint_color: 1,
+            show_color_rules_dialog: false,
             play_progress: 0.0,
             is_playing: false,
             play_ping_pong: true,
@@ -3819,6 +3828,35 @@ impl PuzzleSolverApp {
             None
         };
 
+        let voxel_colors = if matches!(opts.material, MaterialMode::RestrictionColors)
+            && self.puzzle.has_color_constraints()
+        {
+            match self.mode {
+                AppMode::Pieces => self.puzzle.aligned_piece_colors(self.selected_piece),
+                AppMode::Result
+                    if matches!(
+                        self.result_target,
+                        ResultEditTarget::Result | ResultEditTarget::Edge
+                    ) =>
+                {
+                    self.puzzle.aligned_result_colors(grid.max)
+                }
+                AppMode::Solutions | AppMode::Movie => self
+                    .puzzle
+                    .solutions
+                    .get(self.selected_solution)
+                    .and_then(|sol| self.solution_constraint_colors(sol)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let color_palette = if voxel_colors.is_some() {
+            self.puzzle.color_palette.clone()
+        } else {
+            Vec::new()
+        };
+
         RenderSceneData {
             grid,
             result_overlay,
@@ -3837,7 +3875,50 @@ impl PuzzleSolverApp {
             },
             light_background: !self.last_dark_mode,
             custom_background,
+            voxel_colors,
+            color_palette,
             options: opts,
+        }
+    }
+
+    fn solution_constraint_colors(&self, sol: &PuzzleSolution) -> Option<VoxelGrid> {
+        if !self.puzzle.has_color_constraints() {
+            return None;
+        }
+        if !sol.has_placement_metadata() {
+            return self.puzzle.aligned_result_colors(sol.grid.max);
+        }
+        let mut out = VoxelGrid::new(sol.grid.max);
+        let mut any = false;
+        for (p_idx, pl) in sol.placements.iter().enumerate() {
+            if pl.rotation == 255 {
+                continue;
+            }
+            let Some(pc_grid) = self.puzzle.aligned_piece_colors(p_idx) else {
+                continue;
+            };
+            let rot_colors = if pl.rotation == 0 {
+                pc_grid
+            } else {
+                pc_grid.rotated(pl.rotation)
+            };
+            let origin = xyz_from_offset(sol.grid.max, pl.offset as usize);
+            for z in 0..rot_colors.max.z {
+                for y in 0..rot_colors.max.y {
+                    for x in 0..rot_colors.max.x {
+                        let c = rot_colors.get(x, y, z);
+                        if c != 0 {
+                            out.set(origin.x + x, origin.y + y, origin.z + z, c);
+                            any = true;
+                        }
+                    }
+                }
+            }
+        }
+        if any {
+            Some(out)
+        } else {
+            self.puzzle.aligned_result_colors(sol.grid.max)
         }
     }
 
@@ -3851,6 +3932,10 @@ impl PuzzleSolverApp {
             edge: self.puzzle.edge.clone(),
             edge_edited: self.puzzle.edge_edited,
             cage: self.puzzle.cage.clone(),
+            color_palette: self.puzzle.color_palette.clone(),
+            color_rules: self.puzzle.color_rules.clone(),
+            result_colors: self.puzzle.result_colors.clone(),
+            piece_colors: self.puzzle.piece_colors.clone(),
             placement_volumes: self.puzzle.placement_volumes.clone(),
             selected_piece: self.selected_piece,
             selected_placement: self.selected_placement,
@@ -3869,6 +3954,7 @@ impl PuzzleSolverApp {
     }
 
     fn commit_editor_undo(&mut self, slot: UndoSlot) {
+        let old_colors = self.editor.take_pending_undo_colors();
         if let Some(old_grid) = self.editor.take_pending_undo() {
             let mut snap = self.capture_snapshot();
             match slot {
@@ -3876,17 +3962,29 @@ impl PuzzleSolverApp {
                     if let Some(g) = snap.pieces.get_mut(idx) {
                         *g = old_grid;
                     }
+                    if let Some(oc) = old_colors {
+                        if snap.piece_colors.len() <= idx {
+                            snap.piece_colors.resize(idx + 1, VoxelGrid::default());
+                        }
+                        snap.piece_colors[idx] = oc;
+                    }
                     snap.mode = AppMode::Pieces;
                     snap.selected_piece = idx;
                 }
                 UndoSlot::Result => {
                     snap.result = old_grid;
+                    if let Some(oc) = old_colors {
+                        snap.result_colors = oc;
+                    }
                     snap.mode = AppMode::Result;
                     snap.result_target = ResultEditTarget::Result;
                 }
                 UndoSlot::Edge { prev_edited } => {
                     snap.edge = old_grid;
                     snap.edge_edited = prev_edited;
+                    if let Some(oc) = old_colors {
+                        snap.result_colors = oc;
+                    }
                     snap.mode = AppMode::Result;
                     snap.result_target = ResultEditTarget::Edge;
                 }
@@ -3916,6 +4014,10 @@ impl PuzzleSolverApp {
         self.puzzle.edge = snap.edge;
         self.puzzle.edge_edited = snap.edge_edited;
         self.puzzle.cage = snap.cage;
+        self.puzzle.color_palette = snap.color_palette;
+        self.puzzle.color_rules = snap.color_rules;
+        self.puzzle.result_colors = snap.result_colors;
+        self.puzzle.piece_colors = snap.piece_colors;
         self.puzzle.placement_volumes = snap.placement_volumes;
         self.selected_piece = snap
             .selected_piece
@@ -4393,8 +4495,17 @@ impl PuzzleSolverApp {
                 let orig_name = self.puzzle.piece_name(self.selected_piece).to_string();
                 let orig_grp = self.puzzle.piece_group(self.selected_piece);
                 let orig_wt = self.puzzle.piece_weight(self.selected_piece);
+                let orig_colors = self.puzzle.piece_colors.get(self.selected_piece).cloned();
                 self.puzzle.pieces.push(clone);
                 let new_idx = self.puzzle.pieces.len() - 1;
+                if let Some(oc) = orig_colors {
+                    if oc.count_nonzero() > 0 {
+                        if self.puzzle.piece_colors.len() <= new_idx {
+                            self.puzzle.piece_colors.resize(new_idx + 1, VoxelGrid::default());
+                        }
+                        self.puzzle.piece_colors[new_idx] = oc;
+                    }
+                }
                 if !orig_name.is_empty() {
                     self.puzzle.set_piece_name(new_idx, orig_name);
                 }
@@ -4426,6 +4537,9 @@ impl PuzzleSolverApp {
                 }
                 if self.selected_piece < self.puzzle.piece_weights.len() {
                     self.puzzle.piece_weights.remove(self.selected_piece);
+                }
+                if self.selected_piece < self.puzzle.piece_colors.len() {
+                    self.puzzle.piece_colors.remove(self.selected_piece);
                 }
                 self.puzzle.sync_piece_metadata();
                 for (i, p) in self.puzzle.pieces.iter_mut().enumerate() {
@@ -4592,10 +4706,41 @@ impl PuzzleSolverApp {
             });
             ui.add_space(2.0);
         }
-        if let Some(piece) = self.puzzle.pieces.get_mut(idx) {
+        if idx < self.puzzle.pieces.len() {
             let color = (idx + 1) as u8;
-            self.editor
-                .show(ui, &self.icons, piece, color, editable, true, None);
+            let has_colors = self.puzzle.has_color_constraints();
+            if has_colors {
+                self.show_color_brush_bar(ui, editable, is_mobile);
+                ui.add_space(3.0);
+                self.puzzle.ensure_piece_colors_mut(idx);
+                let paint_c = self
+                    .active_constraint_color
+                    .min(self.puzzle.color_palette.len() as u8);
+                let palette = &self.puzzle.color_palette;
+                let piece = &mut self.puzzle.pieces[idx];
+                let p_colors = &mut self.puzzle.piece_colors[idx];
+                self.editor.show_with_options(
+                    ui,
+                    &self.icons,
+                    piece,
+                    color,
+                    editable,
+                    true,
+                    None,
+                    None,
+                    Some(ColorPaintContext {
+                        colors: p_colors,
+                        palette,
+                        paint_color: paint_c,
+                        show_constraint_colors: true,
+                        color_only: false,
+                    }),
+                );
+            } else {
+                let piece = &mut self.puzzle.pieces[idx];
+                self.editor
+                    .show(ui, &self.icons, piece, color, editable, true, None);
+            }
             self.commit_editor_undo(UndoSlot::Piece(idx));
             if is_mobile && editable {
                 self.show_mobile_undo_redo_row(ui);
@@ -5101,18 +5246,113 @@ impl PuzzleSolverApp {
                     });
                     ui.add_space(4.0);
                 }
+                let solver_running = self.solver_runner.as_ref().is_some_and(|r| r.is_running());
+                let color_editable = !solver_running;
                 let cage_hint = self.puzzle.aligned_cage(self.puzzle.edge.max);
-                if self.editor.show_with_hint(
-                    ui,
-                    &self.icons,
-                    &mut self.puzzle.edge,
-                    2,
-                    editable,
-                    false,
-                    None,
-                    cage_hint.as_ref().map(|cg| (cg, CAGE_COLOR)),
-                ) {
-                    self.puzzle.edge_edited = true;
+                let has_colors = self.puzzle.has_color_constraints();
+                if has_colors {
+                    self.show_color_brush_bar(ui, color_editable, is_mobile);
+                    if !self.puzzle.solutions.is_empty() && color_editable {
+                        ui.add_space(4.0);
+                        let sol_idx = self
+                            .selected_solution
+                            .min(self.puzzle.solutions.len().saturating_sub(1));
+                        let gap = 5.0;
+                        let bw = ((ui.available_width() - gap) / 2.0).floor().max(80.0);
+                        let bh = if is_mobile { 36.0 } else { 24.0 };
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            if ui
+                                .add_sized(
+                                    [bw, bh],
+                                    egui::Button::new("Apply to pieces"),
+                                )
+                                .on_hover_text(format!(
+                                    "Project these Must contain colors onto each piece using Solution #{} so that solution satisfies the color constraints",
+                                    sol_idx + 1
+                                ))
+                                .clicked()
+                            {
+                                self.push_snapshot(self.capture_snapshot());
+                                let n = self.puzzle.apply_result_colors_from_solution(sol_idx);
+                                self.status_message = format!(
+                                    "Applied Must contain colors to {n} piece(s) from Solution #{}",
+                                    sol_idx + 1
+                                );
+                            }
+                            if ui
+                                .add_sized(
+                                    [bw, bh],
+                                    egui::Button::new(
+                                        RichText::new("Rescan solutions").color(Color32::WHITE),
+                                    )
+                                    .fill(Color32::from_rgb(24, 108, 152)),
+                                )
+                                .on_hover_text(
+                                    "Re-run the solver with the current color constraints to check if the solution is now unique",
+                                )
+                                .clicked()
+                            {
+                                self.mode = AppMode::Solutions;
+                                self.start_solver();
+                            }
+                        });
+                    }
+                    ui.add_space(3.0);
+                    self.puzzle.ensure_result_colors_mut();
+                    let paint_c = self
+                        .active_constraint_color
+                        .min(self.puzzle.color_palette.len() as u8);
+                    let palette = &self.puzzle.color_palette;
+                    let modified = self.editor.show_with_options(
+                        ui,
+                        &self.icons,
+                        &mut self.puzzle.edge,
+                        2,
+                        editable,
+                        false,
+                        None,
+                        cage_hint.as_ref().map(|cg| (cg, CAGE_COLOR)),
+                        Some(ColorPaintContext {
+                            colors: &mut self.puzzle.result_colors,
+                            palette,
+                            paint_color: paint_c,
+                            show_constraint_colors: true,
+                            color_only: !editable && color_editable,
+                        }),
+                    );
+                    if modified && editable {
+                        self.puzzle.edge_edited = true;
+                    }
+                } else {
+                    if self.editor.show_with_hint(
+                        ui,
+                        &self.icons,
+                        &mut self.puzzle.edge,
+                        2,
+                        editable,
+                        false,
+                        None,
+                        cage_hint.as_ref().map(|cg| (cg, CAGE_COLOR)),
+                    ) {
+                        self.puzzle.edge_edited = true;
+                    }
+                    if color_editable {
+                        ui.add_space(4.0);
+                        let bh = if is_mobile { 36.0 } else { 24.0 };
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), bh],
+                                egui::Button::new("Color constraints..."),
+                            )
+                            .on_hover_text(
+                                "Define constraint colors and placement rules to restrict which piece voxels may occupy which result voxels",
+                            )
+                            .clicked()
+                        {
+                            self.show_color_rules_dialog = true;
+                        }
+                    }
                 }
                 self.commit_editor_undo(UndoSlot::Edge { prev_edited });
             }
@@ -5157,6 +5397,346 @@ impl PuzzleSolverApp {
         if !editable {
             self.show_unlock_editor_button(ui, is_mobile);
         }
+    }
+
+    /// Compact 1-line constraint color brush bar shown above the 2D editor only when the puzzle
+    /// defines constraint colors.
+    fn show_color_brush_bar(&mut self, ui: &mut egui::Ui, editable: bool, is_mobile: bool) {
+        let pal = UiPalette::from_ui(ui);
+        let swatch_h = if is_mobile { 32.0 } else { 22.0 };
+        let swatch_w = if is_mobile { 34.0 } else { 24.0 };
+        let any_w = if is_mobile { 46.0 } else { 36.0 };
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+            // "Any" (uncolored = 0) chip
+            let any_sel = self.active_constraint_color == 0;
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(any_w, swatch_h), Sense::click());
+            let p = ui.painter();
+            p.rect_filled(rect, 3.0, pal.editor_empty_cell);
+            let stroke = if any_sel {
+                Stroke::new(2.0, pal.swatch_selected_stroke)
+            } else if resp.hovered() {
+                Stroke::new(1.5, pal.swatch_hover_stroke)
+            } else {
+                Stroke::new(1.0, pal.swatch_idle_stroke)
+            };
+            p.rect_stroke(rect, 3.0, stroke, StrokeKind::Inside);
+            p.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Any",
+                egui::FontId::proportional(if is_mobile { 12.0 } else { 11.0 }),
+                ui.visuals().text_color(),
+            );
+            if resp
+                .on_hover_text("Paint uncolored (neutral) voxels — allowed to match any color")
+                .clicked()
+                && editable
+            {
+                self.active_constraint_color = 0;
+            }
+
+            // Palette color swatches (1-based)
+            let n = self.puzzle.color_palette.len();
+            for idx in 0..n {
+                let c_id = (idx + 1) as u8;
+                let cc = self.puzzle.color_palette[idx];
+                let col = Color32::from_rgb(cc.r, cc.g, cc.b);
+                let sel = self.active_constraint_color == c_id;
+                let (rect, resp) =
+                    ui.allocate_exact_size(Vec2::new(swatch_w, swatch_h), Sense::click());
+                let p = ui.painter();
+                p.rect_filled(rect, 3.0, col);
+                let stroke = if sel {
+                    Stroke::new(2.0, pal.swatch_selected_stroke)
+                } else if resp.hovered() {
+                    Stroke::new(1.5, pal.swatch_hover_stroke)
+                } else {
+                    Stroke::new(1.0, pal.swatch_idle_stroke)
+                };
+                p.rect_stroke(rect, 3.0, stroke, StrokeKind::Inside);
+                p.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{c_id}"),
+                    egui::FontId::proportional(if is_mobile { 12.0 } else { 10.5 }),
+                    contrast_text(col),
+                );
+                if resp
+                    .on_hover_text(format!("Paint with constraint color #{c_id}"))
+                    .clicked()
+                    && editable
+                {
+                    self.active_constraint_color = c_id;
+                }
+            }
+
+            if ui
+                .add_sized(
+                    [if is_mobile { 68.0 } else { 54.0 }, swatch_h],
+                    egui::Button::new("Rules..."),
+                )
+                .on_hover_text("Edit constraint color palette and Piece → Result placement rules")
+                .clicked()
+            {
+                self.show_color_rules_dialog = true;
+            }
+        });
+    }
+
+    /// Centered modal dialog for editing constraint colors and the Piece × Result placement matrix.
+    fn show_color_rules_modal(&mut self, ctx: &egui::Context) {
+        if !self.show_color_rules_dialog {
+            return;
+        }
+        const DEFAULT_SWATCHES: [ConstraintColor; 8] = [
+            ConstraintColor::new(225, 48, 68),
+            ConstraintColor::new(72, 76, 86),
+            ConstraintColor::new(42, 132, 224),
+            ConstraintColor::new(46, 168, 92),
+            ConstraintColor::new(232, 184, 36),
+            ConstraintColor::new(158, 86, 212),
+            ConstraintColor::new(235, 128, 42),
+            ConstraintColor::new(56, 182, 192),
+        ];
+
+        let editable = !self.solver_runner.as_ref().is_some_and(|r| r.is_running());
+        let mut open = self.show_color_rules_dialog;
+        let mut close_clicked = false;
+
+        egui::Window::new("Color Constraints")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_min_width(320.0);
+                ui.set_max_width(480.0);
+
+                ui.label(
+                    "Restrict which piece voxel colors may occupy which result voxel colors. Uncolored (Any) voxels are always allowed everywhere.",
+                );
+                ui.add_space(6.0);
+
+                // Palette section
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Palette").strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let can_add = editable && self.puzzle.color_palette.len() < 64;
+                        if ui
+                            .add_enabled(can_add, egui::Button::new("+ Add color"))
+                            .on_hover_text("Add a new constraint color (enabled for same-color matching by default)")
+                            .clicked()
+                        {
+                            self.push_snapshot(self.capture_snapshot());
+                            let next_c = DEFAULT_SWATCHES
+                                [self.puzzle.color_palette.len() % DEFAULT_SWATCHES.len()];
+                            let id = self.puzzle.add_constraint_color(next_c);
+                            if id > 0 {
+                                self.active_constraint_color = id;
+                                self.render_options.material = MaterialMode::RestrictionColors;
+                            }
+                        }
+                    });
+                });
+
+                if self.puzzle.color_palette.is_empty() {
+                    ui.add_space(4.0);
+                    ui.weak("No constraint colors defined yet. Click '+ Add color' to start.");
+                } else {
+                    ui.add_space(4.0);
+                    let mut remove_idx: Option<u8> = None;
+                    egui::ScrollArea::vertical()
+                        .id_salt("color_palette_scroll")
+                        .max_height(150.0)
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                                let n = self.puzzle.color_palette.len();
+                                for idx in 0..n {
+                                    let c_id = (idx + 1) as u8;
+                                    ui.group(|ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                            ui.label(RichText::new(format!("#{c_id}")).strong());
+                                            let cc = self.puzzle.color_palette[idx];
+                                            let mut srgb = [cc.r, cc.g, cc.b];
+                                            ui.add_enabled_ui(editable, |ui| {
+                                                if ui.color_edit_button_srgb(&mut srgb).changed() {
+                                                    self.puzzle.color_palette[idx] =
+                                                        ConstraintColor::new(
+                                                            srgb[0], srgb[1], srgb[2],
+                                                        );
+                                                }
+                                            });
+                                            if editable
+                                                && ui
+                                                    .small_button("×")
+                                                    .on_hover_text(format!("Remove color #{c_id}"))
+                                                    .clicked()
+                                            {
+                                                remove_idx = Some(c_id);
+                                            }
+                                        });
+                                    });
+                                }
+                            });
+                        });
+                    if let Some(rm) = remove_idx {
+                        self.push_snapshot(self.capture_snapshot());
+                        self.puzzle.remove_constraint_color(rm);
+                        if self.active_constraint_color == rm {
+                            self.active_constraint_color = 0;
+                        } else if self.active_constraint_color > rm {
+                            self.active_constraint_color -= 1;
+                        }
+                    }
+                }
+
+                // Piece × Result compatibility matrix
+                let n = self.puzzle.color_palette.len();
+                if n > 0 {
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Allowed Placements (Piece → Result)").strong());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if editable {
+                                if ui
+                                    .small_button("Allow all")
+                                    .on_hover_text("Allow every piece color on every result color")
+                                    .clicked()
+                                {
+                                    self.push_snapshot(self.capture_snapshot());
+                                    self.puzzle.color_rules.clear();
+                                    for p in 1..=(n as u8) {
+                                        for r in 1..=(n as u8) {
+                                            self.puzzle.set_color_rule(p, r, true);
+                                        }
+                                    }
+                                }
+                                if ui
+                                    .small_button("Match same")
+                                    .on_hover_text("Allow each piece color only on the matching result color")
+                                    .clicked()
+                                {
+                                    self.push_snapshot(self.capture_snapshot());
+                                    self.puzzle.color_rules.clear();
+                                    for c in 1..=(n as u8) {
+                                        self.puzzle.set_color_rule(c, c, true);
+                                    }
+                                }
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+
+                    egui::ScrollArea::both()
+                        .id_salt("color_rules_matrix_scroll")
+                        .max_height(200.0)
+                        .show(ui, |ui| {
+                            egui::Grid::new("color_rules_matrix")
+                                .spacing([8.0, 4.0])
+                                .show(ui, |ui| {
+                                    ui.weak("Piece \\ Result");
+                                    for r_idx in 0..n {
+                                        let rc = self.puzzle.color_palette[r_idx];
+                                        let col = Color32::from_rgb(rc.r, rc.g, rc.b);
+                                        let (rect, _) = ui.allocate_exact_size(
+                                            Vec2::new(22.0, 18.0),
+                                            Sense::hover(),
+                                        );
+                                        ui.painter().rect_filled(rect, 3.0, col);
+                                        ui.painter().text(
+                                            rect.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            format!("{}", r_idx + 1),
+                                            egui::FontId::proportional(10.5),
+                                            contrast_text(col),
+                                        );
+                                    }
+                                    ui.end_row();
+
+                                    for p_idx in 0..n {
+                                        let p_id = (p_idx + 1) as u8;
+                                        let pc = self.puzzle.color_palette[p_idx];
+                                        let col = Color32::from_rgb(pc.r, pc.g, pc.b);
+                                        ui.horizontal(|ui| {
+                                            let (rect, _) = ui.allocate_exact_size(
+                                                Vec2::new(22.0, 18.0),
+                                                Sense::hover(),
+                                            );
+                                            ui.painter().rect_filled(rect, 3.0, col);
+                                            ui.painter().text(
+                                                rect.center(),
+                                                egui::Align2::CENTER_CENTER,
+                                                format!("{p_id}"),
+                                                egui::FontId::proportional(10.5),
+                                                contrast_text(col),
+                                            );
+                                        });
+                                        for r_idx in 0..n {
+                                            let r_id = (r_idx + 1) as u8;
+                                            let mut allowed =
+                                                self.puzzle.color_allowed(p_id, r_id);
+                                            ui.add_enabled_ui(editable, |ui| {
+                                                if ui
+                                                    .checkbox(&mut allowed, "")
+                                                    .on_hover_text(format!(
+                                                        "Allow Piece color #{p_id} in Result color #{r_id}"
+                                                    ))
+                                                    .changed()
+                                                {
+                                                    self.push_snapshot(self.capture_snapshot());
+                                                    self.puzzle.set_color_rule(
+                                                        p_id, r_id, allowed,
+                                                    );
+                                                }
+                                            });
+                                        }
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                }
+
+                ui.add_space(8.0);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if editable && !self.puzzle.color_palette.is_empty() {
+                        if ui
+                            .button("Clear all")
+                            .on_hover_text("Remove all constraint colors and rules from this puzzle")
+                            .clicked()
+                        {
+                            self.push_snapshot(self.capture_snapshot());
+                            self.puzzle.clear_color_constraints();
+                            self.active_constraint_color = 0;
+                            if self.render_options.material == MaterialMode::RestrictionColors {
+                                self.render_options.material = MaterialMode::SolidColors;
+                            }
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new("Close").color(Color32::WHITE))
+                                    .fill(Color32::from_rgb(24, 108, 152)),
+                            )
+                            .on_hover_text("Close Color Constraints dialog")
+                            .clicked()
+                        {
+                            close_clicked = true;
+                        }
+                    });
+                });
+            });
+
+        if close_clicked {
+            open = false;
+        }
+        self.show_color_rules_dialog = open;
     }
 
     fn show_solutions_panel(&mut self, ui: &mut egui::Ui) {
@@ -6957,9 +7537,10 @@ impl PuzzleSolverApp {
             .default_open(true)
             .show(ui, |ui| {
                 let current_tex_name = match *material {
-                    MaterialMode::SolidColors => "Solid Colors",
+                    MaterialMode::SolidColors => "Piece Colors",
+                    MaterialMode::RestrictionColors => "Restriction Colors",
                     MaterialMode::WoodPerPiece => "Mixed Woods (per piece)",
-                    MaterialMode::Wood(i) => WOOD_TEXTURES.get(i).map_or("Solid Colors", |t| t.name),
+                    MaterialMode::Wood(i) => WOOD_TEXTURES.get(i).map_or("Piece Colors", |t| t.name),
                 };
                 ui.horizontal(|ui| {
                     info_icon(ui, INFO_VIEW_MATERIAL);
@@ -6974,7 +7555,12 @@ impl PuzzleSolverApp {
                         .width(ui.available_width())
                         .selected_text(current_tex_name)
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(material, MaterialMode::SolidColors, "Solid Colors");
+                            ui.selectable_value(material, MaterialMode::SolidColors, "Piece Colors");
+                            ui.selectable_value(
+                                material,
+                                MaterialMode::RestrictionColors,
+                                "Restriction Colors",
+                            );
                             ui.selectable_value(
                                 material,
                                 MaterialMode::WoodPerPiece,
@@ -6988,7 +7574,7 @@ impl PuzzleSolverApp {
                 });
 
                 ui.add_space(6.0);
-                if !matches!(*material, MaterialMode::SolidColors) {
+                if !material.is_solid() {
                     let tex_txt = format!("{}%", (*texture_amount * 100.0).round() as i32);
                     full_slider_info(
                         ui,
@@ -8927,6 +9513,8 @@ impl PuzzleSolverApp {
                 });
             self.show_log_window = open;
         }
+
+        self.show_color_rules_modal(ctx);
 
         if self.show_about_window {
             let mut open = self.show_about_window;

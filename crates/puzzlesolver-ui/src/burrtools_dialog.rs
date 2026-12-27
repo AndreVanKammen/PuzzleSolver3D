@@ -68,7 +68,7 @@ fn render_compatibility_report(ui: &mut egui::Ui, report: &ConversionReport, id_
             ui.add_space(6.0);
             if omitted.is_empty() {
                 ui.label(
-                    RichText::new("✓ All features supported — nothing omitted.")
+                    RichText::new("All features supported — nothing omitted.")
                         .strong()
                         .color(pal.success_text),
                 );

@@ -3,8 +3,8 @@
 Location: `crates/puzzlesolver-core/src/{types.rs, analysis.rs, solver.rs}`, driven asynchronously by `crates/puzzlesolver-ui/src/solver_runner.rs`.
 
 ## Architecture & Delphi 5 Mapping
-- `VoxelGrid` / `Int3D` (`types.rs`): replaces legacy fixed-size byte arrays. Linear X-fastest layout: `offset(x, y, z) = max.x * (max.y * z + y) + x`. `Puzzle.cage: VoxelGrid` stores an optional immovable cage (serialized as `CAGE` in `.puz`) in the same `result.max` frame.
-- `RotationOffsets` (`analysis.rs`): port of `TRotationOffsets`; stores sorted `u16` destination-stride voxel offsets, `rot_grid`, and precomputed `u32` `ray_masks: [Vec<u32>; 3]` (X/Y/Z axis lines, bit = coordinate `< 32`).
+- `VoxelGrid` / `Int3D` (`types.rs`): replaces legacy fixed-size byte arrays. Linear X-fastest layout: `offset(x, y, z) = max.x * (max.y * z + y) + x`. `Puzzle.cage: VoxelGrid` stores an optional immovable cage (serialized as `CAGE` in `.puz`) in the same `result.max` frame. Optional per-voxel color restrictions are stored in `Puzzle.color_palette: Vec<ConstraintColor>`, `color_rules: Vec<(u8, u8)>` (1-based `(piece_color, result_color)` pairs; `0` = uncolored/wildcard), `result_colors: VoxelGrid`, and `piece_colors: Vec<VoxelGrid>` (serialized as `COLORS`, `COLORRULES`, `RESULTCOLORS`, `PIECECOLORS` in `.puz`).
+- `RotationOffsets` (`analysis.rs`): port of `TRotationOffsets`; stores sorted `u16` destination-stride voxel offsets, optional parallel `voxel_colors: Vec<u8>` (empty when uncolored), `rot_grid`, and precomputed `u32` `ray_masks: [Vec<u32>; 3]` (X/Y/Z axis lines, bit = coordinate `< 32`).
 - `AnalyzedPiece` / `AnalysisResult` (`analysis.rs`): precomputes valid rotations/placements per piece, canonical identical-piece grouping (`canonical_index`, `group_count`), `sorted_indices`, `result_offsets`, `edge_offsets`, and `result_symmetry: [bool; 24]`.
 - `IncrementalSolver` (`solver.rs`): non-blocking, step-budgeted assembly solver (`step_budget(max_steps) -> StepStatus`).
   - `PieceBitInfo`: packed `u64`-word bitset representation (`TPieceBitInfo`).
@@ -21,6 +21,7 @@ Location: `crates/puzzlesolver-core/src/{types.rs, analysis.rs, solver.rs}`, dri
    - Scans legal grid translations against `result` and optional `placement_volumes` restriction (`puzzle.placement_volumes`).
    - Enforces required `Must contain` (`Puzzle.edge`) voxels (populates `edge_offsets`, defaulting to the outer shell when `!edge_edited`) and tracks `empty_room = result_blocks - piece_blocks`.
    - When `puzzle.has_cage()` is true, masks cage voxels out of `result_offsets` and `edge_offsets`, stores `cage_ro: Option<RotationOffsets>` on `AnalysisResult`, and restricts `result_symmetry` (Rule 4) to rotations that also preserve `puzzle.cage`.
+   - When `puzzle.has_color_constraints()` is true, carries per-voxel `voxel_colors` in `RotationOffsets` (so Rule 1 identical-piece grouping and Rule 2 rotation deduplication distinguish color patterns), pre-filters piece placements against `result_colors` + `color_rules` (with color `0` acting as an unrestricted wildcard on either side), restricts Rule 4 `result_symmetry` to exact `result_colors`-preserving rotations, and restricts `SolutionCollector` deduplication via `with_constraints` to symmetries preserving both `cage` and `result_colors`.
    - Groups identical pieces and sorts by ascending placement count (most-constrained first).
 2. **Assembly Search (`IncrementalSolver`):**
    - Iterative DFS backtracking over packed `u64` bitboards (`PieceBitInfo.bits`).

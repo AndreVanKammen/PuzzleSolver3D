@@ -1318,6 +1318,7 @@ impl IncrementalGenerator {
             edge_offsets: Vec::new(),
             empty_room: 0,
             cage_ro,
+            result_colors: None,
             pieces: pieces_shell,
             sorted_indices: (0..slot_count).collect(),
             result_symmetry: [false; 24],

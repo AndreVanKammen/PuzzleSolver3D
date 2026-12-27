@@ -256,6 +256,33 @@ impl SolutionCollector {
         self
     }
 
+    /// Restrict solution symmetry deduplication to octahedral symmetries that preserve both
+    /// `cage` (occupancy) and `result_colors` (exact color values).
+    pub fn with_constraints(
+        mut self,
+        cage: Option<&VoxelGrid>,
+        result_colors: Option<&VoxelGrid>,
+    ) -> Self {
+        self.cage_symmetries = match (cage, result_colors) {
+            (None, None) => None,
+            (Some(cg), None) => Some(compute_grid_octahedral_symmetries(cg)),
+            (None, Some(rc)) => Some(compute_color_grid_octahedral_symmetries(rc)),
+            (Some(cg), Some(rc)) => {
+                let cg_syms = compute_grid_octahedral_symmetries(cg);
+                let rc_syms = compute_color_grid_octahedral_symmetries(rc);
+                let mut both: Vec<(u8, bool)> = cg_syms
+                    .into_iter()
+                    .filter(|s| rc_syms.contains(s))
+                    .collect();
+                if both.is_empty() {
+                    both.push((0, false));
+                }
+                Some(both)
+            }
+        };
+        self
+    }
+
     pub fn set_max_saved(&mut self, max_saved: Option<usize>) {
         self.limits = max_saved.map(|n| SolutionLimits::new(n, 0));
     }
@@ -439,8 +466,10 @@ impl IncrementalSolver {
         }
 
         let initial_indices: Vec<usize> = (0..all_placements.len()).collect();
-        let collector = SolutionCollector::new(puzzle.options, piece_count, None)
-            .with_cage(analysis.cage_ro.as_ref().map(|ro| &ro.rot_grid));
+        let collector = SolutionCollector::new(puzzle.options, piece_count, None).with_constraints(
+            analysis.cage_ro.as_ref().map(|ro| &ro.rot_grid),
+            analysis.result_colors.as_ref(),
+        );
         let mut solver = Self {
             options: puzzle.options,
             piece_count,
@@ -895,6 +924,29 @@ impl IncrementalSolver {
 
         (grid, placements)
     }
+}
+
+/// Precompute all octahedral symmetries `(rot, mirrored)` (out of 48) that preserve exact voxel
+/// values (e.g. constraint colors) of `grid`.
+fn compute_color_grid_octahedral_symmetries(grid: &VoxelGrid) -> Vec<(u8, bool)> {
+    let mut syms = Vec::new();
+    for rot in 0..24u8 {
+        let rotated = grid.rotated(rot);
+        if rotated.max != grid.max {
+            continue;
+        }
+        if rotated.data == grid.data {
+            syms.push((rot, false));
+        }
+        let mirrored = rotated.mirrored(1);
+        if mirrored.data == grid.data {
+            syms.push((rot, true));
+        }
+    }
+    if syms.is_empty() {
+        syms.push((0, false));
+    }
+    syms
 }
 
 /// Precompute all octahedral symmetries `(rot, mirrored)` (out of 48) that map `grid` onto itself.
@@ -2734,6 +2786,7 @@ mod tests {
             result_offsets: Vec::new(),
             edge_offsets: Vec::new(),
             cage_ro: None,
+            result_colors: None,
             result_symmetry: [false; 24],
             result_max: max,
             empty_room: 0,
@@ -2834,6 +2887,7 @@ mod tests {
             result_offsets: Vec::new(),
             edge_offsets: Vec::new(),
             cage_ro: None,
+            result_colors: None,
             result_symmetry: [false; 24],
             result_max: max,
             empty_room: 0,
@@ -3036,6 +3090,7 @@ mod tests {
                     edge_offsets: Vec::new(),
                     empty_room: 0,
                     cage_ro: Some(RotationOffsets::new(cg, max, 0, 0)),
+                    result_colors: None,
                     pieces: analyzed,
                     sorted_indices: vec![0, 1, 2],
                     result_symmetry: [false; 24],
@@ -3128,6 +3183,7 @@ mod tests {
                     edge_offsets: Vec::new(),
                     empty_room: 0,
                     cage_ro: None,
+            result_colors: None,
                     pieces: analyzed,
                     sorted_indices: vec![0, 1, 2],
                     result_symmetry: [false; 24],
@@ -3187,6 +3243,7 @@ mod tests {
             edge_offsets: Vec::new(),
             empty_room: 0,
             cage_ro: None,
+            result_colors: None,
             pieces: analyzed,
             sorted_indices: vec![0, 1],
             result_symmetry: [false; 24],
@@ -3199,5 +3256,66 @@ mod tests {
         assert_eq!(shifts.len(), 3);
         assert_eq!(shifts[1].pieces, vec![2], "lighter piece #2 must exit first");
         assert_eq!(shifts[2].pieces, vec![1], "last piece #1 exits last");
+    }
+
+    #[test]
+    fn color_constraints_enforce_rules_preserve_asymmetry_and_allow_wildcards() {
+        // 2x1x1 result: x=0 is Red (1), x=1 is Blue (2).
+        let mut puz = Puzzle::new();
+        puz.result = VoxelGrid::new(Int3D::new(2, 1, 1));
+        puz.result.set(0, 0, 0, 1);
+        puz.result.set(1, 0, 0, 1);
+        puz.add_constraint_color(crate::types::ConstraintColor::new(220, 40, 40)); // 1 = Red
+        puz.add_constraint_color(crate::types::ConstraintColor::new(40, 90, 220)); // 2 = Blue
+        puz.result_colors = VoxelGrid::new(Int3D::new(2, 1, 1));
+        puz.result_colors.set(0, 0, 0, 1);
+        puz.result_colors.set(1, 0, 0, 2);
+
+        // Two 1x1x1 pieces: piece 1 is Red (1), piece 2 is Uncolored wildcard (0).
+        let mut p1 = VoxelGrid::new(Int3D::new(1, 1, 1));
+        p1.set(0, 0, 0, 1);
+        let mut p2 = VoxelGrid::new(Int3D::new(1, 1, 1));
+        p2.set(0, 0, 0, 2);
+        puz.pieces = vec![p1, p2];
+
+        let mut pc1 = VoxelGrid::new(Int3D::new(1, 1, 1));
+        pc1.set(0, 0, 0, 1); // Red
+        puz.piece_colors = vec![pc1, VoxelGrid::default()];
+
+        let report = solve_puzzle(&puz).expect("solve colored 2-voxel puzzle");
+        assert_eq!(report.solutions.len(), 1);
+        let sol = &report.solutions[0];
+        assert_eq!(sol.grid.get(0, 0, 0), 1, "Red piece must land on Red result voxel");
+        assert_eq!(sol.grid.get(1, 0, 0), 2, "Uncolored wildcard piece lands on Blue voxel");
+
+        // Now restrict piece 2 to Red (1) as well -> impossible since result has a Blue voxel!
+        let mut pc2 = VoxelGrid::new(Int3D::new(1, 1, 1));
+        pc2.set(0, 0, 0, 1);
+        puz.piece_colors[1] = pc2;
+        assert!(
+            solve_puzzle(&puz).is_err() || solve_puzzle(&puz).unwrap().solutions.is_empty(),
+            "two Red pieces must not fit into a Red+Blue result"
+        );
+
+        // Now test apply_result_colors_from_solution:
+        // Reset piece colors, solve unconstrained -> 1 solution where piece 1 is at x=0 or x=1.
+        // Paint result_colors (x=0 -> Red, x=1 -> Blue) and project onto pieces from that solution,
+        // then re-solve and verify the exact same solution remains valid!
+        let mut puz2 = Puzzle::new();
+        puz2.result = VoxelGrid::new(Int3D::new(2, 1, 1));
+        puz2.result.set(0, 0, 0, 1);
+        puz2.result.set(1, 0, 0, 1);
+        puz2.pieces = puz.pieces.clone();
+        let unconstrained = solve_puzzle(&puz2).expect("unconstrained solve");
+        puz2.solutions = unconstrained.solutions;
+        puz2.add_constraint_color(crate::types::ConstraintColor::new(220, 40, 40));
+        puz2.add_constraint_color(crate::types::ConstraintColor::new(40, 90, 220));
+        puz2.result_colors = VoxelGrid::new(Int3D::new(2, 1, 1));
+        puz2.result_colors.set(0, 0, 0, 1);
+        puz2.result_colors.set(1, 0, 0, 2);
+        assert_eq!(puz2.apply_result_colors_from_solution(0), 2);
+        let rescanned = solve_puzzle(&puz2).expect("rescan after applying solution colors");
+        assert_eq!(rescanned.solutions.len(), 1);
+        assert_eq!(rescanned.solutions[0].grid, puz2.solutions[0].grid);
     }
 }

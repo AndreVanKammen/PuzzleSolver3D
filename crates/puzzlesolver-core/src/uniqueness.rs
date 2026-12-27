@@ -356,6 +356,7 @@ fn disassemble_assembled_grid(
         result_offsets: Vec::new(),
         edge_offsets: Vec::new(),
         cage_ro: cage_ro.cloned(),
+        result_colors: None,
         result_symmetry: [false; 24],
         result_max: max,
         empty_room: 0,

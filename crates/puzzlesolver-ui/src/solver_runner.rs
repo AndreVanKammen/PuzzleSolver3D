@@ -211,7 +211,10 @@ impl SolverRunner {
                     piece_count,
                     Some(limits),
                 )
-                .with_cage(analysis_shared.cage_ro.as_ref().map(|ro| &ro.rot_grid));
+                .with_constraints(
+                    analysis_shared.cage_ro.as_ref().map(|ro| &ro.rot_grid),
+                    analysis_shared.result_colors.as_ref(),
+                );
                 let mut agg_move_check: u64 = 0;
                 let mut agg_moved: u64 = 0;
                 let mut in_flight: usize = 0;

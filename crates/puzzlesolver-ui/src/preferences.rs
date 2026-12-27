@@ -925,6 +925,7 @@ fn parse_bool(s: &str) -> Option<bool> {
 fn format_material(mode: MaterialMode) -> String {
     match mode {
         MaterialMode::SolidColors => "solid".to_string(),
+        MaterialMode::RestrictionColors => "restriction".to_string(),
         MaterialMode::WoodPerPiece => "mixed_wood".to_string(),
         MaterialMode::Wood(idx) => {
             if let Some(tex) = WOOD_TEXTURES.get(idx) {
@@ -939,6 +940,9 @@ fn format_material(mode: MaterialMode) -> String {
 fn parse_material(s: &str) -> Option<MaterialMode> {
     if s.eq_ignore_ascii_case("solid") {
         return Some(MaterialMode::SolidColors);
+    }
+    if s.eq_ignore_ascii_case("restriction") {
+        return Some(MaterialMode::RestrictionColors);
     }
     if s.eq_ignore_ascii_case("mixed_wood") {
         return Some(MaterialMode::WoodPerPiece);

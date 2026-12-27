@@ -1,8 +1,21 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
-use puzzlesolver_core::{Int3D, VoxelGrid, MAX_DIM};
+use puzzlesolver_core::{ConstraintColor, Int3D, VoxelGrid, MAX_DIM};
 
 use crate::icons::{glyph_button, info_icon, is_mobile_ui, toggle_button, AppIcons};
 use crate::palette::{darken_color, piece_color};
+
+/// Optional per-voxel constraint color context passed into the 2D voxel editor.
+pub struct ColorPaintContext<'a> {
+    pub colors: &'a mut VoxelGrid,
+    pub palette: &'a [ConstraintColor],
+    /// `0` = uncolored / neutral, `1..=palette.len()` = 1-based constraint color to paint.
+    pub paint_color: u8,
+    /// When `true`, render voxels using their constraint color (falling back to piece/result color for `0`).
+    pub show_constraint_colors: bool,
+    /// When `true`, allow painting/clearing constraint colors on existing occupied voxels even when
+    /// geometry editing is locked (e.g. while solutions exist).
+    pub color_only: bool,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DrawMode {
@@ -24,6 +37,8 @@ pub struct EditorState {
     pub show_ghost: bool,
     /// Pre-edit grid captured on the first mutation of a stroke or discrete action.
     pending_undo_grid: Option<VoxelGrid>,
+    /// Pre-edit constraint color grid captured alongside `pending_undo_grid`.
+    pending_undo_colors: Option<VoxelGrid>,
     stroke_undo_pushed: bool,
     resize_undo_pushed: bool,
     /// Voxels previewed in the 3D viewport when hovering over the 2D editor grid.
@@ -48,6 +63,7 @@ impl Default for EditorState {
             checkered: true,
             show_ghost: true,
             pending_undo_grid: None,
+            pending_undo_colors: None,
             stroke_undo_pushed: false,
             resize_undo_pushed: false,
             hovered_cells: Vec::new(),
@@ -62,8 +78,13 @@ impl EditorState {
         self.pending_undo_grid.take()
     }
 
+    pub fn take_pending_undo_colors(&mut self) -> Option<VoxelGrid> {
+        self.pending_undo_colors.take()
+    }
+
     pub fn reset_stroke_state(&mut self) {
         self.pending_undo_grid = None;
+        self.pending_undo_colors = None;
         self.stroke_undo_pushed = false;
         self.resize_undo_pushed = false;
     }
@@ -86,17 +107,22 @@ impl EditorState {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_paint(
         &self,
         grid: &mut VoxelGrid,
+        mut colors: Option<&mut VoxelGrid>,
         x: i16,
         y: i16,
         z: i16,
         val: u8,
+        paint_color: u8,
+        color_only: bool,
         mask: Option<&VoxelGrid>,
     ) -> bool {
         let mut changed = false;
         let max = grid.max;
+        let target_c = if val == 0 { 0 } else { paint_color };
 
         let mut stamp = |gx: i16, gy: i16, gz: i16| {
             let xs = if self.sym_x { [gx, max.x - 1 - gx] } else { [gx, gx] };
@@ -105,12 +131,28 @@ impl EditorState {
             for &px in &xs {
                 for &py in &ys {
                     for &pz in &zs {
-                        if grid.in_bounds(px, py, pz)
-                            && !Self::is_masked_out(mask, px, py, pz)
-                            && grid.get(px, py, pz) != val
-                        {
-                            grid.set(px, py, pz, val);
-                            changed = true;
+                        if grid.in_bounds(px, py, pz) && !Self::is_masked_out(mask, px, py, pz) {
+                            if color_only {
+                                if grid.get(px, py, pz) != 0 {
+                                    if let Some(ref mut cg) = colors {
+                                        if cg.in_bounds(px, py, pz) && cg.get(px, py, pz) != target_c {
+                                            cg.set(px, py, pz, target_c);
+                                            changed = true;
+                                        }
+                                    }
+                                }
+                            } else {
+                                if grid.get(px, py, pz) != val {
+                                    grid.set(px, py, pz, val);
+                                    changed = true;
+                                }
+                                if let Some(ref mut cg) = colors {
+                                    if cg.in_bounds(px, py, pz) && cg.get(px, py, pz) != target_c {
+                                        cg.set(px, py, pz, target_c);
+                                        changed = true;
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -250,6 +292,34 @@ impl EditorState {
         mask: Option<&VoxelGrid>,
         hint_overlay: Option<(&VoxelGrid, Color32)>,
     ) -> bool {
+        self.show_with_options(
+            ui,
+            icons,
+            grid,
+            draw_color,
+            editable,
+            allow_resize,
+            mask,
+            hint_overlay,
+            None,
+        )
+    }
+
+    /// Render the interactive 2D Z-layer voxel editor with optional background reference grid
+    /// and optional per-voxel constraint color painting/rendering.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_with_options(
+        &mut self,
+        ui: &mut egui::Ui,
+        icons: &AppIcons,
+        grid: &mut VoxelGrid,
+        draw_color: u8,
+        editable: bool,
+        allow_resize: bool,
+        mask: Option<&VoxelGrid>,
+        hint_overlay: Option<(&VoxelGrid, Color32)>,
+        mut color_ctx: Option<ColorPaintContext<'_>>,
+    ) -> bool {
         let mut modified = false;
         self.hovered_cells.clear();
         self.hovered_layer = None;
@@ -257,6 +327,11 @@ impl EditorState {
 
         if grid.max.x <= 0 || grid.max.y <= 0 || grid.max.z <= 0 {
             *grid = VoxelGrid::new(Int3D::new(6, 6, 6));
+        }
+        if let Some(ref mut ctx) = color_ctx {
+            if ctx.colors.max != grid.max {
+                *ctx.colors = ctx.colors.resized(grid.max);
+            }
         }
 
         if self.z_layer < 0 {
@@ -399,7 +474,9 @@ impl EditorState {
         }
 
         // Paint / erase handling.
-        if editable {
+        let color_only = !editable && color_ctx.as_ref().is_some_and(|c| c.color_only);
+        let paint_allowed = editable || color_only;
+        if paint_allowed {
             let primary_down = response.is_pointer_button_down_on()
                 && ui.input(|i| i.pointer.primary_down());
             let secondary_down = response.is_pointer_button_down_on()
@@ -425,9 +502,16 @@ impl EditorState {
                         draw_color
                     };
                     let pre = (!self.stroke_undo_pushed).then(|| grid.clone());
-                    if self.apply_paint(grid, cx, cy, cz, val, mask) {
+                    let pre_colors = (!self.stroke_undo_pushed)
+                        .then(|| color_ctx.as_ref().map(|c| c.colors.clone()))
+                        .flatten();
+                    let paint_c = color_ctx.as_ref().map(|c| c.paint_color).unwrap_or(0);
+                    let colors_mut = color_ctx.as_mut().map(|c| &mut *c.colors);
+                    if self.apply_paint(grid, colors_mut, cx, cy, cz, val, paint_c, color_only, mask)
+                    {
                         if let Some(old) = pre {
                             self.pending_undo_grid = Some(old);
+                            self.pending_undo_colors = pre_colors;
                             self.stroke_undo_pushed = true;
                         }
                         modified = true;
@@ -439,6 +523,18 @@ impl EditorState {
         }
 
         // Draw cells.
+        let resolve_cell_color = |v: u8, x: i16, y: i16, z: i16| -> Color32 {
+            if let Some(ref ctx) = color_ctx {
+                if ctx.show_constraint_colors {
+                    let ci = ctx.colors.get(x, y, z);
+                    if ci > 0 && (ci as usize) <= ctx.palette.len() {
+                        let cc = ctx.palette[(ci - 1) as usize];
+                        return Color32::from_rgb(cc.r, cc.g, cc.b);
+                    }
+                }
+            }
+            piece_color(v)
+        };
         for y in 0..grid.max.y {
             for x in 0..grid.max.x {
                 let rect = Rect::from_min_size(
@@ -454,7 +550,7 @@ impl EditorState {
                 let fill = if masked_out {
                     pal.editor_masked_cell
                 } else if v != 0 {
-                    let base = piece_color(v);
+                    let base = resolve_cell_color(v, x, y, self.z_layer);
                     if self.checkered && ((self.z_layer + x + y) & 1) == 1 {
                         darken_color(base, 2)
                     } else {
@@ -466,16 +562,18 @@ impl EditorState {
                     let v1 = grid.get(x, y, self.z_layer + 1);
                     let v2 = grid.get(x, y, self.z_layer + 2);
                     if v1 != 0 {
+                        let c1 = resolve_cell_color(v1, x, y, self.z_layer + 1);
                         if dark_mode {
-                            darken_color(piece_color(v1), 11)
+                            darken_color(c1, 11)
                         } else {
-                            crate::theme::blend_color(pal.editor_empty_cell, piece_color(v1), 0.30)
+                            crate::theme::blend_color(pal.editor_empty_cell, c1, 0.30)
                         }
                     } else if v2 != 0 {
+                        let c2 = resolve_cell_color(v2, x, y, self.z_layer + 2);
                         if dark_mode {
-                            darken_color(piece_color(v2), 18)
+                            darken_color(c2, 18)
                         } else {
-                            crate::theme::blend_color(pal.editor_empty_cell, piece_color(v2), 0.16)
+                            crate::theme::blend_color(pal.editor_empty_cell, c2, 0.16)
                         }
                     } else {
                         pal.editor_empty_cell
@@ -508,7 +606,7 @@ impl EditorState {
                     StrokeKind::Inside,
                 );
 
-                if editable && !masked_out {
+                if paint_allowed && !masked_out {
                     if let Some((hx, hy, hz)) = hovered_cell {
                         if !Self::is_masked_out(mask, hx, hy, hz)
                             && self.is_highlighted(grid.max, hx, hy, hz, x, y, self.z_layer)
@@ -614,8 +712,15 @@ impl EditorState {
                                 .clicked()
                             {
                                 let before = grid.clone();
-                                if grid.trim() {
+                                let before_c = color_ctx.as_ref().map(|c| c.colors.clone());
+                                let trimmed = if let Some(ref mut ctx) = color_ctx {
+                                    grid.trim_with_colors(ctx.colors)
+                                } else {
+                                    grid.trim()
+                                };
+                                if trimmed {
                                     self.pending_undo_grid = Some(before);
+                                    self.pending_undo_colors = before_c;
                                     self.z_layer = self.z_layer.min(grid.max.z - 1);
                                     sx = grid.max.x;
                                     sy = grid.max.y;
@@ -629,9 +734,14 @@ impl EditorState {
                     if changed {
                         if !self.resize_undo_pushed {
                             self.pending_undo_grid = Some(grid.clone());
+                            self.pending_undo_colors = color_ctx.as_ref().map(|c| c.colors.clone());
                             self.resize_undo_pushed = true;
                         }
-                        *grid = grid.resized(Int3D::new(sx, sy, sz));
+                        let new_max = Int3D::new(sx, sy, sz);
+                        *grid = grid.resized(new_max);
+                        if let Some(ref mut ctx) = color_ctx {
+                            *ctx.colors = ctx.colors.resized(new_max);
+                        }
                         self.z_layer = self.z_layer.min(sz - 1);
                         modified = true;
                     }
@@ -1009,32 +1119,53 @@ impl EditorState {
 
         if let Some((dx, dy, dz)) = move_delta {
             let before = grid.clone();
+            let before_c = color_ctx.as_ref().map(|c| c.colors.clone());
             let mut next = grid.moved(dx, dy, dz);
             Self::apply_mask(&mut next, mask);
             if next != before {
                 self.pending_undo_grid = Some(before);
+                self.pending_undo_colors = before_c;
                 *grid = next;
+                if let Some(ref mut ctx) = color_ctx {
+                    let mut nc = ctx.colors.moved(dx, dy, dz);
+                    Self::apply_mask(&mut nc, mask);
+                    *ctx.colors = nc;
+                }
                 modified = true;
             }
         }
         if let Some(r) = rot_idx {
             let before = grid.clone();
+            let before_c = color_ctx.as_ref().map(|c| c.colors.clone());
             let mut next = grid.rotated(r);
             Self::apply_mask(&mut next, mask);
             if next != before {
                 self.pending_undo_grid = Some(before);
+                self.pending_undo_colors = before_c;
                 *grid = next;
+                if let Some(ref mut ctx) = color_ctx {
+                    let mut nc = ctx.colors.rotated(r);
+                    Self::apply_mask(&mut nc, mask);
+                    *ctx.colors = nc;
+                }
                 self.z_layer = self.z_layer.min(grid.max.z - 1);
                 modified = true;
             }
         }
         if let Some(axis) = mirror_axis {
             let before = grid.clone();
+            let before_c = color_ctx.as_ref().map(|c| c.colors.clone());
             let mut next = grid.mirrored(axis);
             Self::apply_mask(&mut next, mask);
             if next != before {
                 self.pending_undo_grid = Some(before);
+                self.pending_undo_colors = before_c;
                 *grid = next;
+                if let Some(ref mut ctx) = color_ctx {
+                    let mut nc = ctx.colors.mirrored(axis);
+                    Self::apply_mask(&mut nc, mask);
+                    *ctx.colors = nc;
+                }
                 modified = true;
             }
         }

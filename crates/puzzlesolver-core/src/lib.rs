@@ -27,8 +27,8 @@ pub use solver::{
 pub use types::{
     count_unique_rotations, disassembly_level, disassembly_level_of_shifts,
     disassembly_stage_levels, do_rot, is_duplicate_solution, is_separation_shift, offset_for_max,
-    same_object_up_to_relabeling, xyz_from_offset, DisassemblyDiagnostics, DisassemblyLevel,
-    Int3D, PiecePlacement, Puzzle,
+    same_object_up_to_relabeling, xyz_from_offset, ConstraintColor, DisassemblyDiagnostics,
+    DisassemblyLevel, Int3D, PiecePlacement, Puzzle,
     PuzzleSolution, PuzzleStats, SavedCameraClip, SavedCameraPose, SavedMovieData,
     SavedOverlayClip, SavedStepClip, SavedViewportKey, SavedVisibilityKey,
     ShiftEntry, SolveOptions, UniquenessReport,

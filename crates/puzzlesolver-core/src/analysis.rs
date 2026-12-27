@@ -52,6 +52,8 @@ impl std::error::Error for AnalysisError {}
 pub struct RotationOffsets {
     pub max: Int3D,
     pub offsets: Vec<u16>,
+    /// Optional per-voxel 1-based constraint colors aligned with `offsets` (empty if uncolored).
+    pub voxel_colors: Vec<u8>,
     pub rot_grid: VoxelGrid,
     /// `ray_masks[0]`: X-axis lines indexed by `z * max.y + y` (bit `x`).
     /// `ray_masks[1]`: Y-axis lines indexed by `z * max.x + x` (bit `y`).
@@ -63,13 +65,26 @@ impl RotationOffsets {
     /// Creates a `RotationOffsets` for all voxels where `voxel != scan_value`, matching
     /// `TRotationOffsets.Create`.
     pub fn new(obj: &VoxelGrid, dest_max: Int3D, scan_value: u8, rot: u8) -> Self {
+        Self::new_with_colors(obj, None, dest_max, scan_value, rot)
+    }
+
+    /// Creates a `RotationOffsets` carrying optional per-voxel 1-based constraint colors.
+    pub fn new_with_colors(
+        obj: &VoxelGrid,
+        colors: Option<&VoxelGrid>,
+        dest_max: Int3D,
+        scan_value: u8,
+        rot: u8,
+    ) -> Self {
         let rot_grid = if rot == 0 {
             obj.clone()
         } else {
             obj.rotated(rot)
         };
+        let rot_colors = colors.map(|cg| if rot == 0 { cg.clone() } else { cg.rotated(rot) });
         let max = rot_grid.max;
-        let mut offsets = Vec::new();
+        let mut pairs: Vec<(u16, u8)> = Vec::new();
+        let mut any_color = false;
         let mut mask_x = vec![0u32; (max.y * max.z) as usize];
         let mut mask_y = vec![0u32; (max.x * max.z) as usize];
         let mut mask_z = vec![0u32; (max.x * max.y) as usize];
@@ -79,7 +94,14 @@ impl RotationOffsets {
                     let p = Int3D::new(x, y, z);
                     if rot_grid.data[offset_for_max(rot_grid.max, p)] != scan_value {
                         if x < dest_max.x && y < dest_max.y && z < dest_max.z {
-                            offsets.push(offset_for_max(dest_max, p) as u16);
+                            let c = rot_colors
+                                .as_ref()
+                                .map(|rc| rc.get(x, y, z))
+                                .unwrap_or(0);
+                            if c != 0 {
+                                any_color = true;
+                            }
+                            pairs.push((offset_for_max(dest_max, p) as u16, c));
                         }
                         if x < 32 {
                             mask_x[(z * max.y + y) as usize] |= 1u32 << x;
@@ -94,17 +116,24 @@ impl RotationOffsets {
                 }
             }
         }
-        offsets.sort_unstable();
+        pairs.sort_unstable_by_key(|&(off, _)| off);
+        let offsets: Vec<u16> = pairs.iter().map(|&(off, _)| off).collect();
+        let voxel_colors: Vec<u8> = if any_color {
+            pairs.iter().map(|&(_, c)| c).collect()
+        } else {
+            Vec::new()
+        };
         Self {
             max,
             offsets,
+            voxel_colors,
             rot_grid,
             ray_masks: [mask_x, mask_y, mask_z],
         }
     }
 
     pub fn check_equal(&self, other: &RotationOffsets) -> bool {
-        self.offsets == other.offsets
+        self.offsets == other.offsets && self.voxel_colors == other.voxel_colors
     }
 
     pub fn fits_in(&self, grid: &VoxelGrid, start_offset: usize) -> bool {
@@ -162,6 +191,8 @@ pub struct AnalysisResult {
     pub empty_room: usize,
     /// Optional immovable cage (`max == result_max`, anchored at `(0, 0, 0)`).
     pub cage_ro: Option<RotationOffsets>,
+    /// Optional aligned per-voxel 1-based constraint colors on the result volume (`max == result_max`).
+    pub result_colors: Option<VoxelGrid>,
     /// Indexed by 0-based original piece index (`0..piece_count`).
     pub pieces: Vec<AnalyzedPiece>,
     /// Piece indices (0-based into `pieces`) sorted as in `SortPieces` (ascending placement count,
@@ -310,6 +341,21 @@ fn analyze_puzzle_inner(
         .filter(|pv| pv.max == result_max && pv.count_nonzero() > 0)
         .collect();
 
+    // Optional color constraint lookup table (`piece_color * stride + result_color`).
+    let aligned_result_colors = puzzle.aligned_result_colors(result_max);
+    let color_stride = puzzle.color_palette.len() + 1;
+    let color_rule_table: Vec<bool> = if aligned_result_colors.is_some() {
+        let mut tbl = vec![false; color_stride * color_stride];
+        for &(pc, rc) in &puzzle.color_rules {
+            if (pc as usize) < color_stride && (rc as usize) < color_stride {
+                tbl[(pc as usize) * color_stride + (rc as usize)] = true;
+            }
+        }
+        tbl
+    } else {
+        Vec::new()
+    };
+
     let piece_count = puzzle.pieces.len();
     let mut analyzed: Vec<AnalyzedPiece> = Vec::with_capacity(piece_count);
     let mut total_blocks = 0usize;
@@ -319,6 +365,11 @@ fn analyze_puzzle_inner(
         if piece_grid.count_nonzero() == 0 {
             return Err(AnalysisError::EmptyPiece(cur + 1));
         }
+        let piece_color_grid = if aligned_result_colors.is_some() {
+            puzzle.aligned_piece_colors(cur)
+        } else {
+            None
+        };
 
         let cur_disasm_group = puzzle.piece_group(cur);
         let cur_weight = puzzle.piece_weight(cur);
@@ -329,7 +380,13 @@ fn analyze_puzzle_inner(
         let mut group_count = 0usize;
 
         for rot in 0..24u8 {
-            let ro = RotationOffsets::new(piece_grid, result_max, 0, rot);
+            let ro = RotationOffsets::new_with_colors(
+                piece_grid,
+                piece_color_grid.as_ref(),
+                result_max,
+                0,
+                rot,
+            );
             if rot == 0 {
                 // Rule 1: Identical-piece grouping against earlier canonical pieces.
                 for prev in 0..cur {
@@ -394,6 +451,26 @@ fn analyze_puzzle_inner(
                                     })
                                 {
                                     continue;
+                                }
+                                if let Some(ref rc_grid) = aligned_result_colors {
+                                    if !ro.voxel_colors.is_empty() {
+                                        let color_ok = ro
+                                            .offsets
+                                            .iter()
+                                            .zip(ro.voxel_colors.iter())
+                                            .all(|(&rel, &pc)| {
+                                                if pc == 0 {
+                                                    return true;
+                                                }
+                                                let rc = rc_grid.data[off + rel as usize];
+                                                rc == 0
+                                                    || color_rule_table
+                                                        [(pc as usize) * color_stride + (rc as usize)]
+                                            });
+                                        if !color_ok {
+                                            continue;
+                                        }
+                                    }
                                 }
                                 if placements.len() >= MAX_PLACEMENTS {
                                     return Err(AnalysisError::TooManyPlacements(cur + 1));
@@ -502,6 +579,15 @@ fn analyze_puzzle_inner(
             }
         }
     }
+    if let Some(ref rc_grid) = aligned_result_colors {
+        for rot in 1..24u8 {
+            if result_symmetry[rot as usize]
+                && !grid_values_invariant_under_rot(rc_grid, result_max, rot)
+            {
+                result_symmetry[rot as usize] = false;
+            }
+        }
+    }
 
     let mut sorted_indices: Vec<usize> = (0..piece_count).collect();
     sort_piece_indices(&analyzed, &mut sorted_indices);
@@ -536,6 +622,7 @@ fn analyze_puzzle_inner(
         edge_offsets,
         empty_room,
         cage_ro,
+        result_colors: aligned_result_colors,
         pieces: analyzed,
         sorted_indices,
         result_symmetry,
@@ -606,6 +693,28 @@ fn compute_result_symmetry(sym_grid: &VoxelGrid) -> [bool; 24] {
         rots.push(ro);
     }
     sym
+}
+
+/// Returns `true` when `grid` (of dimensions `result_max`) has identical voxel values under
+/// proper octahedral rotation `rot`.
+pub fn grid_values_invariant_under_rot(grid: &VoxelGrid, result_max: Int3D, rot: u8) -> bool {
+    let (_, rot_max) = crate::types::do_rot(rot, Int3D::ZERO, result_max);
+    if rot_max != result_max {
+        return false;
+    }
+    for z in 0..result_max.z {
+        for y in 0..result_max.y {
+            for x in 0..result_max.x {
+                let a = grid.get(x, y, z);
+                let (np, _) = crate::types::do_rot(rot, Int3D::new(x, y, z), result_max);
+                let b = grid.get(np.x, np.y, np.z);
+                if a != b {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 /// Returns `true` when `grid` (of dimensions `result_max`) maps identically onto itself under

@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use eframe::egui::{self, Sense, Vec2};
 use eframe::egui_glow;
 use eframe::glow::{self, HasContext};
-use puzzlesolver_core::{Int3D, VoxelGrid, MAX_PIECES};
+use puzzlesolver_core::{ConstraintColor, Int3D, VoxelGrid, MAX_PIECES};
 use three_d::{
     degrees, vec2, vec3, AmbientLight, Blend, Camera, ClearState, ColorMaterial, Context,
     CpuMaterial, CpuMesh, CpuTexture, Cull, DepthTest, DepthTexture2D, DirectionalLight,
@@ -19,11 +19,21 @@ use crate::samples::WOOD_TEXTURES;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaterialMode {
+    /// Solid untextured per-piece colors.
     SolidColors,
+    /// Solid untextured per-voxel restriction/constraint colors (falls back to piece colors if uncolored).
+    RestrictionColors,
     /// Single wood texture applied to all pieces (index into `WOOD_TEXTURES`).
     Wood(usize),
     /// Different wood texture assigned per piece (cycling through `WOOD_TEXTURES`).
     WoodPerPiece,
+}
+
+impl MaterialMode {
+    #[inline]
+    pub fn is_solid(self) -> bool {
+        matches!(self, Self::SolidColors | Self::RestrictionColors)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -106,6 +116,10 @@ pub struct RenderSceneData {
     pub light_background: bool,
     /// Optional custom RGB background color (`0.0..=1.0` per channel), overriding theme backdrop.
     pub custom_background: Option<[f32; 3]>,
+    /// Optional per-voxel 1-based constraint colors aligned with `grid` (overrides piece/result color).
+    pub voxel_colors: Option<VoxelGrid>,
+    /// Palette for 1-based color indices in `voxel_colors`.
+    pub color_palette: Vec<ConstraintColor>,
     pub options: VoxelRenderOptions,
 }
 
@@ -125,6 +139,8 @@ impl Default for RenderSceneData {
             piece_grid_alpha: 1.0,
             light_background: false,
             custom_background: None,
+            voxel_colors: None,
+            color_palette: Vec::new(),
             options: VoxelRenderOptions::default(),
         }
     }
@@ -292,6 +308,8 @@ struct PieceCacheKey {
     /// When assembled, include neighboring visible pieces in baked vertex AO for tight contact shadows.
     contact_ao: bool,
     contact_ao_visible: [bool; MAX_PIECES],
+    voxel_colors_data: Option<Vec<u8>>,
+    color_palette: Vec<ConstraintColor>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -917,7 +935,7 @@ impl ThreeDRenderer {
         self.key_light.intensity = 0.0;
         self.key_light_unshadowed.intensity = 2.05;
 
-        let is_wood = !matches!(scene.options.material, MaterialMode::SolidColors);
+        let is_wood = !scene.options.material.is_solid();
         let wood_tint_pct = (scene.options.wood_tint_amount.clamp(0.0, 1.0) * 100.0).round() as u8;
         let texture_pct = if is_wood {
             (scene.options.texture_amount.clamp(0.0, 1.0) * 100.0).round() as u8
@@ -1011,6 +1029,8 @@ impl ThreeDRenderer {
                 texture_pct,
                 contact_ao: false,
                 contact_ao_visible: [true; MAX_PIECES],
+                voxel_colors_data: None,
+                color_palette: Vec::new(),
             };
             let needs_rebuild = self.piece_grid_cache[idx]
                 .as_ref()
@@ -1024,6 +1044,8 @@ impl ThreeDRenderer {
                     is_wood,
                     false,
                     None,
+                    None,
+                    &[],
                 );
                 self.piece_grid_cache[idx] = Some(PieceMeshCache {
                     key: cache_key,
@@ -1049,7 +1071,7 @@ impl ThreeDRenderer {
                             None
                         } else {
                             match grid_opts.material {
-                                MaterialMode::SolidColors => None,
+                                MaterialMode::SolidColors | MaterialMode::RestrictionColors => None,
                                 MaterialMode::Wood(widx) => self.wood_textures.get(widx).cloned(),
                                 MaterialMode::WoodPerPiece => {
                                     if self.wood_textures.is_empty() {
@@ -1098,7 +1120,7 @@ impl ThreeDRenderer {
                             None
                         } else {
                             match grid_opts.material {
-                                MaterialMode::SolidColors => None,
+                                MaterialMode::SolidColors | MaterialMode::RestrictionColors => None,
                                 MaterialMode::Wood(widx) => self.wood_textures.get(widx).cloned(),
                                 MaterialMode::WoodPerPiece => {
                                     if self.wood_textures.is_empty() {
@@ -1197,7 +1219,7 @@ impl ThreeDRenderer {
             scene.grid.max
         };
 
-        let is_wood = !matches!(scene.options.material, MaterialMode::SolidColors);
+        let is_wood = !scene.options.material.is_solid();
         let wood_tint_pct = (scene.options.wood_tint_amount.clamp(0.0, 1.0) * 100.0).round() as u8;
         let texture_pct = if is_wood {
             (scene.options.texture_amount.clamp(0.0, 1.0) * 100.0).round() as u8
@@ -1230,6 +1252,10 @@ impl ThreeDRenderer {
         let checkered_pct = (scene.options.checkered_amount.clamp(0.0, 1.0) * 100.0).round() as u8;
         let global_opacity = scene.options.opacity.clamp(0.0, 1.0);
 
+        let active_voxel_colors = scene
+            .voxel_colors
+            .as_ref()
+            .filter(|vc| vc.max == scene.grid.max && !scene.color_palette.is_empty());
         let cache_key = PieceCacheKey {
             grid_max: scene.grid.max,
             center_max,
@@ -1245,6 +1271,12 @@ impl ThreeDRenderer {
             texture_pct,
             contact_ao,
             contact_ao_visible,
+            voxel_colors_data: active_voxel_colors.map(|vc| vc.data.clone()),
+            color_palette: if active_voxel_colors.is_some() {
+                scene.color_palette.clone()
+            } else {
+                Vec::new()
+            },
         };
 
         let needs_rebuild = self.cache.as_ref().is_none_or(|c| c.key != cache_key);
@@ -1257,6 +1289,8 @@ impl ThreeDRenderer {
                 is_wood,
                 contact_ao,
                 None,
+                active_voxel_colors,
+                &scene.color_palette,
             );
             self.cache = Some(PieceMeshCache {
                 key: cache_key.clone(),
@@ -1298,6 +1332,8 @@ impl ThreeDRenderer {
                         false,
                         false,
                         Some([CAGE_COLOR.r(), CAGE_COLOR.g(), CAGE_COLOR.b()]),
+                        None,
+                        &[],
                     );
                     if let Some(mesh) = built.pop() {
                         self.cage_cache = Some(CachedCageMesh {
@@ -1464,7 +1500,7 @@ impl ThreeDRenderer {
                 None
             } else {
                 match scene.options.material {
-                    MaterialMode::SolidColors => None,
+                    MaterialMode::SolidColors | MaterialMode::RestrictionColors => None,
                     MaterialMode::Wood(idx) => self.wood_textures.get(idx).cloned(),
                     MaterialMode::WoodPerPiece => {
                         if self.wood_textures.is_empty() {
@@ -1601,7 +1637,7 @@ impl ThreeDRenderer {
                 0
             };
             let material_tag = match scene.options.material {
-                MaterialMode::SolidColors => 0u8,
+                MaterialMode::SolidColors | MaterialMode::RestrictionColors => 0u8,
                 MaterialMode::WoodPerPiece => 1u8,
                 MaterialMode::Wood(idx) => 2u8.saturating_add(idx as u8),
             };
@@ -1634,7 +1670,7 @@ impl ThreeDRenderer {
                 .as_ref()
                 .is_none_or(|tc| tc.key != sort_key);
             if need_resort {
-                let use_atlas = !matches!(scene.options.material, MaterialMode::SolidColors)
+                let use_atlas = !scene.options.material.is_solid()
                     && self.wood_atlas.is_some();
                 let num_slots = self.wood_atlas_slots;
                 let tile_w = self.wood_atlas_tile_w;
@@ -1682,7 +1718,7 @@ impl ThreeDRenderer {
                     } else {
                         let cp = &cached_pieces[ci];
                         let s = match scene.options.material {
-                            MaterialMode::SolidColors => white_slot,
+                            MaterialMode::SolidColors | MaterialMode::RestrictionColors => white_slot,
                             MaterialMode::Wood(idx) => idx.min(white_slot.saturating_sub(1)),
                             MaterialMode::WoodPerPiece => {
                                 if white_slot == 0 {
@@ -1743,7 +1779,7 @@ impl ThreeDRenderer {
                         ..Default::default()
                     },
                 );
-                tmat.albedo_texture = if matches!(scene.options.material, MaterialMode::SolidColors) {
+                tmat.albedo_texture = if scene.options.material.is_solid() {
                     None
                 } else {
                     self.wood_atlas.clone()
@@ -2744,6 +2780,7 @@ fn thinned_corner_axis(
 /// voxels of the same piece are omitted so only true outer boundaries are chamfered and outlined.
 /// When `options.open_gap && options.piece_edges_only`, exposed piece faces are inset inward by `0.09`
 /// so every piece becomes uniformly thinner while staying watertight.
+#[allow(clippy::too_many_arguments)]
 fn build_all_piece_meshes(
     context: &Context,
     grid: &puzzlesolver_core::VoxelGrid,
@@ -2752,6 +2789,8 @@ fn build_all_piece_meshes(
     is_wood: bool,
     contact_ao: bool,
     override_rgb: Option<[u8; 3]>,
+    voxel_colors: Option<&VoxelGrid>,
+    color_palette: &[ConstraintColor],
 ) -> Vec<CachedPieceMeshes> {
     let half_x = (center_max.x as f32 - 1.0) * 0.5;
     let half_y = (center_max.y as f32 - 1.0) * 0.5;
@@ -2888,7 +2927,17 @@ fn build_all_piece_meshes(
             let wp = vec3(x as f32 - half_x, -(y as f32 - half_y), -(z as f32 - half_z));
             sum_wp += wp;
 
-            let mut rgb = base_rgb;
+            let mut rgb = if let Some(vc) = voxel_colors {
+                let ci = vc.get(x, y, z);
+                if ci > 0 && (ci as usize) <= color_palette.len() {
+                    let cc = color_palette[(ci - 1) as usize];
+                    [cc.r, cc.g, cc.b]
+                } else {
+                    base_rgb
+                }
+            } else {
+                base_rgb
+            };
             if is_wood {
                 // Blend wood tint smoothly from pure white (0.0 = no tint) to piece color (1.0 = full tint),
                 // then blend from solid piece color (texture_amount = 0.0) to wood-tinted color (1.0).

@@ -229,6 +229,64 @@ impl VoxelGrid {
         true
     }
 
+    /// Trim empty outer bounding planes of `self` and apply the exact same crop to `colors`
+    /// (if `colors` has the same dimensions as `self`). Returns `false` if `self` is empty.
+    pub fn trim_with_colors(&mut self, colors: &mut VoxelGrid) -> bool {
+        let mut found = false;
+        let mut min_p = self.max;
+        let mut max_p = Int3D::ZERO;
+
+        for x in 0..self.max.x {
+            for y in 0..self.max.y {
+                for z in 0..self.max.z {
+                    if self.get(x, y, z) != 0 {
+                        found = true;
+                        min_p.x = min_p.x.min(x);
+                        min_p.y = min_p.y.min(y);
+                        min_p.z = min_p.z.min(z);
+                        max_p.x = max_p.x.max(x);
+                        max_p.y = max_p.y.max(y);
+                        max_p.z = max_p.z.max(z);
+                    }
+                }
+            }
+        }
+
+        if !found {
+            return false;
+        }
+
+        let new_max = Int3D::new(
+            max_p.x - min_p.x + 1,
+            max_p.y - min_p.y + 1,
+            max_p.z - min_p.z + 1,
+        );
+        let mut trimmed = VoxelGrid::new(new_max);
+        let has_colors = colors.max == self.max && colors.count_nonzero() > 0;
+        let mut trimmed_colors = if has_colors {
+            VoxelGrid::new(new_max)
+        } else {
+            VoxelGrid::default()
+        };
+        for x in 0..new_max.x {
+            for y in 0..new_max.y {
+                for z in 0..new_max.z {
+                    let v = self.get(x + min_p.x, y + min_p.y, z + min_p.z);
+                    trimmed.set(x, y, z, v);
+                    if has_colors && v != 0 {
+                        let c = colors.get(x + min_p.x, y + min_p.y, z + min_p.z);
+                        trimmed_colors.set(x, y, z, c);
+                    }
+                }
+            }
+        }
+        *self = trimmed;
+        if has_colors {
+            *colors = trimmed_colors;
+        }
+        true
+    }
+
     /// Count 6-connected non-zero voxel components (`Count3DObjectFragments`).
     pub fn count_fragments(&self) -> usize {
         let mut visited = vec![false; self.data.len()];
@@ -987,6 +1045,20 @@ impl Default for PuzzleStats {
     }
 }
 
+/// An RGB constraint color (`1`-based index in `Puzzle::color_palette`; `0` = uncolored / neutral).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ConstraintColor {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+impl ConstraintColor {
+    pub const fn new(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Puzzle {
     pub pieces: Vec<VoxelGrid>,
@@ -996,6 +1068,16 @@ pub struct Puzzle {
     pub piece_groups: Vec<u16>,
     /// Optional piece weights per 0-based piece index (`1` = default; heavier pieces stay stationary during disassembly).
     pub piece_weights: Vec<u32>,
+    /// Optional constraint color palette (`1`-based indices in `result_colors` / `piece_colors`;
+    /// `0` = uncolored / neutral). Empty when no color restrictions are defined.
+    pub color_palette: Vec<ConstraintColor>,
+    /// Allowed `(piece_color, result_color)` pairs (both 1-based into `color_palette`).
+    /// Uncolored voxels (`0`) on either side are always allowed.
+    pub color_rules: Vec<(u8, u8)>,
+    /// Optional per-voxel 1-based constraint colors for `result` (aligned with `result.max`).
+    pub result_colors: VoxelGrid,
+    /// Optional per-voxel 1-based constraint colors per 0-based piece index (aligned with `pieces[i].max`).
+    pub piece_colors: Vec<VoxelGrid>,
     pub result: VoxelGrid,
     pub edge: VoxelGrid,
     pub edge_edited: bool,
@@ -1039,6 +1121,10 @@ impl Puzzle {
             piece_names: Vec::new(),
             piece_groups: Vec::new(),
             piece_weights: Vec::new(),
+            color_palette: Vec::new(),
+            color_rules: Vec::new(),
+            result_colors: VoxelGrid::default(),
+            piece_colors: Vec::new(),
             result: VoxelGrid::default(),
             edge: VoxelGrid::default(),
             edge_edited: false,
@@ -1116,6 +1202,249 @@ impl Puzzle {
         self.piece_names.truncate(len);
         self.piece_groups.truncate(len);
         self.piece_weights.truncate(len);
+        self.piece_colors.truncate(len);
+    }
+
+    /// Returns `true` when this puzzle defines at least one constraint color in its palette.
+    pub fn has_color_constraints(&self) -> bool {
+        !self.color_palette.is_empty()
+    }
+
+    /// Returns `true` when a piece voxel of color `piece_color` may occupy a result voxel of
+    /// color `result_color`. Color `0` (uncolored / neutral) on either side is always allowed.
+    pub fn color_allowed(&self, piece_color: u8, result_color: u8) -> bool {
+        piece_color == 0
+            || result_color == 0
+            || self.color_rules.contains(&(piece_color, result_color))
+    }
+
+    /// Enable or disable a 1-based `(piece_color, result_color)` compatibility rule.
+    pub fn set_color_rule(&mut self, piece_color: u8, result_color: u8, allowed: bool) {
+        if piece_color == 0 || result_color == 0 {
+            return;
+        }
+        let pair = (piece_color, result_color);
+        if allowed {
+            if !self.color_rules.contains(&pair) {
+                self.color_rules.push(pair);
+                self.color_rules.sort_unstable();
+            }
+        } else {
+            self.color_rules.retain(|&p| p != pair);
+        }
+    }
+
+    /// Append a new constraint color to the palette (up to 64 colors), enabling same-color
+    /// matching `(idx, idx)` by default. Returns the 1-based color index, or `0` if full.
+    pub fn add_constraint_color(&mut self, color: ConstraintColor) -> u8 {
+        if self.color_palette.len() >= 64 {
+            return 0;
+        }
+        self.color_palette.push(color);
+        let idx = self.color_palette.len() as u8;
+        self.set_color_rule(idx, idx, true);
+        idx
+    }
+
+    /// Remove a 1-based constraint color from the palette, clearing voxels of that color and
+    /// shifting higher color indices down by 1 across `result_colors`, `piece_colors`, and `color_rules`.
+    pub fn remove_constraint_color(&mut self, color_idx: u8) {
+        if color_idx == 0 || (color_idx as usize) > self.color_palette.len() {
+            return;
+        }
+        self.color_palette.remove((color_idx - 1) as usize);
+        let remap_grid = |g: &mut VoxelGrid| {
+            for v in &mut g.data {
+                if *v == color_idx {
+                    *v = 0;
+                } else if *v > color_idx {
+                    *v -= 1;
+                }
+            }
+        };
+        remap_grid(&mut self.result_colors);
+        for pc in &mut self.piece_colors {
+            remap_grid(pc);
+        }
+        let mut next_rules = Vec::with_capacity(self.color_rules.len());
+        for &(p, r) in &self.color_rules {
+            if p == color_idx || r == color_idx {
+                continue;
+            }
+            let np = if p > color_idx { p - 1 } else { p };
+            let nr = if r > color_idx { r - 1 } else { r };
+            if !next_rules.contains(&(np, nr)) {
+                next_rules.push((np, nr));
+            }
+        }
+        next_rules.sort_unstable();
+        self.color_rules = next_rules;
+        if self.color_palette.is_empty() {
+            self.clear_color_constraints();
+        }
+    }
+
+    /// Remove all constraint colors, rules, and per-voxel color grids.
+    pub fn clear_color_constraints(&mut self) {
+        self.color_palette.clear();
+        self.color_rules.clear();
+        self.result_colors = VoxelGrid::default();
+        self.piece_colors.clear();
+    }
+
+    /// Returns `self.result_colors` aligned to `target_max` (masked by effective non-cage result
+    /// occupancy and valid palette range), or `None` if no colored result voxels exist.
+    pub fn aligned_result_colors(&self, target_max: Int3D) -> Option<VoxelGrid> {
+        let max_c = self.color_palette.len() as u8;
+        if max_c == 0
+            || self.result_colors.max.x <= 0
+            || self.result_colors.max.y <= 0
+            || self.result_colors.max.z <= 0
+            || target_max.x <= 0
+            || target_max.y <= 0
+            || target_max.z <= 0
+        {
+            return None;
+        }
+        let mut g = if self.result_colors.max == target_max {
+            self.result_colors.clone()
+        } else {
+            self.result_colors.resized(target_max)
+        };
+        let eff_res = self.effective_result_without_cage();
+        let eff_aligned = if eff_res.max == target_max {
+            eff_res
+        } else {
+            eff_res.resized(target_max)
+        };
+        let mut any = false;
+        for (c, &r) in g.data.iter_mut().zip(eff_aligned.data.iter()) {
+            if r == 0 || *c > max_c {
+                *c = 0;
+            } else if *c != 0 {
+                any = true;
+            }
+        }
+        any.then_some(g)
+    }
+
+    /// Returns `self.piece_colors[idx]` aligned to `self.pieces[idx].max` (masked by piece
+    /// occupancy and valid palette range), or `None` if no colored voxels exist on this piece.
+    pub fn aligned_piece_colors(&self, idx: usize) -> Option<VoxelGrid> {
+        let max_c = self.color_palette.len() as u8;
+        let piece = self.pieces.get(idx)?;
+        let raw = self.piece_colors.get(idx)?;
+        if max_c == 0 || raw.max.x <= 0 || raw.max.y <= 0 || raw.max.z <= 0 {
+            return None;
+        }
+        let mut g = if raw.max == piece.max {
+            raw.clone()
+        } else {
+            raw.resized(piece.max)
+        };
+        let mut any = false;
+        for (c, &p) in g.data.iter_mut().zip(piece.data.iter()) {
+            if p == 0 || *c > max_c {
+                *c = 0;
+            } else if *c != 0 {
+                any = true;
+            }
+        }
+        any.then_some(g)
+    }
+
+    /// Ensures `self.result_colors` matches `self.result.max` and returns a mutable reference.
+    pub fn ensure_result_colors_mut(&mut self) -> &mut VoxelGrid {
+        let target = self.result.max;
+        if self.result_colors.max != target {
+            self.result_colors = self.result_colors.resized(target);
+        }
+        &mut self.result_colors
+    }
+
+    /// Ensures `self.piece_colors[idx]` exists and matches `self.pieces[idx].max`.
+    pub fn ensure_piece_colors_mut(&mut self, idx: usize) -> &mut VoxelGrid {
+        if self.piece_colors.len() <= idx {
+            self.piece_colors.resize(idx + 1, VoxelGrid::default());
+        }
+        let target = self.pieces.get(idx).map(|p| p.max).unwrap_or(Int3D::ZERO);
+        if self.piece_colors[idx].max != target {
+            self.piece_colors[idx] = self.piece_colors[idx].resized(target);
+        }
+        &mut self.piece_colors[idx]
+    }
+
+    /// Project `self.result_colors` onto every piece's `piece_colors` using the piece placements
+    /// of `self.solutions[sol_idx]`, so that solution satisfies the puzzle's color constraints.
+    /// Returns the number of pieces updated.
+    pub fn apply_result_colors_from_solution(&mut self, sol_idx: usize) -> usize {
+        if !self.has_color_constraints() {
+            return 0;
+        }
+        let Some(sol) = self.solutions.get(sol_idx).cloned() else {
+            return 0;
+        };
+        let aligned_rc = if self.result_colors.max == sol.grid.max {
+            self.result_colors.clone()
+        } else {
+            self.result_colors.resized(sol.grid.max)
+        };
+        let max_c = self.color_palette.len() as u8;
+
+        // Ensure same-color rules exist if the user hasn't configured any rules yet.
+        if self.color_rules.is_empty() {
+            for c in 1..=max_c {
+                self.set_color_rule(c, c, true);
+            }
+        }
+
+        let piece_count = self.pieces.len();
+        if self.piece_colors.len() < piece_count {
+            self.piece_colors.resize(piece_count, VoxelGrid::default());
+        }
+
+        let has_meta = sol.has_placement_metadata();
+        let mut updated = 0usize;
+
+        for p_idx in 0..piece_count {
+            let piece = &self.pieces[p_idx];
+            if piece.max.x <= 0 || piece.max.y <= 0 || piece.max.z <= 0 {
+                continue;
+            }
+            let placement = if has_meta {
+                sol.placements
+                    .get(p_idx)
+                    .filter(|pl| pl.rotation != 255)
+                    .map(|pl| (xyz_from_offset(sol.grid.max, pl.offset as usize), pl.rotation))
+            } else {
+                recover_piece_placement_in_grid(piece, &sol.grid, (p_idx + 1) as u8)
+            };
+
+            let Some((origin, rot)) = placement else {
+                continue;
+            };
+
+            let mut pc = VoxelGrid::new(piece.max);
+            for lz in 0..piece.max.z {
+                for ly in 0..piece.max.y {
+                    for lx in 0..piece.max.x {
+                        if piece.get(lx, ly, lz) != 0 {
+                            let (rp, _) = do_rot(rot, Int3D::new(lx, ly, lz), piece.max);
+                            let wx = origin.x + rp.x;
+                            let wy = origin.y + rp.y;
+                            let wz = origin.z + rp.z;
+                            let rc = aligned_rc.get(wx, wy, wz);
+                            if rc > 0 && rc <= max_c {
+                                pc.set(lx, ly, lz, rc);
+                            }
+                        }
+                    }
+                }
+            }
+            self.piece_colors[p_idx] = pc;
+            updated += 1;
+        }
+        updated
     }
 
     pub fn ensure_edge_grid(&mut self) {
@@ -1184,6 +1513,9 @@ impl Puzzle {
         }
         if self.cage.max != target && self.cage.max.x > 0 {
             self.cage = self.cage.resized(target);
+        }
+        if self.result_colors.max != target && self.result_colors.max.x > 0 {
+            self.result_colors = self.result_colors.resized(target);
         }
         for pv in &mut self.placement_volumes {
             if pv.max != target {
@@ -1289,6 +1621,73 @@ impl Puzzle {
         }
         out
     }
+}
+
+/// Recover `(origin, rot)` such that placing `piece.rotated(rot)` at `origin` matches all voxels
+/// labeled `piece_id` in `sol_grid`. Used when `PuzzleSolution` lacks explicit `PiecePlacement` metadata.
+fn recover_piece_placement_in_grid(
+    piece: &VoxelGrid,
+    sol_grid: &VoxelGrid,
+    piece_id: u8,
+) -> Option<(Int3D, u8)> {
+    let mut min_s = Int3D::new(i16::MAX, i16::MAX, i16::MAX);
+    let mut count_s = 0usize;
+    for z in 0..sol_grid.max.z {
+        for y in 0..sol_grid.max.y {
+            for x in 0..sol_grid.max.x {
+                if sol_grid.get(x, y, z) == piece_id {
+                    min_s.x = min_s.x.min(x);
+                    min_s.y = min_s.y.min(y);
+                    min_s.z = min_s.z.min(z);
+                    count_s += 1;
+                }
+            }
+        }
+    }
+    if count_s == 0 || piece.count_nonzero() != count_s {
+        return None;
+    }
+
+    for rot in 0..24u8 {
+        let r = if rot == 0 {
+            piece.clone()
+        } else {
+            piece.rotated(rot)
+        };
+        let mut min_r = Int3D::new(i16::MAX, i16::MAX, i16::MAX);
+        for z in 0..r.max.z {
+            for y in 0..r.max.y {
+                for x in 0..r.max.x {
+                    if r.get(x, y, z) != 0 {
+                        min_r.x = min_r.x.min(x);
+                        min_r.y = min_r.y.min(y);
+                        min_r.z = min_r.z.min(z);
+                    }
+                }
+            }
+        }
+        let origin = Int3D::new(min_s.x - min_r.x, min_s.y - min_r.y, min_s.z - min_r.z);
+        let mut ok = true;
+        'check: for z in 0..r.max.z {
+            for y in 0..r.max.y {
+                for x in 0..r.max.x {
+                    if r.get(x, y, z) != 0 {
+                        let wx = origin.x + x;
+                        let wy = origin.y + y;
+                        let wz = origin.z + z;
+                        if sol_grid.get(wx, wy, wz) != piece_id {
+                            ok = false;
+                            break 'check;
+                        }
+                    }
+                }
+            }
+        }
+        if ok {
+            return Some((origin, rot));
+        }
+    }
+    None
 }
 
 /// Returns the number of unique proper rotation matrices produced by `do_rot(0..24)`.

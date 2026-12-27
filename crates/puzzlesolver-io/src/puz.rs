@@ -4,11 +4,11 @@ use std::io;
 use std::path::Path;
 
 use puzzlesolver_core::{
-    ExactCoverWorkItem, FirstMoveWorkItem, GeneratorCheckpoint, GeneratorCheckpointKind,
-    GeneratorOptions, GeneratorStats, Int3D, PiecePlacement, Puzzle, PuzzleSolution,
-    SavedCameraClip, SavedCameraPose, SavedMovieData, SavedOverlayClip, SavedStepClip,
-    SavedViewportKey, SavedVisibilityKey, ShiftEntry, UniquenessReport,
-    VoxelGrid, MAX_PIECES, MAX_PLACEMENTS, SOLVE_ENGINE_VERSION,
+    ConstraintColor, ExactCoverWorkItem, FirstMoveWorkItem, GeneratorCheckpoint,
+    GeneratorCheckpointKind, GeneratorOptions, GeneratorStats, Int3D, PiecePlacement, Puzzle,
+    PuzzleSolution, SavedCameraClip, SavedCameraPose, SavedMovieData, SavedOverlayClip,
+    SavedStepClip, SavedViewportKey, SavedVisibilityKey, ShiftEntry, UniquenessReport, VoxelGrid,
+    MAX_PIECES, MAX_PLACEMENTS, SOLVE_ENGINE_VERSION,
 };
 
 use crate::cp1252::{decode_cp1252, encode_cp1252};
@@ -1106,6 +1106,87 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
                 );
                 puzzle.cage = read_grid(&lines, &mut cursor, dims, 1)?;
             }
+            "COLORS" => {
+                let rest = line.trim_start();
+                let payload = rest
+                    .split_once(char::is_whitespace)
+                    .map(|(_, p)| p.trim())
+                    .unwrap_or("");
+                puzzle.color_palette.clear();
+                for entry in payload.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+                    let comps: Vec<&str> = entry.split(',').map(str::trim).collect();
+                    if comps.len() != 3 {
+                        return Err(ParseError::InvalidSyntax {
+                            line: line_no,
+                            message: format!("COLORS entry '{entry}' must be r,g,b"),
+                        });
+                    }
+                    let r = parse_u8(line_no, comps[0])?;
+                    let g = parse_u8(line_no, comps[1])?;
+                    let b = parse_u8(line_no, comps[2])?;
+                    if puzzle.color_palette.len() < 64 {
+                        puzzle.color_palette.push(ConstraintColor::new(r, g, b));
+                    }
+                }
+            }
+            "COLORRULES" => {
+                let rest = line.trim_start();
+                let payload = rest
+                    .split_once(char::is_whitespace)
+                    .map(|(_, p)| p.trim())
+                    .unwrap_or("");
+                puzzle.color_rules.clear();
+                for entry in payload.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    let Some((ps, rs)) = entry.split_once(':') else {
+                        return Err(ParseError::InvalidSyntax {
+                            line: line_no,
+                            message: format!("COLORRULES pair '{entry}' must be piece:result"),
+                        });
+                    };
+                    let pc = parse_u8(line_no, ps.trim())?;
+                    let rc = parse_u8(line_no, rs.trim())?;
+                    puzzle.set_color_rule(pc, rc, true);
+                }
+            }
+            "RESULTCOLORS" => {
+                if tokens.len() < 4 {
+                    return Err(ParseError::InvalidSyntax {
+                        line: line_no,
+                        message: "RESULTCOLORS requires 3 dimensions".to_string(),
+                    });
+                }
+                let dims = Int3D::new(
+                    parse_i16(line_no, tokens[1])?,
+                    parse_i16(line_no, tokens[2])?,
+                    parse_i16(line_no, tokens[3])?,
+                );
+                puzzle.result_colors = read_grid(&lines, &mut cursor, dims, 0)?;
+            }
+            "PIECECOLORS" => {
+                if tokens.len() < 5 {
+                    return Err(ParseError::InvalidSyntax {
+                        line: line_no,
+                        message: "PIECECOLORS requires X,Y,Z,PieceNr".to_string(),
+                    });
+                }
+                let dims = Int3D::new(
+                    parse_i16(line_no, tokens[1])?,
+                    parse_i16(line_no, tokens[2])?,
+                    parse_i16(line_no, tokens[3])?,
+                );
+                let piece_nr = parse_usize(line_no, tokens[4])?;
+                if piece_nr == 0 || piece_nr > MAX_PIECES {
+                    return Err(ParseError::InvalidSyntax {
+                        line: line_no,
+                        message: format!("PIECECOLORS piece_nr {piece_nr} out of 1..={MAX_PIECES}"),
+                    });
+                }
+                let grid = read_grid(&lines, &mut cursor, dims, 0)?;
+                if puzzle.piece_colors.len() < piece_nr {
+                    puzzle.piece_colors.resize(piece_nr, VoxelGrid::default());
+                }
+                puzzle.piece_colors[piece_nr - 1] = grid;
+            }
             "PLACEMENT" => {
                 if tokens.len() < 4 {
                     return Err(ParseError::InvalidSyntax {
@@ -1619,6 +1700,31 @@ pub fn serialize_puz(puzzle: &Puzzle) -> String {
 
     if puzzle.has_cage() {
         write_grid(&mut out, "CAGE", &puzzle.cage, 1, "");
+    }
+
+    if puzzle.has_color_constraints() {
+        let palette_str: Vec<String> = puzzle
+            .color_palette
+            .iter()
+            .map(|c| format!("{},{},{}", c.r, c.g, c.b))
+            .collect();
+        out.push_str(&format!("COLORS {}\r\n", palette_str.join(";")));
+        if !puzzle.color_rules.is_empty() {
+            let rules_str: Vec<String> = puzzle
+                .color_rules
+                .iter()
+                .map(|&(p, r)| format!("{p}:{r}"))
+                .collect();
+            out.push_str(&format!("COLORRULES {}\r\n", rules_str.join(",")));
+        }
+        if let Some(rc) = puzzle.aligned_result_colors(puzzle.result.max) {
+            write_grid(&mut out, "RESULTCOLORS", &rc, 0, "");
+        }
+        for idx in 0..puzzle.pieces.len() {
+            if let Some(pc) = puzzle.aligned_piece_colors(idx) {
+                write_grid(&mut out, "PIECECOLORS", &pc, 0, &(idx + 1).to_string());
+            }
+        }
     }
 
     for (idx, pv) in puzzle.placement_volumes.iter().enumerate() {

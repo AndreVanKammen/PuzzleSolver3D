@@ -11,8 +11,8 @@ use quick_xml::events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
 use puzzlesolver_core::{
-    do_rot, is_separation_shift, offset_for_max, Int3D, PiecePlacement, Puzzle, PuzzleSolution,
-    ShiftEntry, VoxelGrid, MAX_DIM, MAX_PIECES, OUT_OF_PUZ_POS,
+    do_rot, is_separation_shift, offset_for_max, ConstraintColor, Int3D, PiecePlacement, Puzzle,
+    PuzzleSolution, ShiftEntry, VoxelGrid, MAX_DIM, MAX_PIECES, OUT_OF_PUZ_POS,
 };
 
 use crate::cp1252::decode_cp1252;
@@ -1135,8 +1135,12 @@ fn primary_axis_and_sign(dx: i32, dy: i32, dz: i32) -> (usize, i16) {
     }
 }
 
-/// Trim a piece shape keeping only `#` (fixed) voxels; returns `(trimmed_grid, min_p, skipped_plus_count)`.
-fn extract_piece_grid(shape: &BtVoxelShape) -> (Option<VoxelGrid>, Int3D, usize) {
+/// Trim a piece shape keeping only `#` (fixed) voxels; returns
+/// `(trimmed_grid, trimmed_colors, min_p, skipped_plus_count)`.
+fn extract_piece_grid_with_colors(
+    shape: &BtVoxelShape,
+    max_color: u16,
+) -> (Option<VoxelGrid>, VoxelGrid, Int3D, usize) {
     let mut found = false;
     let mut min_p = shape.dims;
     let mut max_p = Int3D::ZERO;
@@ -1162,7 +1166,7 @@ fn extract_piece_grid(shape: &BtVoxelShape) -> (Option<VoxelGrid>, Int3D, usize)
     }
 
     if !found {
-        return (None, Int3D::ZERO, skipped_plus);
+        return (None, VoxelGrid::default(), Int3D::ZERO, skipped_plus);
     }
 
     let trimmed_max = Int3D::new(
@@ -1171,17 +1175,33 @@ fn extract_piece_grid(shape: &BtVoxelShape) -> (Option<VoxelGrid>, Int3D, usize)
         max_p.z - min_p.z + 1,
     );
     let mut grid = VoxelGrid::new(trimmed_max);
+    let mut colors = VoxelGrid::new(trimmed_max);
+    let mut any_color = false;
     for z in 0..trimmed_max.z {
         for y in 0..trimmed_max.y {
             for x in 0..trimmed_max.x {
-                if shape.get(x + min_p.x, y + min_p.y, z + min_p.z).state == 1 {
+                let v = shape.get(x + min_p.x, y + min_p.y, z + min_p.z);
+                if v.state == 1 {
                     grid.set(x, y, z, 1);
+                    if v.color > 0 && v.color <= max_color {
+                        colors.set(x, y, z, v.color as u8);
+                        any_color = true;
+                    }
                 }
             }
         }
     }
 
-    (Some(grid), min_p, skipped_plus)
+    (
+        Some(grid),
+        if any_color {
+            colors
+        } else {
+            VoxelGrid::default()
+        },
+        min_p,
+        skipped_plus,
+    )
 }
 
 fn stamp_shape_at_bt_placement(
@@ -1251,7 +1271,7 @@ fn find_cage_grid_in_result(
         }
     }
 
-    let (maybe_trim, min_p, _) = extract_piece_grid(cage_shape);
+    let (maybe_trim, _, min_p, _) = extract_piece_grid_with_colors(cage_shape, 0);
     let trimmed = maybe_trim?;
     let rmax = result_grid.max;
     for bt_rot in 0..24u8 {
@@ -1508,7 +1528,9 @@ pub fn import_burrtools_problem(
         (res_shape.dims, Int3D::ZERO)
     };
 
+    let palette_cap = doc.colors.len().min(64) as u16;
     let mut result_grid = VoxelGrid::new(result_max);
+    let mut result_colors = VoxelGrid::new(result_max);
     let mut edge_grid = VoxelGrid::new(result_max);
     for z in 0..result_max.z {
         for y in 0..result_max.y {
@@ -1517,8 +1539,14 @@ pub fn import_burrtools_problem(
                 if v.state == 1 {
                     result_grid.set(x, y, z, 1);
                     edge_grid.set(x, y, z, 2);
+                    if v.color > 0 && v.color <= palette_cap {
+                        result_colors.set(x, y, z, v.color as u8);
+                    }
                 } else if v.state == 2 {
                     result_grid.set(x, y, z, 1);
+                    if v.color > 0 && v.color <= palette_cap {
+                        result_colors.set(x, y, z, v.color as u8);
+                    }
                 }
             }
         }
@@ -1618,6 +1646,11 @@ pub fn import_burrtools_problem(
                             *r = 0;
                         }
                     }
+                    for (rc, &c) in result_colors.data.iter_mut().zip(cg.data.iter()) {
+                        if c != 0 {
+                            *rc = 0;
+                        }
+                    }
                     for (e, &c) in edge_grid.data.iter_mut().zip(cg.data.iter()) {
                         if c != 0 {
                             *e = 0;
@@ -1660,6 +1693,7 @@ pub fn import_burrtools_problem(
 
     // Build PuzzleSolver3D piece grids, metadata, & trim offsets.
     let mut pieces = Vec::with_capacity(selected_slots.len());
+    let mut piece_colors = Vec::with_capacity(selected_slots.len());
     let mut piece_names = Vec::with_capacity(selected_slots.len());
     let mut piece_groups = Vec::with_capacity(selected_slots.len());
     let mut piece_weights = Vec::with_capacity(selected_slots.len());
@@ -1677,14 +1711,11 @@ pub fn import_burrtools_problem(
             .ok_or(BurrToolsError::InvalidShapeRef(shape_id))?;
         used_shape_ids[shape_id] = true;
 
-        if shape
-            .voxels
-            .iter()
-            .any(|v| (v.state == 1 || v.state == 2) && v.color > 0)
-        {
+        let (maybe_grid, p_colors, min_p, skipped_plus) =
+            extract_piece_grid_with_colors(shape, palette_cap);
+        if p_colors.count_nonzero() > 0 {
             piece_has_color = true;
         }
-        let (maybe_grid, min_p, skipped_plus) = extract_piece_grid(shape);
         if skipped_plus > 0 {
             pieces_with_plus += 1;
         }
@@ -1701,6 +1732,7 @@ pub fn import_burrtools_problem(
         }
         grid.force_color((ps_idx + 1) as u8);
         pieces.push(grid);
+        piece_colors.push(p_colors);
         piece_names.push(
             shape
                 .name
@@ -1730,6 +1762,26 @@ pub fn import_burrtools_problem(
     puzzle.edge = edge_grid;
     puzzle.cage = cage_grid;
     puzzle.edge_edited = true;
+    let effective_res_has_color = result_colors.count_nonzero() > 0;
+    if !doc.colors.is_empty() && (effective_res_has_color || piece_has_color) {
+        puzzle.color_palette = doc
+            .colors
+            .iter()
+            .take(64)
+            .map(|c| ConstraintColor::new(c.r, c.g, c.b))
+            .collect();
+        for pair in &prob.bitmap {
+            if pair.piece < palette_cap && pair.result < palette_cap {
+                puzzle.set_color_rule((pair.piece + 1) as u8, (pair.result + 1) as u8, true);
+            }
+        }
+        if effective_res_has_color {
+            puzzle.result_colors = result_colors;
+        }
+        if piece_has_color {
+            puzzle.piece_colors = piece_colors;
+        }
+    }
     puzzle.options.disassemble = true;
     puzzle.options.allow_doubles = false;
     puzzle.options.save_solutions = true;
@@ -1949,14 +2001,21 @@ pub fn import_burrtools_problem(
         );
     }
 
-    if !doc.colors.is_empty() || !prob.bitmap.is_empty() || res_has_color || piece_has_color {
+    if doc.colors.len() > 64 {
         report.push_omitted(
-            format!(
-                "Colors & color constraints ({} color(s), {} bitmap rule(s))",
-                doc.colors.len(),
-                prob.bitmap.len()
-            ),
-            "PuzzleSolver3D does not support multi-color voxel placement constraints; voxels were imported uncolored.",
+            format!("{} extra constraint color(s)", doc.colors.len() - 64),
+            "PuzzleSolver3D supports up to 64 constraint colors; colors beyond #64 were omitted.",
+        );
+    } else if !puzzle.color_palette.is_empty() {
+        report.push_summary(format!(
+            "Color constraints: {} color(s), {} rule(s)",
+            puzzle.color_palette.len(),
+            puzzle.color_rules.len()
+        ));
+    } else if (res_has_color || piece_has_color) && doc.colors.is_empty() {
+        report.push_omitted(
+            "Undefined color indices",
+            "Voxels referenced color indices without a <colors> palette; imported uncolored.",
         );
     }
 
@@ -2022,10 +2081,18 @@ pub fn import_burrtools_problem(
     Ok((puzzle, report))
 }
 
-/// Checks if two trimmed grids are identical up to any of the 24 proper rotations.
-/// Returns `Some(ps_rot)` such that `a.rotated(ps_rot) == b` (ignoring voxel color values).
-fn same_shape_under_rotation(a: &VoxelGrid, b: &VoxelGrid) -> bool {
+/// Checks if two trimmed grids (and their optional constraint color grids) are identical up to
+/// any of the 24 proper rotations.
+fn same_shape_under_rotation(
+    a: &VoxelGrid,
+    a_colors: Option<&VoxelGrid>,
+    b: &VoxelGrid,
+    b_colors: Option<&VoxelGrid>,
+) -> bool {
     if a.count_nonzero() != b.count_nonzero() {
+        return false;
+    }
+    if a_colors.is_some() != b_colors.is_some() {
         return false;
     }
     for rot in 0..24u8 {
@@ -2033,13 +2100,21 @@ fn same_shape_under_rotation(a: &VoxelGrid, b: &VoxelGrid) -> bool {
         if r.max != b.max {
             continue;
         }
-        if r.data
+        let shape_eq = r
+            .data
             .iter()
             .zip(b.data.iter())
-            .all(|(&va, &vb)| (va != 0) == (vb != 0))
-        {
-            return true;
+            .all(|(&va, &vb)| (va != 0) == (vb != 0));
+        if !shape_eq {
+            continue;
         }
+        if let (Some(ac), Some(bc)) = (a_colors, b_colors) {
+            let rc = ac.rotated(rot);
+            if rc.max != bc.max || rc.data != bc.data {
+                continue;
+            }
+        }
+        return true;
     }
     false
 }
@@ -2642,8 +2717,53 @@ pub fn export_burrtools_with_report(
     let mut report = ConversionReport::default();
     let aligned_cage = puzzle.aligned_cage(res_max);
     let has_cage = aligned_cage.is_some();
+    let has_user_colors = puzzle.has_color_constraints();
+    let aligned_res_colors = if has_user_colors {
+        puzzle.aligned_result_colors(res_max)
+    } else {
+        None
+    };
 
-    let (colors, bitmap, piece_color, res_color, cage_color) = if has_cage {
+    let (colors, bitmap, default_piece_color, default_res_color, cage_color) = if has_user_colors {
+        let mut cols: Vec<BtColor> = puzzle
+            .color_palette
+            .iter()
+            .map(|c| BtColor {
+                r: c.r,
+                g: c.g,
+                b: c.b,
+            })
+            .collect();
+        let mut pairs: Vec<BtColorPair> = puzzle
+            .color_rules
+            .iter()
+            .filter(|&&(p, r)| p > 0 && r > 0)
+            .map(|&(p, r)| BtColorPair {
+                piece: (p - 1) as u16,
+                result: (r - 1) as u16,
+            })
+            .collect();
+        let cage_c = if has_cage {
+            report.push_adapted(
+                "Immovable Cage",
+                "Converted the fixed Cage into a heavy color-locked \"Cage\" piece so BurrTools keeps it stationary.",
+            );
+            cols.push(BtColor {
+                r: 120,
+                g: 130,
+                b: 145,
+            });
+            let c_idx = cols.len() as u16;
+            pairs.push(BtColorPair {
+                piece: c_idx - 1,
+                result: c_idx - 1,
+            });
+            c_idx
+        } else {
+            0u16
+        };
+        (cols, pairs, 0u16, 0u16, cage_c)
+    } else if has_cage {
         report.push_adapted(
             "Immovable Cage",
             "Converted the fixed Cage into a heavy color-locked \"Cage\" piece so BurrTools keeps it stationary.",
@@ -2682,6 +2802,7 @@ pub fn export_burrtools_with_report(
     // Prepare trimmed movable pieces & deduplicate identical shapes up to 24 rotations.
     let mut shapes: Vec<BtVoxelShape> = Vec::new();
     let mut canon_grids: Vec<VoxelGrid> = Vec::new();
+    let mut canon_colors: Vec<Option<VoxelGrid>> = Vec::new();
     let mut canon_names: Vec<String> = Vec::new();
     let mut canon_groups: Vec<u16> = Vec::new();
     let mut canon_weights: Vec<u32> = Vec::new();
@@ -2692,10 +2813,18 @@ pub fn export_burrtools_with_report(
 
     for (i, piece) in puzzle.pieces.iter().enumerate() {
         let mut trimmed = piece.clone();
-        if !trimmed.trim() {
+        let mut trimmed_colors = if has_user_colors {
+            puzzle.aligned_piece_colors(i).unwrap_or_default()
+        } else {
+            VoxelGrid::default()
+        };
+        if !trimmed.trim_with_colors(&mut trimmed_colors) {
             empty_pieces += 1;
             continue;
         }
+        let trimmed_colors_opt = (trimmed_colors.max == trimmed.max
+            && trimmed_colors.count_nonzero() > 0)
+            .then_some(trimmed_colors);
         total_piece_blocks += trimmed.count_nonzero();
         let pname = puzzle.piece_name(i).trim().to_string();
         let pgrp = puzzle.piece_group(i);
@@ -2706,7 +2835,12 @@ pub fn export_burrtools_with_report(
                 canon_names[gi] == pname
                     && canon_groups[gi] == pgrp
                     && canon_weights[gi] == pwt
-                    && same_shape_under_rotation(cg, &trimmed)
+                    && same_shape_under_rotation(
+                        cg,
+                        canon_colors[gi].as_ref(),
+                        &trimmed,
+                        trimmed_colors_opt.as_ref(),
+                    )
             })
         } else {
             None
@@ -2722,9 +2856,16 @@ pub fn export_burrtools_with_report(
                 for y in 0..trimmed.max.y {
                     for x in 0..trimmed.max.x {
                         let st = if trimmed.get(x, y, z) != 0 { 1 } else { 0 };
+                        let col = if st == 0 {
+                            0
+                        } else if let Some(ref tc) = trimmed_colors_opt {
+                            tc.get(x, y, z) as u16
+                        } else {
+                            default_piece_color
+                        };
                         voxels.push(BtVoxel {
                             state: st,
-                            color: if st != 0 { piece_color } else { 0 },
+                            color: col,
                         });
                     }
                 }
@@ -2742,6 +2883,7 @@ pub fn export_burrtools_with_report(
                 voxels,
             });
             canon_grids.push(trimmed);
+            canon_colors.push(trimmed_colors_opt);
             canon_names.push(pname);
             canon_groups.push(pgrp);
             canon_weights.push(pwt);
@@ -2866,9 +3008,14 @@ pub fn export_burrtools_with_report(
                     } else {
                         2
                     };
+                    let col = if let Some(ref rc) = aligned_res_colors {
+                        rc.get(x, y, z) as u16
+                    } else {
+                        default_res_color
+                    };
                     res_voxels.push(BtVoxel {
                         state: st,
-                        color: res_color,
+                        color: col,
                     });
                 } else {
                     res_voxels.push(BtVoxel { state: 0, color: 0 });
@@ -3186,5 +3333,64 @@ mod tests {
         assert_eq!(shape.voxels[4], BtVoxel { state: 2, color: 2 });
         assert_eq!(shape.voxels[5], BtVoxel { state: 1, color: 12 });
         assert_eq!(encode_voxel_grid_str(&shape), "_#+#1+2#12");
+    }
+
+    #[test]
+    fn draculas_dental_desaster_import_solve_and_roundtrip() {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let path = manifest_dir.join("../../test-data/bur-tools/DraculasDentalDesaster.xmpuzzle");
+        let doc = parse_burrtools_file(&path).expect("parse DraculasDentalDesaster.xmpuzzle");
+        let (puzzle, report) =
+            import_burrtools_problem(&doc, &BurrToolsImportOptions::default())
+                .expect("import DraculasDentalDesaster");
+
+        assert_eq!(puzzle.pieces.len(), 9);
+        assert_eq!(puzzle.color_palette.len(), 2);
+        assert_eq!(puzzle.color_palette[0], ConstraintColor::new(245, 19, 64));
+        assert_eq!(puzzle.color_palette[1], ConstraintColor::new(118, 114, 124));
+        assert_eq!(puzzle.color_rules, vec![(1, 1), (2, 2)]);
+        assert!(puzzle.result_colors.count_nonzero() > 0);
+        assert!(puzzle.piece_colors.iter().all(|g| g.count_nonzero() > 0));
+        assert!(
+            !report.has_omissions(),
+            "unexpected omissions: {:?}",
+            report.notes
+        );
+
+        // Solve from scratch and verify color constraints yield the exact 1 unique solution!
+        let mut solve_puz = puzzle.clone();
+        solve_puz.solutions.clear();
+        solve_puz.solve_analyzed = false;
+        solve_puz.solve_started = false;
+        solve_puz.solve_finished = false;
+        let solved = puzzlesolver_core::solve_puzzle(&solve_puz).expect("solve Dracula");
+        assert_eq!(
+            solved.solutions.len(),
+            1,
+            "Dracula's Dental Disaster should have exactly 1 unique disassemblable solution (assembled={})",
+            solved.stats.solutions_assembled
+        );
+
+        // Round-trip through .puz
+        let puz_bytes = crate::serialize_puz_bytes(&puzzle);
+        let reparsed_puz = crate::parse_puz_bytes(&puz_bytes).expect("reparse .puz");
+        assert_eq!(reparsed_puz.color_palette, puzzle.color_palette);
+        assert_eq!(reparsed_puz.color_rules, puzzle.color_rules);
+        assert_eq!(reparsed_puz.result_colors, puzzle.result_colors);
+        assert_eq!(reparsed_puz.piece_colors, puzzle.piece_colors);
+
+        // Round-trip through .xmpuzzle
+        let (bt_bytes, bt_report) =
+            export_burrtools_with_report(&puzzle, &BurrToolsExportOptions::default())
+                .expect("export .xmpuzzle");
+        assert!(!bt_report.has_omissions());
+        let bt_doc = parse_burrtools_bytes(&bt_bytes).expect("reparse .xmpuzzle");
+        let (reimported, _) =
+            import_burrtools_problem(&bt_doc, &BurrToolsImportOptions::default())
+                .expect("reimport .xmpuzzle");
+        assert_eq!(reimported.color_palette, puzzle.color_palette);
+        assert_eq!(reimported.color_rules, puzzle.color_rules);
+        assert_eq!(reimported.result_colors, puzzle.result_colors);
+        assert_eq!(reimported.piece_colors.len(), puzzle.piece_colors.len());
     }
 }

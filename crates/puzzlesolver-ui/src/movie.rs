@@ -728,7 +728,8 @@ impl MovieTimeline {
             match m {
                 MaterialMode::SolidColors => 0,
                 MaterialMode::WoodPerPiece => 1,
-                MaterialMode::Wood(i) => (2 + i).min(255) as u8,
+                MaterialMode::RestrictionColors => 255,
+                MaterialMode::Wood(i) => (2 + i).min(254) as u8,
             }
         };
         SavedMovieData {
@@ -833,6 +834,7 @@ impl MovieTimeline {
             match tag {
                 0 => MaterialMode::SolidColors,
                 1 => MaterialMode::WoodPerPiece,
+                255 => MaterialMode::RestrictionColors,
                 n => MaterialMode::Wood((n - 2) as usize),
             }
         };

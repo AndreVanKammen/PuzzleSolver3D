@@ -358,7 +358,7 @@ pub fn show_maker_panel(
                                     } else if info.saw_cuttable {
                                         draw_badge(
                                             ui,
-                                            "Saw ✓",
+                                            "Saw OK",
                                             pal.banner_success,
                                             "Saw-cuttable: every notch can be cut from the outside with straight saw passes.",
                                         );

@@ -3,8 +3,8 @@ use std::cmp::Ordering;
 use std::path::Path;
 use std::path::PathBuf;
 
-use eframe::egui::{self, Color32, RichText, Sense, Stroke, Vec2};
-use puzzlesolver_core::{disassembly_level_of_shifts, piece_is_notchable, Puzzle, VoxelGrid};
+use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
+use puzzlesolver_core::{disassembly_level_of_shifts, piece_is_notchable, Int3D, Puzzle, VoxelGrid};
 #[cfg(not(target_arch = "wasm32"))]
 use puzzlesolver_io::{
     cage_candidate_slots, import_burrtools_problem, is_burrtools_bytes, parse_burrtools_bytes,
@@ -14,7 +14,11 @@ use puzzlesolver_io::{
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::icons::{checkbox_row_info, info_icon};
+use crate::palette::{piece_color, CAGE_COLOR};
 use crate::theme::UiPalette;
+
+/// Sentinel voxel value in `PuzzleRecord::preview_grid` representing immovable cage voxels.
+const PREVIEW_CAGE_ID: u8 = 250;
 
 #[cfg(target_arch = "wasm32")]
 const WEB_LIBRARY_KEY: &str = "puzzlesolver3d.library.v1";
@@ -151,6 +155,120 @@ pub struct PuzzleRecord {
     pub total_moves: Option<usize>,
     pub level_str: String,
     pub is_unique: Option<bool>,
+    /// Compact trimmed 3D voxel grid for the thumbnail preview (1st solution if available, else result).
+    pub preview_grid: Option<VoxelGrid>,
+}
+
+/// Extract a trimmed preview grid (1st solution if present, otherwise effective result),
+/// overlaying any immovable cage voxels with `PREVIEW_CAGE_ID`.
+fn extract_preview_grid(puz: &Puzzle) -> Option<VoxelGrid> {
+    let mut grid = puz
+        .solutions
+        .first()
+        .filter(|sol| sol.grid.count_nonzero() > 0)
+        .map(|sol| sol.grid.clone())
+        .unwrap_or_else(|| puz.effective_result_without_cage());
+    if grid.max.x <= 0 || grid.max.y <= 0 || grid.max.z <= 0 {
+        return None;
+    }
+    if let Some(cage) = puz.aligned_cage(grid.max) {
+        for (dst, &cg) in grid.data.iter_mut().zip(cage.data.iter()) {
+            if cg != 0 && *dst == 0 {
+                *dst = PREVIEW_CAGE_ID;
+            }
+        }
+    }
+    if grid.trim() {
+        Some(grid)
+    } else {
+        None
+    }
+}
+
+/// Digit-free symbol table for compact RLE encoding of voxel IDs (`0`, `1..=64`, `PREVIEW_CAGE_ID`).
+fn voxel_to_rle_char(v: u8) -> char {
+    match v {
+        0 => '.',
+        1..=26 => (b'A' + (v - 1)) as char,
+        27..=52 => (b'a' + (v - 27)) as char,
+        53..=64 => {
+            const EXTRA: [u8; 12] = *b"!@$%^&*()-_~";
+            EXTRA[(v - 53) as usize] as char
+        }
+        PREVIEW_CAGE_ID => '#',
+        _ => 'A',
+    }
+}
+
+fn rle_char_to_voxel(ch: char) -> Option<u8> {
+    match ch {
+        '.' => Some(0),
+        'A'..='Z' => Some((ch as u8 - b'A') + 1),
+        'a'..='z' => Some((ch as u8 - b'a') + 27),
+        '#' => Some(PREVIEW_CAGE_ID),
+        _ => {
+            const EXTRA: [char; 12] = ['!', '@', '$', '%', '^', '&', '*', '(', ')', '-', '_', '~'];
+            EXTRA.iter().position(|&c| c == ch).map(|i| 53 + i as u8)
+        }
+    }
+}
+
+fn encode_preview_grid(grid: Option<&VoxelGrid>) -> String {
+    let Some(g) = grid else {
+        return "-".to_string();
+    };
+    if g.max.x <= 0 || g.max.y <= 0 || g.max.z <= 0 || g.data.is_empty() {
+        return "-".to_string();
+    }
+    let mut out = format!("{},{},{}:", g.max.x, g.max.y, g.max.z);
+    let mut i = 0;
+    while i < g.data.len() {
+        let ch = voxel_to_rle_char(g.data[i]);
+        let mut run = 1usize;
+        while i + run < g.data.len() && voxel_to_rle_char(g.data[i + run]) == ch {
+            run += 1;
+        }
+        if run > 1 {
+            out.push_str(&run.to_string());
+        }
+        out.push(ch);
+        i += run;
+    }
+    out
+}
+
+fn decode_preview_grid(s: &str) -> Option<VoxelGrid> {
+    if s.is_empty() || s == "-" {
+        return None;
+    }
+    let (dims_s, body) = s.split_once(':')?;
+    let mut dit = dims_s.split(',');
+    let mx: i16 = dit.next()?.parse().ok()?;
+    let my: i16 = dit.next()?.parse().ok()?;
+    let mz: i16 = dit.next()?.parse().ok()?;
+    if mx <= 0 || my <= 0 || mz <= 0 || mx > 32 || my > 32 || mz > 32 {
+        return None;
+    }
+    let expected = (mx as usize) * (my as usize) * (mz as usize);
+    let mut data = Vec::with_capacity(expected);
+    let mut count = 0usize;
+    for ch in body.chars() {
+        if let Some(d) = ch.to_digit(10) {
+            count = count.saturating_mul(10).saturating_add(d as usize);
+        } else {
+            let v = rle_char_to_voxel(ch)?;
+            let n = count.max(1).min(expected.saturating_sub(data.len()));
+            data.resize(data.len() + n, v);
+            count = 0;
+        }
+    }
+    if data.len() != expected {
+        return None;
+    }
+    Some(VoxelGrid {
+        max: Int3D::new(mx, my, mz),
+        data,
+    })
 }
 
 fn trimmed_dims_sorted(g: &VoxelGrid) -> [i16; 3] {
@@ -356,6 +474,7 @@ impl PuzzleRecord {
             total_moves: best_total,
             level_str: best_level_str,
             is_unique,
+            preview_grid: extract_preview_grid(puz),
         }
     }
 
@@ -367,7 +486,7 @@ impl PuzzleRecord {
             Some(false) => "0",
         };
         format!(
-            "{}\t{}\t{}\t{}\t{}\t{},{},{}\t{}\t{}\t{}\t{}\t{}\t{},{},{}\t{},{},{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{},{},{}\t{}\t{}\t{}\t{}\t{}\t{},{},{}\t{},{},{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             self.source.encode(),
             escape_field(&self.name),
             escape_field(&self.info_snippet),
@@ -397,6 +516,7 @@ impl PuzzleRecord {
             opt_usize(self.total_moves),
             escape_field(&self.level_str),
             opt_bool(self.is_unique),
+            encode_preview_grid(self.preview_grid.as_ref()),
         )
     }
 
@@ -452,6 +572,7 @@ impl PuzzleRecord {
             total_moves: parse_opt_usize(cols[20]),
             level_str: unescape_field(cols[21]),
             is_unique: parse_opt_bool(cols[22]),
+            preview_grid: cols.get(23).and_then(|s| decode_preview_grid(s)),
         })
     }
 }
@@ -656,6 +777,9 @@ pub struct PuzzleLibrary {
     pub sort_asc: bool,
     pub selected_key: Option<String>,
     pub show_filters: bool,
+    pub status_msg: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    rescan_state: Option<(usize, usize, usize)>,
 }
 
 impl Default for PuzzleLibrary {
@@ -667,6 +791,9 @@ impl Default for PuzzleLibrary {
             sort_asc: false,
             selected_key: None,
             show_filters: true,
+            status_msg: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            rescan_state: None,
         }
     }
 }
@@ -765,6 +892,82 @@ impl PuzzleLibrary {
         before - self.records.len()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn start_rescan(&mut self) {
+        if self.records.is_empty() {
+            self.status_msg = Some("Library is empty.".to_string());
+            return;
+        }
+        self.rescan_state = Some((0, 0, 0));
+        self.status_msg = Some(format!("Rescanning 0 / {}…", self.records.len()));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn tick_rescan(&mut self, ctx: &egui::Context) {
+        let Some((mut idx, mut updated, mut failed)) = self.rescan_state else {
+            return;
+        };
+        let total = self.records.len();
+        let batch_end = (idx + 8).min(total);
+        while idx < batch_end {
+            let old = &self.records[idx];
+            let source = old.source.clone();
+            let name = old.name.clone();
+            let last_opened = old.last_opened_epoch;
+            let loaded: Option<Puzzle> = match &source {
+                PuzzleSource::File(path) => std::fs::read(path)
+                    .ok()
+                    .and_then(|bytes| parse_puz_bytes(&bytes).ok()),
+                PuzzleSource::BurrTools {
+                    path,
+                    problem_index,
+                    cage_slot,
+                    use_solution_ranges,
+                } => std::fs::read(path).ok().and_then(|bytes| {
+                    let doc = parse_burrtools_bytes(&bytes).ok()?;
+                    let opts = BurrToolsImportOptions {
+                        problem_index: *problem_index,
+                        range_mode: if *use_solution_ranges {
+                            RangeImportMode::FromSolution(0)
+                        } else {
+                            RangeImportMode::FixedCounts
+                        },
+                        include_solutions: true,
+                        cage_slot: *cage_slot,
+                    };
+                    import_burrtools_problem(&doc, &opts).ok().map(|(p, _)| p)
+                }),
+                PuzzleSource::Sample(fname) => crate::samples::SAMPLE_PUZZLES
+                    .iter()
+                    .find(|s| s.filename == fname)
+                    .and_then(|s| parse_puz_bytes(s.bytes).ok()),
+            };
+            if let Some(puz) = loaded {
+                let mut rec = PuzzleRecord::from_puzzle(source, name, &puz);
+                rec.last_opened_epoch = last_opened;
+                self.records[idx] = rec;
+                updated += 1;
+            } else {
+                failed += 1;
+            }
+            idx += 1;
+        }
+
+        if idx >= total {
+            self.rescan_state = None;
+            self.save();
+            self.status_msg = Some(if failed > 0 {
+                format!("Rescanned {updated} puzzle(s) ({failed} missing or unreadable)")
+            } else {
+                format!("Rescanned {updated} puzzle(s)")
+            });
+        } else {
+            self.rescan_state = Some((idx, updated, failed));
+            self.status_msg = Some(format!("Rescanning {idx} / {total}…"));
+            ctx.request_repaint();
+        }
+    }
+
     pub fn filtered_sorted_indices(&self) -> Vec<usize> {
         let mut idxs: Vec<usize> = self
             .records
@@ -823,8 +1026,11 @@ impl PuzzleLibrary {
         let mut action = LibraryAction::None;
         let mut win_open = *open;
         let mut close_clicked = false;
-        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let mut pruned_msg: Option<String> = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.tick_rescan(ctx);
+
+        let max_win_size = (ctx.content_rect().size() - Vec2::splat(24.0))
+            .max(Vec2::new(560.0, 360.0));
 
         egui::Window::new("Puzzle Library")
             .open(&mut win_open)
@@ -833,6 +1039,7 @@ impl PuzzleLibrary {
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .default_size([960.0, 600.0])
             .min_size([560.0, 360.0])
+            .max_size(max_win_size)
             .show(ctx, |ui| {
                 let pal = UiPalette::from_ui(ui);
 
@@ -881,7 +1088,24 @@ impl PuzzleLibrary {
                             {
                                 let n = self.prune_missing();
                                 self.save();
-                                pruned_msg = Some(format!("Removed {n} missing entries"));
+                                self.status_msg = Some(format!("Removed {n} missing entries"));
+                            }
+                            let rescanning = self.rescan_state.is_some();
+                            if ui
+                                .add_enabled(
+                                    !rescanning && !self.records.is_empty(),
+                                    egui::Button::new(if rescanning {
+                                        "Rescanning…"
+                                    } else {
+                                        "Rescan"
+                                    }),
+                                )
+                                .on_hover_text(
+                                    "Re-read all library puzzle files from disk to refresh metrics and 3D thumbnails",
+                                )
+                                .clicked()
+                            {
+                                self.start_rescan();
                             }
                         }
                     });
@@ -977,7 +1201,7 @@ impl PuzzleLibrary {
                         indices.len(),
                         self.records.len()
                     ));
-                    if let Some(ref msg) = pruned_msg {
+                    if let Some(ref msg) = self.status_msg {
                         ui.colored_label(pal.info_text, msg);
                     }
                 });
@@ -1003,7 +1227,7 @@ impl PuzzleLibrary {
                     for (title, w, col_id) in cols {
                         let active = self.sort_col == col_id;
                         let arrow = if active {
-                            if self.sort_asc { " ▲" } else { " ▼" }
+                            if self.sort_asc { " ^" } else { " v" }
                         } else {
                             ""
                         };
@@ -1023,14 +1247,18 @@ impl PuzzleLibrary {
                 });
                 ui.separator();
 
-                // Rows list
-                let list_h = (ui.available_height() - 86.0).max(120.0);
+                // Rows list (reserve strictly more than the fixed-height footer below so the
+                // resizable Window never enters a per-frame height growth feedback loop on hover).
+                let footer_reserve = 132.0;
+                let list_h = (ui.available_height() - footer_reserve).max(120.0);
                 let mut open_source: Option<PuzzleSource> = None;
                 let mut select_key: Option<String> = None;
 
                 egui::ScrollArea::vertical()
                     .id_salt("library_rows_scroll")
                     .max_height(list_h)
+                    .min_scrolled_height(list_h)
+                    .auto_shrink([false, false])
                     .show(ui, |ui| {
                         if indices.is_empty() {
                             ui.add_space(16.0);
@@ -1107,7 +1335,7 @@ impl PuzzleLibrary {
                     self.selected_key = Some(k);
                 }
 
-                // Selected details & footer
+                // Selected details, bottom-left 3D thumbnail viewer, & footer buttons
                 ui.separator();
                 let selected_rec = self
                     .selected_key
@@ -1115,60 +1343,144 @@ impl PuzzleLibrary {
                     .and_then(|k| self.records.iter().find(|r| r.source.key() == k))
                     .cloned();
 
-                if let Some(ref rec) = selected_rec {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.strong(&rec.name);
-                        ui.weak("—");
-                        ui.weak(rec.source.display_path());
-                        if !rec.level_str.is_empty() {
-                            ui.colored_label(pal.info_text, format!("Level {}", rec.level_str));
-                        }
-                        if rec.assemblies_count > 0 {
-                            ui.weak(format!("({} assemblies)", rec.assemblies_count));
-                        }
-                    });
-                    if !rec.info_snippet.is_empty() {
-                        ui.weak(truncate_str(&rec.info_snippet, 120));
-                    }
-                } else {
-                    ui.weak("Select a puzzle row to inspect details or double-click to open.");
-                }
+                let footer_h = 108.0;
+                let thumb_sz = 104.0;
+                ui.allocate_ui(Vec2::new(ui.available_width(), footer_h), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
 
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    if let Some(ref rec) = selected_rec {
-                        if ui
-                            .add(egui::Button::new("Remove entry").min_size(Vec2::new(100.0, 26.0)))
-                            .on_hover_text("Remove this reference from the local library (does not delete the file)")
-                            .clicked()
-                        {
-                            self.remove_by_key(&rec.source.key());
-                            self.save();
-                        }
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let can_open = selected_rec.is_some();
-                        let open_btn = egui::Button::new(
-                            RichText::new("Open Puzzle").color(Color32::WHITE),
-                        )
-                        .fill(Color32::from_rgb(24, 108, 152))
-                        .min_size(Vec2::new(104.0, 26.0));
-                        if ui
-                            .add_enabled(can_open, open_btn)
-                            .on_hover_text("Load the selected puzzle")
-                            .clicked()
-                        {
-                            if let Some(rec) = selected_rec {
-                                open_source = Some(rec.source);
+                        // Left: compact isometric 3D voxel thumbnail (1st solution or result)
+                        let (thumb_rect, thumb_resp) =
+                            ui.allocate_exact_size(Vec2::splat(thumb_sz), Sense::hover());
+                        let p = ui.painter();
+                        p.rect_filled(thumb_rect, 4.0, pal.bar_bg);
+                        p.rect_stroke(
+                            thumb_rect,
+                            4.0,
+                            Stroke::new(1.0, pal.border),
+                            StrokeKind::Inside,
+                        );
+                        if let Some(ref rec) = selected_rec {
+                            if let Some(ref grid) = rec.preview_grid {
+                                draw_voxel_thumbnail(p, thumb_rect.shrink(5.0), grid);
+                                let tip = if rec.solved {
+                                    format!(
+                                        "1st solution preview ({}×{}×{})",
+                                        grid.max.x, grid.max.y, grid.max.z
+                                    )
+                                } else {
+                                    format!(
+                                        "Result shape preview ({}×{}×{})",
+                                        grid.max.x, grid.max.y, grid.max.z
+                                    )
+                                };
+                                thumb_resp.on_hover_text(tip);
+                            } else {
+                                p.text(
+                                    thumb_rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    "Click Rescan",
+                                    egui::FontId::proportional(11.0),
+                                    pal.list_row_text.linear_multiply(0.55),
+                                );
+                                thumb_resp.on_hover_text(
+                                    "No cached thumbnail yet — click Rescan to generate thumbnails for existing entries",
+                                );
                             }
+                        } else {
+                            p.text(
+                                thumb_rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "Preview",
+                                egui::FontId::proportional(11.0),
+                                pal.list_row_text.linear_multiply(0.45),
+                            );
                         }
-                        if ui
-                            .add(egui::Button::new("Close").min_size(Vec2::new(72.0, 26.0)))
-                            .clicked()
-                        {
-                            close_clicked = true;
-                        }
+
+                        // Right: details + status + action buttons
+                        let right_w = ui.available_width().max(240.0);
+                        ui.allocate_ui(Vec2::new(right_w, footer_h), |ui| {
+                            ui.vertical(|ui| {
+                                ui.allocate_ui(Vec2::new(right_w, 66.0), |ui| {
+                                    if let Some(ref rec) = selected_rec {
+                                        ui.horizontal(|ui| {
+                                            ui.strong(truncate_str(&rec.name, 40));
+                                            ui.weak("—");
+                                            ui.weak(truncate_str(&rec.source.display_path(), 52));
+                                            if !rec.level_str.is_empty() {
+                                                ui.colored_label(
+                                                    pal.info_text,
+                                                    format!("Level {}", rec.level_str),
+                                                );
+                                            }
+                                            if rec.assemblies_count > 0 {
+                                                ui.weak(format!(
+                                                    "({} assemblies)",
+                                                    rec.assemblies_count
+                                                ));
+                                            }
+                                        });
+                                        if !rec.info_snippet.is_empty() {
+                                            ui.weak(truncate_str(&rec.info_snippet, 110));
+                                        }
+                                    } else {
+                                        ui.weak(
+                                            "Select a puzzle row to inspect details or double-click to open.",
+                                        );
+                                    }
+                                });
+
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    if let Some(ref rec) = selected_rec {
+                                        if ui
+                                            .add(
+                                                egui::Button::new("Remove entry")
+                                                    .min_size(Vec2::new(100.0, 26.0)),
+                                            )
+                                            .on_hover_text(
+                                                "Remove this reference from the local library (does not delete the file)",
+                                            )
+                                            .clicked()
+                                        {
+                                            self.remove_by_key(&rec.source.key());
+                                            self.save();
+                                        }
+                                    }
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            let can_open = selected_rec.is_some();
+                                            let open_btn = egui::Button::new(
+                                                RichText::new("Open Puzzle").color(Color32::WHITE),
+                                            )
+                                            .fill(Color32::from_rgb(24, 108, 152))
+                                            .min_size(Vec2::new(104.0, 26.0));
+                                            if ui
+                                                .add_enabled(can_open, open_btn)
+                                                .on_hover_text("Load the selected puzzle")
+                                                .clicked()
+                                            {
+                                                if let Some(rec) = selected_rec {
+                                                    open_source = Some(rec.source);
+                                                }
+                                            }
+                                            if ui
+                                                .add(
+                                                    egui::Button::new("Close")
+                                                        .min_size(Vec2::new(72.0, 26.0)),
+                                                )
+                                                .on_hover_text("Close Puzzle Library")
+                                                .clicked()
+                                            {
+                                                close_clicked = true;
+                                            }
+                                        },
+                                    );
+                                });
+                            });
+                        });
                     });
                 });
 
@@ -1180,6 +1492,149 @@ impl PuzzleLibrary {
 
         *open = win_open && !close_clicked;
         action
+    }
+}
+
+fn shade_rgb(c: Color32, factor: f32) -> Color32 {
+    Color32::from_rgb(
+        (c.r() as f32 * factor).clamp(0.0, 255.0).round() as u8,
+        (c.g() as f32 * factor).clamp(0.0, 255.0).round() as u8,
+        (c.b() as f32 * factor).clamp(0.0, 255.0).round() as u8,
+    )
+}
+
+/// Render a crisp orthographic isometric 3D voxel thumbnail directly via `egui::Painter`
+/// in exact back-to-front painter's order (no GPU context or stored image needed).
+fn draw_voxel_thumbnail(painter: &egui::Painter, rect: Rect, grid: &VoxelGrid) {
+    if grid.max.x <= 0 || grid.max.y <= 0 || grid.max.z <= 0 {
+        return;
+    }
+    const COS30: f32 = 0.8660254;
+    const SIN30: f32 = 0.48;
+    const Y_SCALE: f32 = 0.95;
+
+    let project = |fx: f32, fy: f32, fz: f32| -> (f32, f32) {
+        ((fx + fz) * COS30, fy * Y_SCALE + (fx - fz) * SIN30)
+    };
+
+    // Compute exact projected 2D bounds of all occupied voxels to auto-fit & center.
+    let mut min_sx = f32::INFINITY;
+    let mut max_sx = f32::NEG_INFINITY;
+    let mut min_sy = f32::INFINITY;
+    let mut max_sy = f32::NEG_INFINITY;
+    let mut any = false;
+    for z in 0..grid.max.z {
+        for y in 0..grid.max.y {
+            for x in 0..grid.max.x {
+                if grid.get(x, y, z) == 0 {
+                    continue;
+                }
+                any = true;
+                let fx = x as f32;
+                let fy = y as f32;
+                let fz = z as f32;
+                for (dx, dy, dz) in [
+                    (0.0, 0.0, 0.0),
+                    (1.0, 0.0, 0.0),
+                    (0.0, 1.0, 0.0),
+                    (1.0, 1.0, 0.0),
+                    (0.0, 0.0, 1.0),
+                    (1.0, 0.0, 1.0),
+                    (0.0, 1.0, 1.0),
+                    (1.0, 1.0, 1.0),
+                ] {
+                    let (sx, sy) = project(fx + dx, fy + dy, fz + dz);
+                    min_sx = min_sx.min(sx);
+                    max_sx = max_sx.max(sx);
+                    min_sy = min_sy.min(sy);
+                    max_sy = max_sy.max(sy);
+                }
+            }
+        }
+    }
+    if !any {
+        return;
+    }
+
+    let span_x = (max_sx - min_sx).max(0.1);
+    let span_y = (max_sy - min_sy).max(0.1);
+    let scale = (rect.width() / span_x).min(rect.height() / span_y) * 0.94;
+    let mid_sx = (min_sx + max_sx) * 0.5;
+    let mid_sy = (min_sy + max_sy) * 0.5;
+    let center = rect.center();
+
+    let to_pos = |fx: f32, fy: f32, fz: f32| -> Pos2 {
+        let (sx, sy) = project(fx, fy, fz);
+        Pos2::new(
+            center.x + (sx - mid_sx) * scale,
+            center.y + (sy - mid_sy) * scale,
+        )
+    };
+
+    let edge_stroke = Stroke::new(0.5, Color32::from_rgba_unmultiplied(0, 0, 0, 55));
+
+    // Exact back-to-front painter's order for camera at (+X, +Y_world=-y, +Z_world=-z):
+    // x ascending, y descending, z descending.
+    for x in 0..grid.max.x {
+        for y in (0..grid.max.y).rev() {
+            for z in (0..grid.max.z).rev() {
+                let v = grid.get(x, y, z);
+                if v == 0 {
+                    continue;
+                }
+                let base = if v == PREVIEW_CAGE_ID {
+                    CAGE_COLOR
+                } else {
+                    piece_color(v)
+                };
+                let fx = x as f32;
+                let fy = y as f32;
+                let fz = z as f32;
+
+                // Top face (y - 1)
+                if y == 0 || grid.get(x, y - 1, z) == 0 {
+                    let pts = vec![
+                        to_pos(fx, fy, fz),
+                        to_pos(fx + 1.0, fy, fz),
+                        to_pos(fx + 1.0, fy, fz + 1.0),
+                        to_pos(fx, fy, fz + 1.0),
+                    ];
+                    painter.add(egui::Shape::convex_polygon(
+                        pts,
+                        shade_rgb(base, 1.08),
+                        edge_stroke,
+                    ));
+                }
+                // Right face (x + 1)
+                if x + 1 >= grid.max.x || grid.get(x + 1, y, z) == 0 {
+                    let pts = vec![
+                        to_pos(fx + 1.0, fy, fz),
+                        to_pos(fx + 1.0, fy, fz + 1.0),
+                        to_pos(fx + 1.0, fy + 1.0, fz + 1.0),
+                        to_pos(fx + 1.0, fy + 1.0, fz),
+                    ];
+                    painter.add(egui::Shape::convex_polygon(
+                        pts,
+                        shade_rgb(base, 0.88),
+                        edge_stroke,
+                    ));
+                }
+                // Left face (z - 1)
+                if z == 0 || grid.get(x, y, z - 1) == 0 {
+                    let pts = vec![
+                        to_pos(fx, fy, fz),
+                        to_pos(fx + 1.0, fy, fz),
+                        to_pos(fx + 1.0, fy + 1.0, fz),
+                        to_pos(fx, fy + 1.0, fz),
+                    ];
+                    painter.add(egui::Shape::convex_polygon(
+                        pts,
+                        shade_rgb(base, 0.72),
+                        edge_stroke,
+                    ));
+                }
+            }
+        }
     }
 }
 
@@ -1991,6 +2446,7 @@ mod tests {
         assert!(!rec.has_cage);
         assert_eq!(rec.first_piece_moves, Some(2));
         assert_eq!(rec.total_moves, Some(2));
+        assert!(rec.preview_grid.is_some());
 
         let mut lib = PuzzleLibrary::default();
         lib.upsert(rec.clone());

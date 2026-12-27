@@ -844,6 +844,88 @@ pub fn load_last_puzzle_ref() -> Option<LastPuzzleRef> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowState {
+    pub x: Option<f32>,
+    pub y: Option<f32>,
+    pub width: f32,
+    pub height: f32,
+    pub maximized: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn native_window_state_path() -> Option<std::path::PathBuf> {
+    native_config_dir().map(|d| d.join("window_state.ini"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_window_state(state: &WindowState) -> Result<(), String> {
+    let path = native_window_state_path()
+        .ok_or_else(|| "Could not determine local configuration directory".to_string())?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create config directory: {e}"))?;
+    }
+    let mut text = String::new();
+    if let (Some(x), Some(y)) = (state.x, state.y) {
+        text.push_str(&format!("x={x:.1}\ny={y:.1}\n"));
+    }
+    text.push_str(&format!(
+        "width={:.1}\nheight={:.1}\nmaximized={}\n",
+        state.width.max(360.0),
+        state.height.max(520.0),
+        u8::from(state.maximized),
+    ));
+    std::fs::write(&path, text)
+        .map_err(|e| format!("Failed to write {}: {e}", path.display()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn load_window_state() -> Option<WindowState> {
+    let path = native_window_state_path()?;
+    let raw = std::fs::read_to_string(path).ok()?;
+    let mut x = None;
+    let mut y = None;
+    let mut width = 1280.0_f32;
+    let mut height = 800.0_f32;
+    let mut maximized = false;
+    for line in raw.lines() {
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let k = k.trim();
+        let v = v.trim();
+        match k {
+            "x" => x = v.parse::<f32>().ok().filter(|n| n.is_finite()),
+            "y" => y = v.parse::<f32>().ok().filter(|n| n.is_finite()),
+            "width" => {
+                if let Ok(w) = v.parse::<f32>() {
+                    if w.is_finite() && w >= 360.0 && w <= 16384.0 {
+                        width = w;
+                    }
+                }
+            }
+            "height" => {
+                if let Ok(h) = v.parse::<f32>() {
+                    if h.is_finite() && h >= 520.0 && h <= 16384.0 {
+                        height = h;
+                    }
+                }
+            }
+            "maximized" => maximized = v == "1" || v.eq_ignore_ascii_case("true"),
+            _ => {}
+        }
+    }
+    Some(WindowState {
+        x,
+        y,
+        width,
+        height,
+        maximized,
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn clear_last_puzzle_ref() {
     if let Some(path) = native_last_puzzle_path() {
         let _ = std::fs::remove_file(path);

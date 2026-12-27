@@ -768,6 +768,7 @@ pub struct SavedViewportKey {
     pub shadow_milli: u16,
     pub checkered_milli: u16,
     pub chamfer_milli: u16,
+    pub show_inside_milli: u16,
     pub solid_pieces: bool,
     /// `0` = SolidColors, `1` = WoodPerPiece, `2 + idx` = Wood(idx).
     pub material_tag: u8,
@@ -823,6 +824,8 @@ pub struct SavedMovieData {
     pub step_badge_show_backdrop: bool,
     pub show_aspect_guide: bool,
     pub custom_bg: Option<[u8; 3]>,
+    /// Independent snapshot of the solution used by this movie timeline (serialized as `MOVIESOLUTION`).
+    pub source_solution: Option<Box<PuzzleSolution>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1103,6 +1106,8 @@ pub struct Puzzle {
     pub generator_stats: Option<crate::generator::GeneratorStats>,
     /// Optional resumable generator checkpoint saved to `.puz` as `GENSTATE`.
     pub generator_state: Option<crate::generator::GeneratorCheckpoint>,
+    /// Optional puzzle-level movie timeline (with its own saved solution) serialized as `MOVIE` + `MOVIESOLUTION`.
+    pub movie: Option<SavedMovieData>,
     pub info: Vec<String>,
     pub info_popup: bool,
     pub solve_log: Vec<String>,
@@ -1142,6 +1147,7 @@ impl Puzzle {
             generator_options: None,
             generator_stats: None,
             generator_state: None,
+            movie: None,
             info: Vec::new(),
             info_popup: false,
             solve_log: Vec::new(),

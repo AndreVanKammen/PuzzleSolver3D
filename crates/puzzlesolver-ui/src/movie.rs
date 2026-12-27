@@ -130,6 +130,7 @@ pub struct ViewportKey {
     pub shadow_amount: f32,
     pub checkered_amount: f32,
     pub chamfer_amount: f32,
+    pub show_inside_amount: f32,
     pub solid_pieces: bool,
     pub material: MaterialMode,
 }
@@ -148,6 +149,7 @@ impl ViewportKey {
             shadow_amount: opts.shadow_amount,
             checkered_amount: opts.checkered_amount,
             chamfer_amount: opts.chamfer_amount,
+            show_inside_amount: opts.show_inside_amount,
             solid_pieces: opts.solid_pieces,
             material: opts.material,
         }
@@ -169,6 +171,9 @@ impl ViewportKey {
         }
         if self.texture_amount < 0.98 {
             parts.push(format!("Tex {:.0}%", self.texture_amount * 100.0));
+        }
+        if self.show_inside_amount > 0.02 {
+            parts.push(format!("In {:.0}%", self.show_inside_amount * 100.0));
         }
         if parts.is_empty() {
             "View".to_string()
@@ -562,6 +567,9 @@ pub struct RebuildMovieOptions {
     pub show_step_badge: bool,
     pub overlay_position: OverlayPosition,
     pub overlay_font_size: f32,
+    /// When rebuilding over an existing movie, keep its overlays, viewport/visibility keys,
+    /// badge styling, custom background, loop/speed, and aspect guide.
+    pub preserve_existing: bool,
 }
 
 impl Default for RebuildMovieOptions {
@@ -584,6 +592,7 @@ impl Default for RebuildMovieOptions {
             show_step_badge: true,
             overlay_position: OverlayPosition::BottomLeft,
             overlay_font_size: 30.0,
+            preserve_existing: false,
         }
     }
 }
@@ -634,6 +643,9 @@ pub struct TimelineActions {
 
 pub struct MovieTimeline {
     pub source_solution_idx: Option<usize>,
+    /// Independent snapshot of the solution used by this movie timeline, so playing with
+    /// generations or re-solving never destroys the movie.
+    pub source_solution: Option<PuzzleSolution>,
     pub duration: f32,
     pub playhead: f32,
     pub is_playing: bool,
@@ -654,6 +666,17 @@ pub struct MovieTimeline {
     pub time_range: Option<(f32, f32)>,
     ruler_dragging: bool,
     ruler_anchor: f32,
+    pan_dragging: bool,
+    pan_anchor_x: f32,
+    pan_orig_scroll_x: f32,
+    stretch_dragging: bool,
+    stretch_orig_range: (f32, f32),
+    stretch_orig_dur: f32,
+    stretch_orig_cam: Vec<(f32, f32)>,
+    stretch_orig_step: Vec<(f32, f32)>,
+    stretch_orig_view: Vec<f32>,
+    stretch_orig_vis: Vec<f32>,
+    stretch_orig_ov: Vec<(f32, f32)>,
     drag: Option<DragState>,
     scrubbing: bool,
     pub zoom: f32,
@@ -664,6 +687,7 @@ impl Default for MovieTimeline {
     fn default() -> Self {
         Self {
             source_solution_idx: None,
+            source_solution: None,
             duration: 4.0,
             playhead: 0.0,
             is_playing: false,
@@ -683,6 +707,17 @@ impl Default for MovieTimeline {
             time_range: None,
             ruler_dragging: false,
             ruler_anchor: 0.0,
+            pan_dragging: false,
+            pan_anchor_x: 0.0,
+            pan_orig_scroll_x: 0.0,
+            stretch_dragging: false,
+            stretch_orig_range: (0.0, 0.0),
+            stretch_orig_dur: 0.0,
+            stretch_orig_cam: Vec::new(),
+            stretch_orig_step: Vec::new(),
+            stretch_orig_view: Vec::new(),
+            stretch_orig_vis: Vec::new(),
+            stretch_orig_ov: Vec::new(),
             drag: None,
             scrubbing: false,
             zoom: 1.0,
@@ -701,11 +736,16 @@ impl MovieTimeline {
     }
 
     pub fn is_dragging(&self) -> bool {
-        self.drag.is_some() || self.ruler_dragging || self.scrubbing
+        self.drag.is_some()
+            || self.ruler_dragging
+            || self.scrubbing
+            || self.pan_dragging
+            || self.stretch_dragging
     }
 
     pub fn clear(&mut self) {
         self.source_solution_idx = None;
+        self.source_solution = None;
         self.camera_clips.clear();
         self.step_clips.clear();
         self.viewport_keys.clear();
@@ -716,6 +756,8 @@ impl MovieTimeline {
         self.multi_step.clear();
         self.time_range = None;
         self.ruler_dragging = false;
+        self.pan_dragging = false;
+        self.stretch_dragging = false;
         self.drag = None;
         self.scrubbing = false;
         self.playhead = 0.0;
@@ -773,6 +815,7 @@ impl MovieTimeline {
                     shadow_milli: (k.shadow_amount.clamp(0.0, 2.0) * 1000.0).round() as u16,
                     checkered_milli: (k.checkered_amount.clamp(0.0, 1.0) * 1000.0).round() as u16,
                     chamfer_milli: (k.chamfer_amount.clamp(0.0, 1.0) * 1000.0).round() as u16,
+                    show_inside_milli: (k.show_inside_amount.clamp(0.0, 1.0) * 1000.0).round() as u16,
                     solid_pieces: k.solid_pieces,
                     material_tag: mat_to_tag(k.material),
                 })
@@ -826,6 +869,11 @@ impl MovieTimeline {
             step_badge_show_backdrop: self.step_badge.show_backdrop,
             show_aspect_guide: self.show_aspect_guide,
             custom_bg: self.custom_bg,
+            source_solution: self.source_solution.as_ref().map(|s| {
+                let mut clean = s.clone();
+                clean.movie = None;
+                Box::new(clean)
+            }),
         }
     }
 
@@ -879,6 +927,7 @@ impl MovieTimeline {
                 shadow_amount: (k.shadow_milli as f32 / 1000.0).clamp(0.0, 1.35),
                 checkered_amount: (k.checkered_milli as f32 / 1000.0).clamp(0.0, 1.0),
                 chamfer_amount: (k.chamfer_milli as f32 / 1000.0).clamp(0.0, 0.16),
+                show_inside_amount: (k.show_inside_milli as f32 / 1000.0).clamp(0.0, 1.0),
                 solid_pieces: k.solid_pieces,
                 material: tag_to_mat(k.material_tag),
             })
@@ -931,11 +980,20 @@ impl MovieTimeline {
         };
         self.show_aspect_guide = data.show_aspect_guide;
         self.custom_bg = data.custom_bg;
+        if let Some(ref sol) = data.source_solution {
+            let mut clean = (**sol).clone();
+            clean.movie = None;
+            self.source_solution = Some(clean);
+        } else {
+            self.source_solution = None;
+        }
         self.selected = None;
         self.multi_cam.clear();
         self.multi_step.clear();
         self.time_range = None;
         self.ruler_dragging = false;
+        self.pan_dragging = false;
+        self.stretch_dragging = false;
         self.drag = None;
         self.scrubbing = false;
         self.playhead = 0.0;
@@ -1179,12 +1237,33 @@ impl MovieTimeline {
     ) where
         F: Fn(&PuzzleSolution, usize, f32, Option<SavedCameraPose>) -> SavedCameraPose,
     {
+        let preserved = if opts.preserve_existing && !self.is_empty() {
+            Some((
+                self.looping,
+                self.speed,
+                self.show_aspect_guide,
+                self.custom_bg,
+                self.step_badge.clone(),
+                self.overlay_clips.clone(),
+                self.viewport_keys.clone(),
+                self.visibility_keys.clone(),
+            ))
+        } else {
+            None
+        };
+        let keep_old_overlays = preserved
+            .as_ref()
+            .is_some_and(|p| !p.5.is_empty());
+
         self.camera_clips.clear();
         self.step_clips.clear();
         self.viewport_keys.clear();
         self.visibility_keys.clear();
         self.overlay_clips.clear();
         self.source_solution_idx = Some(sol_idx);
+        let mut sol_snapshot = sol.clone();
+        sol_snapshot.movie = None;
+        self.source_solution = Some(sol_snapshot);
         self.selected = None;
         self.multi_cam.clear();
         self.multi_step.clear();
@@ -1204,8 +1283,8 @@ impl MovieTimeline {
         let mut prev_pose = hero_pose;
         let mut t = 0.0_f32;
 
-        // 1. Optional info overlay intro
-        if opts.include_info_overlay {
+        // 1. Optional info overlay intro (skip when preserving existing overlays)
+        if opts.include_info_overlay && !keep_old_overlays {
             let dur = opts.info_duration.clamp(1.0, 20.0);
             let fo = opts.info_fade_out.clamp(0.0, dur * 0.5);
             self.overlay_clips.push(OverlayClip::from_puzzle_info(
@@ -1270,6 +1349,7 @@ impl MovieTimeline {
                 t += 0.5;
             }
             self.duration = t.max(opts.info_duration).max(2.0);
+            Self::restore_preserved_movie_parts(self, preserved, opts);
             return;
         }
 
@@ -1330,6 +1410,7 @@ impl MovieTimeline {
                 t = 1.5;
             }
             self.duration = (t + 0.5).max(2.0);
+            Self::restore_preserved_movie_parts(self, preserved, opts);
             return;
         }
 
@@ -1459,6 +1540,71 @@ impl MovieTimeline {
         }
 
         self.duration = (t + 0.75).max(opts.info_duration).max(2.0);
+        Self::restore_preserved_movie_parts(self, preserved, opts);
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn restore_preserved_movie_parts(
+        &mut self,
+        preserved: Option<(
+            bool,
+            f32,
+            bool,
+            Option<[u8; 3]>,
+            StepBadgeSettings,
+            Vec<OverlayClip>,
+            Vec<ViewportKey>,
+            Vec<VisibilityKey>,
+        )>,
+        opts: &RebuildMovieOptions,
+    ) {
+        let Some((
+            looping,
+            speed,
+            show_aspect_guide,
+            custom_bg,
+            mut badge,
+            overlays,
+            mut view_keys,
+            mut vis_keys,
+        )) = preserved
+        else {
+            return;
+        };
+        let spoiler_free = opts.preset == RebuildPreset::SpoilerFree;
+        self.looping = looping;
+        self.speed = speed;
+        self.show_aspect_guide = show_aspect_guide;
+        self.custom_bg = custom_bg;
+        badge.enabled = !spoiler_free && opts.show_step_badge;
+        self.step_badge = badge;
+
+        if !overlays.is_empty() {
+            let max_ov_end = overlays.iter().map(|o| o.end).fold(0.0_f32, f32::max);
+            if max_ov_end > self.duration {
+                self.duration = max_ov_end;
+            }
+            self.overlay_clips = overlays;
+        }
+        if !view_keys.is_empty() {
+            for k in &mut view_keys {
+                k.time = k.time.clamp(0.0, self.duration);
+            }
+            view_keys.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
+            self.viewport_keys = view_keys;
+        }
+        if !vis_keys.is_empty() {
+            let allow_grid = spoiler_free
+                || (opts.preset == RebuildPreset::FullShowcase && opts.include_pieces_intro);
+            for k in &mut vis_keys {
+                k.time = k.time.clamp(0.0, self.duration);
+                if !allow_grid {
+                    k.show_pieces_grid = false;
+                }
+            }
+            vis_keys.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
+            self.visibility_keys = vis_keys;
+        }
     }
 
     /// Advance the playhead by `dt` seconds when playing. Returns `true` if a repaint is needed.
@@ -1570,6 +1716,7 @@ impl MovieTimeline {
             o.shadow_amount = k.shadow_amount;
             o.checkered_amount = k.checkered_amount;
             o.chamfer_amount = k.chamfer_amount;
+            o.show_inside_amount = k.show_inside_amount;
             o.solid_pieces = k.solid_pieces;
             o.material = k.material;
         };
@@ -1595,6 +1742,8 @@ impl MovieTimeline {
                 out.checkered_amount =
                     a.checkered_amount + (b.checkered_amount - a.checkered_amount) * u;
                 out.chamfer_amount = a.chamfer_amount + (b.chamfer_amount - a.chamfer_amount) * u;
+                out.show_inside_amount =
+                    a.show_inside_amount + (b.show_inside_amount - a.show_inside_amount) * u;
                 if u >= 0.5 {
                     out.solid_pieces = b.solid_pieces;
                     out.material = b.material;
@@ -1808,8 +1957,13 @@ impl MovieTimeline {
 
     pub fn add_viewport_key_at(&mut self, time: f32, opts: &VoxelRenderOptions) {
         let time = time.clamp(0.0, self.duration);
-        let key = ViewportKey::from_options(time, opts);
         let idx = self.viewport_keys.partition_point(|k| k.time <= time);
+        let mut key = if idx > 0 {
+            self.viewport_keys[idx - 1]
+        } else {
+            ViewportKey::from_options(time, opts)
+        };
+        key.time = time;
         self.viewport_keys.insert(idx, key);
         self.multi_cam.clear();
         self.multi_step.clear();
@@ -1824,8 +1978,13 @@ impl MovieTimeline {
         show_pieces_grid: bool,
     ) {
         let time = time.clamp(0.0, self.duration);
-        let key = VisibilityKey::from_options(time, opts, show_pieces_grid);
         let idx = self.visibility_keys.partition_point(|k| k.time <= time);
+        let mut key = if idx > 0 {
+            self.visibility_keys[idx - 1]
+        } else {
+            VisibilityKey::from_options(time, opts, show_pieces_grid)
+        };
+        key.time = time;
         self.visibility_keys.insert(idx, key);
         self.multi_cam.clear();
         self.multi_step.clear();
@@ -1835,18 +1994,28 @@ impl MovieTimeline {
 
     pub fn add_overlay_clip_at(&mut self, time: f32, info: &PuzzleInfoSummary) {
         let start = time.clamp(0.0, (self.duration - MIN_CLIP_DUR).max(0.0));
-        let end = (start + 3.0).min(self.duration).max(start + MIN_CLIP_DUR);
-        let clip = OverlayClip::from_puzzle_info(
-            start,
-            end,
-            0.35,
-            0.7,
-            info,
-            false,
-            OverlayPosition::BottomLeft,
-            30.0,
-        );
         let idx = self.overlay_clips.partition_point(|c| c.start <= start);
+        let clip = if idx > 0 {
+            let prev = &self.overlay_clips[idx - 1];
+            let dur = (prev.end - prev.start).max(MIN_CLIP_DUR);
+            let end = (start + dur).min(self.duration).max(start + MIN_CLIP_DUR);
+            let mut c = prev.clone();
+            c.start = start;
+            c.end = end;
+            c
+        } else {
+            let end = (start + 3.0).min(self.duration).max(start + MIN_CLIP_DUR);
+            OverlayClip::from_puzzle_info(
+                start,
+                end,
+                0.35,
+                0.7,
+                info,
+                false,
+                OverlayPosition::BottomLeft,
+                30.0,
+            )
+        };
         self.overlay_clips.insert(idx, clip);
         self.multi_cam.clear();
         self.multi_step.clear();
@@ -2563,8 +2732,38 @@ impl MovieTimeline {
             }
         } else if resp.drag_started() || resp.clicked() {
             if let Some(pos) = ptr {
+                let stretch_rect = self.time_range.and_then(|(r0, r1)| {
+                    if (r1 - r0) >= 0.04 {
+                        let rx1 = time_to_x(r1);
+                        let hw = 22.0;
+                        let hh = ruler_rect.height().min(18.0);
+                        Some(Rect::from_min_max(
+                            Pos2::new(rx1 - hw, ruler_rect.top()),
+                            Pos2::new(rx1, ruler_rect.top() + hh),
+                        ))
+                    } else {
+                        None
+                    }
+                });
                 let additive = ui.input(|i| i.modifiers.shift || i.modifiers.command);
-                if let Some(sel) = hit_test(pos, self) {
+                if stretch_rect.is_some_and(|sr| sr.contains(pos)) && resp.drag_started() {
+                    if let Some((r0, r1)) = self.time_range {
+                        self.stretch_dragging = true;
+                        self.stretch_orig_range = (r0, r1);
+                        self.stretch_orig_dur = self.duration;
+                        self.stretch_orig_cam =
+                            self.camera_clips.iter().map(|c| (c.start, c.end)).collect();
+                        self.stretch_orig_step =
+                            self.step_clips.iter().map(|c| (c.start, c.end)).collect();
+                        self.stretch_orig_view =
+                            self.viewport_keys.iter().map(|k| k.time).collect();
+                        self.stretch_orig_vis =
+                            self.visibility_keys.iter().map(|k| k.time).collect();
+                        self.stretch_orig_ov =
+                            self.overlay_clips.iter().map(|c| (c.start, c.end)).collect();
+                        self.is_playing = false;
+                    }
+                } else if let Some(sel) = hit_test(pos, self) {
                     if additive && resp.clicked() {
                         match sel {
                             MovieSelection::CameraStart(i)
@@ -2662,16 +2861,16 @@ impl MovieTimeline {
                         }
                     }
                 } else {
-                    // Dragging on the ruler header selects a time range (to insert/delete time);
-                    // dragging on empty track space scrubs the playhead.
-                    self.selected = None;
-                    self.multi_cam.clear();
-                    self.multi_step.clear();
+                    // Dragging on the ruler header selects a time range (to insert/delete/stretch time);
+                    // dragging on the playhead scrubs it; dragging on empty track space pans sideways.
                     let on_playhead = (pos.x - time_to_x(self.playhead)).abs() <= 10.0;
                     let t_click = x_to_time(pos.x);
-                    self.playhead = t_click;
-                    self.is_playing = false;
                     if ruler_rect.contains(pos) && !on_playhead {
+                        self.selected = None;
+                        self.multi_cam.clear();
+                        self.multi_step.clear();
+                        self.playhead = t_click;
+                        self.is_playing = false;
                         if resp.drag_started() {
                             self.ruler_dragging = true;
                             self.ruler_anchor = t_click;
@@ -2679,13 +2878,24 @@ impl MovieTimeline {
                         } else {
                             self.time_range = None;
                         }
-                    } else {
-                        if !on_playhead {
-                            self.time_range = None;
-                        }
+                    } else if on_playhead {
+                        self.selected = None;
+                        self.multi_cam.clear();
+                        self.multi_step.clear();
+                        self.playhead = t_click;
+                        self.is_playing = false;
                         if resp.drag_started() {
                             self.scrubbing = true;
                         }
+                    } else if resp.drag_started() {
+                        self.pan_dragging = true;
+                        self.pan_anchor_x = pos.x;
+                        self.pan_orig_scroll_x = self.scroll_x;
+                    } else if resp.clicked() {
+                        self.selected = None;
+                        self.multi_cam.clear();
+                        self.multi_step.clear();
+                        self.time_range = None;
                     }
                 }
             }
@@ -2803,6 +3013,48 @@ impl MovieTimeline {
                         }
                         _ => {}
                     }
+                } else if self.stretch_dragging {
+                    let (r0, r1) = self.stretch_orig_range;
+                    let orig_span = (r1 - r0).max(0.05);
+                    let raw_t = ((pos.x - track_area.left() - pad_x + scroll_x) / usable_w)
+                        * self.stretch_orig_dur.max(0.5);
+                    let new_r1 = raw_t.max(r0 + 0.05);
+                    let new_span = new_r1 - r0;
+                    let delta = new_r1 - r1;
+                    let map_t = |t: f32| -> f32 {
+                        if t <= r0 {
+                            t
+                        } else if t >= r1 {
+                            t + delta
+                        } else {
+                            r0 + (t - r0) * (new_span / orig_span)
+                        }
+                    };
+                    for (c, &(os, oe)) in self.camera_clips.iter_mut().zip(&self.stretch_orig_cam) {
+                        c.start = map_t(os);
+                        c.end = map_t(oe).max(c.start + 0.02);
+                    }
+                    for (c, &(os, oe)) in self.step_clips.iter_mut().zip(&self.stretch_orig_step) {
+                        c.start = map_t(os);
+                        c.end = map_t(oe).max(c.start + 0.02);
+                    }
+                    for (k, &ot) in self.viewport_keys.iter_mut().zip(&self.stretch_orig_view) {
+                        k.time = map_t(ot);
+                    }
+                    for (k, &ot) in self.visibility_keys.iter_mut().zip(&self.stretch_orig_vis) {
+                        k.time = map_t(ot);
+                    }
+                    for (c, &(os, oe)) in self.overlay_clips.iter_mut().zip(&self.stretch_orig_ov) {
+                        c.start = map_t(os);
+                        c.end = map_t(oe).max(c.start + 0.02);
+                    }
+                    self.time_range = Some((r0, new_r1));
+                    self.duration = (self.stretch_orig_dur + delta).max(new_r1).max(1.0);
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                } else if self.pan_dragging {
+                    let dx = pos.x - self.pan_anchor_x;
+                    self.scroll_x = (self.pan_orig_scroll_x - dx).clamp(0.0, max_scroll);
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                 } else if self.ruler_dragging {
                     let a = self.ruler_anchor;
                     let (r0, r1) = if a <= nt { (a, nt) } else { (nt, a) };
@@ -2832,6 +3084,8 @@ impl MovieTimeline {
                 }
             }
             self.scrubbing = false;
+            self.pan_dragging = false;
+            self.stretch_dragging = false;
         }
 
         // Draw selected time range highlight across ruler & all 5 tracks
@@ -2883,6 +3137,37 @@ impl MovieTimeline {
                         small_font.clone(),
                         pal.accent_fg,
                     );
+                }
+                // Small `<>` stretch/contract handle at the top-right corner of the selection.
+                let hw = 22.0;
+                let hh = ruler_rect.height().min(18.0);
+                let stretch_rect = Rect::from_min_max(
+                    Pos2::new(rx1 - hw, ruler_rect.top()),
+                    Pos2::new(rx1, ruler_rect.top() + hh),
+                );
+                let hovered = self.stretch_dragging
+                    || ptr.is_some_and(|pt| stretch_rect.contains(pt));
+                let h_fill = if hovered {
+                    pal.accent_border
+                } else {
+                    pal.accent_bg
+                };
+                tp.rect_filled(stretch_rect, 2.0, h_fill);
+                tp.rect_stroke(
+                    stretch_rect,
+                    2.0,
+                    Stroke::new(1.0, pal.accent_fg),
+                    egui::StrokeKind::Inside,
+                );
+                tp.text(
+                    stretch_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "<>",
+                    small_font.clone(),
+                    pal.accent_fg,
+                );
+                if hovered && !self.drag.is_some() && !self.pan_dragging {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                 }
             }
         }

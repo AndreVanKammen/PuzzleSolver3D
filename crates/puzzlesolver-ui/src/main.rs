@@ -25,10 +25,22 @@ fn main() -> eframe::Result<()> {
     #[cfg(target_os = "linux")]
     ensure_linux_desktop_icon();
 
+    let saved_win = preferences::load_window_state();
+    let init_size = saved_win
+        .map(|s| [s.width.max(360.0), s.height.max(520.0)])
+        .unwrap_or([1280.0, 800.0]);
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title("PuzzleSolver 3D")
-        .with_inner_size([1280.0, 800.0])
+        .with_inner_size(init_size)
         .with_min_inner_size([360.0, 520.0]);
+    if let Some(state) = saved_win {
+        if let (Some(x), Some(y)) = (state.x, state.y) {
+            viewport = viewport.with_position([x, y]);
+        }
+        if state.maximized {
+            viewport = viewport.with_maximized(true);
+        }
+    }
     #[cfg(target_os = "linux")]
     {
         viewport = viewport.with_app_id(LINUX_APP_ID);

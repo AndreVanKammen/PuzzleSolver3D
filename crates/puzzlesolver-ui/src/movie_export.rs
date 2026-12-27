@@ -149,6 +149,8 @@ pub struct MovieExportSettings {
     pub height: u32,
     pub fps: u32,
     pub quality: ExportQuality,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub use_hw_accel: bool,
 }
 
 impl Default for MovieExportSettings {
@@ -160,6 +162,7 @@ impl Default for MovieExportSettings {
             height: 1080,
             fps: 30,
             quality: ExportQuality::High,
+            use_hw_accel: true,
         }
     }
 }
@@ -205,6 +208,46 @@ pub fn ffmpeg_available() -> bool {
     false
 }
 
+/// Detect the best available hardware-accelerated H.264 encoder supported by `ffmpeg`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn detect_hw_h264_encoder() -> Option<&'static str> {
+    static DETECTED: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+    *DETECTED.get_or_init(|| {
+        let out = Command::new("ffmpeg")
+            .args(["-hide_banner", "-encoders"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let listing = String::from_utf8_lossy(&out.stdout);
+        for candidate in [
+            "h264_nvenc",
+            "h264_videotoolbox",
+            "h264_qsv",
+            "h264_vaapi",
+            "h264_amf",
+        ] {
+            if !listing.contains(candidate) {
+                continue;
+            }
+            if candidate == "h264_vaapi" && !Path::new("/dev/dri/renderD128").exists() {
+                continue;
+            }
+            return Some(candidate);
+        }
+        None
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+#[allow(dead_code)]
+pub fn detect_hw_h264_encoder() -> Option<&'static str> {
+    None
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 enum ExportWriter {
     Ffmpeg {
@@ -226,6 +269,7 @@ pub struct ActiveMovieExport {
     pub duration: f32,
     pub current_frame: usize,
     pub total_frames: usize,
+    pub encoder_name: String,
     writer: ExportWriter,
 }
 
@@ -238,8 +282,10 @@ impl ActiveMovieExport {
     ) -> Result<Self, String> {
         let (width, height) = settings.clamped_dims();
         let total_frames = settings.total_frames(duration);
+        let encoder_name: String;
 
         let writer = if matches!(settings.format, ExportFormat::PngSequence) {
+            encoder_name = "PNG".to_string();
             let dir = output_path
                 .parent()
                 .map(Path::to_path_buf)
@@ -267,23 +313,143 @@ impl ActiveMovieExport {
 
             match settings.format {
                 ExportFormat::Mp4H264 => {
-                    cmd.args([
-                        "-c:v",
-                        "libx264",
-                        "-preset",
-                        "medium",
-                        "-crf",
-                        settings.quality.h264_crf(),
-                        "-pix_fmt",
-                        "yuv420p",
-                        "-movflags",
-                        "+faststart",
-                    ]);
+                    let hw_enc = if settings.use_hw_accel {
+                        detect_hw_h264_encoder()
+                    } else {
+                        None
+                    };
+                    match hw_enc {
+                        Some("h264_nvenc") => {
+                            encoder_name = "h264_nvenc".to_string();
+                            let cq = match settings.quality {
+                                ExportQuality::Low => "30",
+                                ExportQuality::Medium => "24",
+                                ExportQuality::High => "19",
+                                ExportQuality::Lossless => "0",
+                            };
+                            cmd.args([
+                                "-c:v",
+                                "h264_nvenc",
+                                "-preset",
+                                "p4",
+                                "-rc",
+                                "vbr",
+                                "-cq",
+                                cq,
+                                "-pix_fmt",
+                                "yuv420p",
+                                "-movflags",
+                                "+faststart",
+                            ]);
+                        }
+                        Some("h264_videotoolbox") => {
+                            encoder_name = "h264_videotoolbox".to_string();
+                            let qv = match settings.quality {
+                                ExportQuality::Low => "45",
+                                ExportQuality::Medium => "60",
+                                ExportQuality::High => "75",
+                                ExportQuality::Lossless => "95",
+                            };
+                            cmd.args([
+                                "-c:v",
+                                "h264_videotoolbox",
+                                "-q:v",
+                                qv,
+                                "-pix_fmt",
+                                "yuv420p",
+                                "-movflags",
+                                "+faststart",
+                            ]);
+                        }
+                        Some("h264_qsv") => {
+                            encoder_name = "h264_qsv".to_string();
+                            let gq = match settings.quality {
+                                ExportQuality::Low => "30",
+                                ExportQuality::Medium => "24",
+                                ExportQuality::High => "19",
+                                ExportQuality::Lossless => "1",
+                            };
+                            cmd.args([
+                                "-c:v",
+                                "h264_qsv",
+                                "-global_quality",
+                                gq,
+                                "-pix_fmt",
+                                "nv12",
+                                "-movflags",
+                                "+faststart",
+                            ]);
+                        }
+                        Some("h264_vaapi") => {
+                            encoder_name = "h264_vaapi".to_string();
+                            let qp = match settings.quality {
+                                ExportQuality::Low => "30",
+                                ExportQuality::Medium => "24",
+                                ExportQuality::High => "19",
+                                ExportQuality::Lossless => "1",
+                            };
+                            cmd.args([
+                                "-vaapi_device",
+                                "/dev/dri/renderD128",
+                                "-vf",
+                                "format=nv12,hwupload",
+                                "-c:v",
+                                "h264_vaapi",
+                                "-qp",
+                                qp,
+                                "-movflags",
+                                "+faststart",
+                            ]);
+                        }
+                        Some("h264_amf") => {
+                            encoder_name = "h264_amf".to_string();
+                            let qp = match settings.quality {
+                                ExportQuality::Low => "30",
+                                ExportQuality::Medium => "24",
+                                ExportQuality::High => "19",
+                                ExportQuality::Lossless => "1",
+                            };
+                            cmd.args([
+                                "-c:v",
+                                "h264_amf",
+                                "-rc",
+                                "cqp",
+                                "-qp_i",
+                                qp,
+                                "-qp_p",
+                                qp,
+                                "-pix_fmt",
+                                "yuv420p",
+                                "-movflags",
+                                "+faststart",
+                            ]);
+                        }
+                        _ => {
+                            encoder_name = "libx264".to_string();
+                            cmd.args([
+                                "-c:v",
+                                "libx264",
+                                "-preset",
+                                "fast",
+                                "-crf",
+                                settings.quality.h264_crf(),
+                                "-pix_fmt",
+                                "yuv420p",
+                                "-movflags",
+                                "+faststart",
+                            ]);
+                        }
+                    }
                 }
                 ExportFormat::WebmVp9 => {
+                    encoder_name = "libvpx-vp9".to_string();
                     cmd.args([
                         "-c:v",
                         "libvpx-vp9",
+                        "-row-mt",
+                        "1",
+                        "-cpu-used",
+                        "4",
                         "-crf",
                         settings.quality.vp9_crf(),
                         "-b:v",
@@ -293,6 +459,7 @@ impl ActiveMovieExport {
                     ]);
                 }
                 ExportFormat::Gif => {
+                    encoder_name = "gif".to_string();
                     cmd.args([
                         "-vf",
                         "split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer",
@@ -327,6 +494,7 @@ impl ActiveMovieExport {
             duration,
             current_frame: 0,
             total_frames,
+            encoder_name,
             writer,
         })
     }
@@ -382,8 +550,9 @@ impl ActiveMovieExport {
                     return Err(format!("ffmpeg exited with status {status}"));
                 }
                 Ok(format!(
-                    "Exported {} ({} frames) to {}",
+                    "Exported {} ({}, {} frames) to {}",
                     self.settings.format.label(),
+                    self.encoder_name,
                     self.current_frame,
                     self.output_path.display()
                 ))

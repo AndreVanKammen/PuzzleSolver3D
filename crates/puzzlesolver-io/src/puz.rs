@@ -355,326 +355,7 @@ fn read_solution_directive(
         {
             let mline_no = *cursor + 1;
             *cursor += 1;
-            if peek_tokens.len() < 6 {
-                return Err(ParseError::InvalidSyntax {
-                    line: mline_no,
-                    message: "MOVIE requires 5 fields: duration_ms,looping,speed_pct,cam_count,step_count".to_string(),
-                });
-            }
-            let duration_ms = parse_u64(mline_no, peek_tokens[1])? as u32;
-            let looping = parse_u8(mline_no, peek_tokens[2])? != 0;
-            let speed_pct = parse_u64(mline_no, peek_tokens[3])? as u32;
-            let cam_count = parse_usize(mline_no, peek_tokens[4])?;
-            let step_count = parse_usize(mline_no, peek_tokens[5])?;
-            let view_count = peek_tokens
-                .get(6)
-                .map(|t| parse_usize(mline_no, t))
-                .transpose()?
-                .unwrap_or(0);
-            let vis_count = peek_tokens
-                .get(7)
-                .map(|t| parse_usize(mline_no, t))
-                .transpose()?
-                .unwrap_or(0);
-            let ov_count = peek_tokens
-                .get(8)
-                .map(|t| parse_usize(mline_no, t))
-                .transpose()?
-                .unwrap_or(0);
-            let step_badge_enabled = peek_tokens
-                .get(9)
-                .map(|t| parse_u8(mline_no, t))
-                .transpose()?
-                .unwrap_or(0)
-                != 0;
-            let step_badge_pos = peek_tokens
-                .get(10)
-                .map(|t| parse_u8(mline_no, t))
-                .transpose()?
-                .unwrap_or(2);
-            let step_badge_size_milli = peek_tokens
-                .get(11)
-                .map(|t| parse_u64(mline_no, t))
-                .transpose()?
-                .map_or(18_000, |v| v as u32);
-            let show_aspect_guide = peek_tokens
-                .get(12)
-                .map(|t| parse_u8(mline_no, t))
-                .transpose()?
-                .unwrap_or(0)
-                != 0;
-            let custom_bg = if peek_tokens.len() >= 17
-                && parse_u8(mline_no, peek_tokens[13])? != 0
-            {
-                Some([
-                    parse_u8(mline_no, peek_tokens[14])?,
-                    parse_u8(mline_no, peek_tokens[15])?,
-                    parse_u8(mline_no, peek_tokens[16])?,
-                ])
-            } else {
-                None
-            };
-            let step_badge_font = peek_tokens
-                .get(17)
-                .map(|t| parse_u8(mline_no, t))
-                .transpose()?
-                .unwrap_or(1);
-            let step_badge_text_color = if peek_tokens.len() >= 22 {
-                [
-                    parse_u8(mline_no, peek_tokens[18])?,
-                    parse_u8(mline_no, peek_tokens[19])?,
-                    parse_u8(mline_no, peek_tokens[20])?,
-                    parse_u8(mline_no, peek_tokens[21])?,
-                ]
-            } else {
-                [242, 246, 255, 255]
-            };
-            let step_badge_bg_color = if peek_tokens.len() >= 26 {
-                [
-                    parse_u8(mline_no, peek_tokens[22])?,
-                    parse_u8(mline_no, peek_tokens[23])?,
-                    parse_u8(mline_no, peek_tokens[24])?,
-                    parse_u8(mline_no, peek_tokens[25])?,
-                ]
-            } else {
-                [16, 20, 28, 165]
-            };
-            let step_badge_show_backdrop = peek_tokens
-                .get(26)
-                .map(|t| parse_u8(mline_no, t))
-                .transpose()?
-                .map_or(true, |v| v != 0);
-            let mut camera_clips = Vec::with_capacity(cam_count);
-            for _ in 0..cam_count {
-                if *cursor >= lines.len() {
-                    return Err(ParseError::UnexpectedEof {
-                        line: *cursor + 1,
-                        context: "MOVIE camera clip",
-                    });
-                }
-                let cline_no = *cursor + 1;
-                let toks: Vec<&str> = lines[*cursor]
-                    .split(|c: char| c == ',' || c == ' ' || c == '\t')
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                *cursor += 1;
-                if toks.len() < 16 || !toks[0].eq_ignore_ascii_case("C") {
-                    return Err(ParseError::InvalidSyntax {
-                        line: cline_no,
-                        message: "MOVIE camera clip expects C + 15 fields".to_string(),
-                    });
-                }
-                let start_ms = parse_u64(cline_no, toks[1])? as u32;
-                let end_ms = parse_u64(cline_no, toks[2])? as u32;
-                let ease = parse_u8(cline_no, toks[3])?;
-                let syaw = parse_f32(cline_no, toks[4])?;
-                let spitch = parse_f32(cline_no, toks[5])?;
-                let sdist = parse_f32(cline_no, toks[6])?;
-                let stx = parse_f32(cline_no, toks[7])?;
-                let sty = parse_f32(cline_no, toks[8])?;
-                let stz = parse_f32(cline_no, toks[9])?;
-                let eyaw = parse_f32(cline_no, toks[10])?;
-                let epitch = parse_f32(cline_no, toks[11])?;
-                let edist = parse_f32(cline_no, toks[12])?;
-                let etx = parse_f32(cline_no, toks[13])?;
-                let ety = parse_f32(cline_no, toks[14])?;
-                let etz = parse_f32(cline_no, toks[15])?;
-                camera_clips.push(SavedCameraClip {
-                    start_ms,
-                    end_ms,
-                    ease,
-                    start_pose: SavedCameraPose::from_f32(syaw, spitch, sdist, [stx, sty, stz]),
-                    end_pose: SavedCameraPose::from_f32(eyaw, epitch, edist, [etx, ety, etz]),
-                });
-            }
-            let mut step_clips = Vec::with_capacity(step_count);
-            for _ in 0..step_count {
-                if *cursor >= lines.len() {
-                    return Err(ParseError::UnexpectedEof {
-                        line: *cursor + 1,
-                        context: "MOVIE step clip",
-                    });
-                }
-                let sline_no = *cursor + 1;
-                let toks: Vec<&str> = lines[*cursor]
-                    .split(|c: char| c == ',' || c == ' ' || c == '\t')
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                *cursor += 1;
-                if toks.len() < 6 || !toks[0].eq_ignore_ascii_case("S") {
-                    return Err(ParseError::InvalidSyntax {
-                        line: sline_no,
-                        message: "MOVIE step clip expects S + 5 fields".to_string(),
-                    });
-                }
-                let start_ms = parse_u64(sline_no, toks[1])? as u32;
-                let end_ms = parse_u64(sline_no, toks[2])? as u32;
-                let ease = parse_u8(sline_no, toks[3])?;
-                let from_step_milli = parse_i64(sline_no, toks[4])? as i32;
-                let to_step_milli = parse_i64(sline_no, toks[5])? as i32;
-                step_clips.push(SavedStepClip {
-                    start_ms,
-                    end_ms,
-                    ease,
-                    from_step_milli,
-                    to_step_milli,
-                });
-            }
-            let mut viewport_keys = Vec::with_capacity(view_count);
-            for _ in 0..view_count {
-                if *cursor >= lines.len() {
-                    return Err(ParseError::UnexpectedEof {
-                        line: *cursor + 1,
-                        context: "MOVIE viewport key",
-                    });
-                }
-                let vline_no = *cursor + 1;
-                let toks: Vec<&str> = lines[*cursor]
-                    .split(|c: char| c == ',' || c == ' ' || c == '\t')
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                *cursor += 1;
-                if toks.len() < 13 || !toks[0].eq_ignore_ascii_case("V") {
-                    return Err(ParseError::InvalidSyntax {
-                        line: vline_no,
-                        message: "MOVIE viewport key expects V + 12 fields".to_string(),
-                    });
-                }
-                let shadow_milli = if toks.len() >= 14 {
-                    parse_u64(vline_no, toks[13])? as u16
-                } else {
-                    1000
-                };
-                viewport_keys.push(SavedViewportKey {
-                    time_ms: parse_u64(vline_no, toks[1])? as u32,
-                    ease: parse_u8(vline_no, toks[2])?,
-                    exploded_milli: parse_u64(vline_no, toks[3])? as u16,
-                    opacity_milli: parse_u64(vline_no, toks[4])? as u16,
-                    open_milli: parse_u64(vline_no, toks[5])? as u16,
-                    edges_milli: parse_u64(vline_no, toks[6])? as u16,
-                    wood_tint_milli: parse_u64(vline_no, toks[7])? as u16,
-                    texture_milli: parse_u64(vline_no, toks[8])? as u16,
-                    shadow_milli,
-                    checkered_milli: parse_u64(vline_no, toks[9])? as u16,
-                    chamfer_milli: parse_u64(vline_no, toks[10])? as u16,
-                    solid_pieces: parse_u8(vline_no, toks[11])? != 0,
-                    material_tag: parse_u8(vline_no, toks[12])?,
-                });
-            }
-            let mut visibility_keys = Vec::with_capacity(vis_count);
-            for _ in 0..vis_count {
-                if *cursor >= lines.len() {
-                    return Err(ParseError::UnexpectedEof {
-                        line: *cursor + 1,
-                        context: "MOVIE visibility key",
-                    });
-                }
-                let hline_no = *cursor + 1;
-                let toks: Vec<&str> = lines[*cursor]
-                    .split(|c: char| c == ',' || c == ' ' || c == '\t')
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                *cursor += 1;
-                if toks.len() < 7 || !toks[0].eq_ignore_ascii_case("H") {
-                    return Err(ParseError::InvalidSyntax {
-                        line: hline_no,
-                        message: "MOVIE visibility key expects H + 6 fields".to_string(),
-                    });
-                }
-                visibility_keys.push(SavedVisibilityKey {
-                    time_ms: parse_u64(hline_no, toks[1])? as u32,
-                    fade_ms: parse_u64(hline_no, toks[2])? as u32,
-                    piece_visible_mask: parse_u64(hline_no, toks[3])? as u32,
-                    show_result_overlay: parse_u8(hline_no, toks[4])? != 0,
-                    show_cage: parse_u8(hline_no, toks[5])? != 0,
-                    show_pieces_grid: parse_u8(hline_no, toks[6])? != 0,
-                });
-            }
-            let mut overlay_clips = Vec::with_capacity(ov_count);
-            for _ in 0..ov_count {
-                if *cursor >= lines.len() {
-                    return Err(ParseError::UnexpectedEof {
-                        line: *cursor + 1,
-                        context: "MOVIE overlay clip",
-                    });
-                }
-                let oline_no = *cursor + 1;
-                let toks: Vec<&str> = lines[*cursor]
-                    .split(|c: char| c == ',' || c == ' ' || c == '\t')
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                *cursor += 1;
-                if toks.len() < 17 || !toks[0].eq_ignore_ascii_case("O") {
-                    return Err(ParseError::InvalidSyntax {
-                        line: oline_no,
-                        message: "MOVIE overlay clip expects O + 16 fields".to_string(),
-                    });
-                }
-                let mut read_ov_text = |expected_tag: &str| -> Result<String, ParseError> {
-                    if *cursor >= lines.len() {
-                        return Err(ParseError::UnexpectedEof {
-                            line: *cursor + 1,
-                            context: "MOVIE overlay text",
-                        });
-                    }
-                    let raw = lines[*cursor];
-                    *cursor += 1;
-                    let trimmed = raw.trim_start();
-                    let rest = if let Some(after) = trimmed.strip_prefix(expected_tag) {
-                        after.strip_prefix(' ').unwrap_or(after)
-                    } else {
-                        trimmed
-                    };
-                    Ok(unescape_movie_text(rest))
-                };
-                let title = read_ov_text("OT")?;
-                let subtitle = read_ov_text("OS")?;
-                let body = read_ov_text("OB")?;
-                overlay_clips.push(SavedOverlayClip {
-                    start_ms: parse_u64(oline_no, toks[1])? as u32,
-                    end_ms: parse_u64(oline_no, toks[2])? as u32,
-                    fade_in_ms: parse_u64(oline_no, toks[3])? as u32,
-                    fade_out_ms: parse_u64(oline_no, toks[4])? as u32,
-                    position: parse_u8(oline_no, toks[5])?,
-                    font_family: parse_u8(oline_no, toks[6])?,
-                    font_size_milli: parse_u64(oline_no, toks[7])? as u32,
-                    text_color: [
-                        parse_u8(oline_no, toks[8])?,
-                        parse_u8(oline_no, toks[9])?,
-                        parse_u8(oline_no, toks[10])?,
-                        parse_u8(oline_no, toks[11])?,
-                    ],
-                    bg_color: [
-                        parse_u8(oline_no, toks[12])?,
-                        parse_u8(oline_no, toks[13])?,
-                        parse_u8(oline_no, toks[14])?,
-                        parse_u8(oline_no, toks[15])?,
-                    ],
-                    show_backdrop: parse_u8(oline_no, toks[16])? != 0,
-                    title,
-                    subtitle,
-                    body,
-                });
-            }
-            movie = Some(SavedMovieData {
-                duration_ms,
-                looping,
-                speed_pct,
-                camera_clips,
-                step_clips,
-                viewport_keys,
-                visibility_keys,
-                overlay_clips,
-                step_badge_enabled,
-                step_badge_pos,
-                step_badge_font,
-                step_badge_size_milli,
-                step_badge_text_color,
-                step_badge_bg_color,
-                step_badge_show_backdrop,
-                show_aspect_guide,
-                custom_bg,
-            });
+            movie = Some(read_movie_directive(&peek_tokens, mline_no, lines, cursor)?);
         }
     }
 
@@ -765,120 +446,7 @@ fn write_solution_directive(
         ));
     }
     if let Some(ref m) = sol.movie {
-        let (bg_en, bg_rgb) = match m.custom_bg {
-            Some(rgb) => (1u8, rgb),
-            None => (0u8, [0, 0, 0]),
-        };
-        out.push_str(&format!(
-            "MOVIE {},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\r\n",
-            m.duration_ms,
-            u8::from(m.looping),
-            m.speed_pct,
-            m.camera_clips.len(),
-            m.step_clips.len(),
-            m.viewport_keys.len(),
-            m.visibility_keys.len(),
-            m.overlay_clips.len(),
-            u8::from(m.step_badge_enabled),
-            m.step_badge_pos,
-            m.step_badge_size_milli,
-            u8::from(m.show_aspect_guide),
-            bg_en,
-            bg_rgb[0],
-            bg_rgb[1],
-            bg_rgb[2],
-            m.step_badge_font,
-            m.step_badge_text_color[0],
-            m.step_badge_text_color[1],
-            m.step_badge_text_color[2],
-            m.step_badge_text_color[3],
-            m.step_badge_bg_color[0],
-            m.step_badge_bg_color[1],
-            m.step_badge_bg_color[2],
-            m.step_badge_bg_color[3],
-            u8::from(m.step_badge_show_backdrop),
-        ));
-        for c in &m.camera_clips {
-            let st = c.start_pose.target();
-            let et = c.end_pose.target();
-            out.push_str(&format!(
-                "C,{},{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}\r\n",
-                c.start_ms,
-                c.end_ms,
-                c.ease,
-                c.start_pose.yaw(),
-                c.start_pose.pitch(),
-                c.start_pose.distance(),
-                st[0],
-                st[1],
-                st[2],
-                c.end_pose.yaw(),
-                c.end_pose.pitch(),
-                c.end_pose.distance(),
-                et[0],
-                et[1],
-                et[2],
-            ));
-        }
-        for s in &m.step_clips {
-            out.push_str(&format!(
-                "S,{},{},{},{},{}\r\n",
-                s.start_ms, s.end_ms, s.ease, s.from_step_milli, s.to_step_milli,
-            ));
-        }
-        for v in &m.viewport_keys {
-            out.push_str(&format!(
-                "V,{},{},{},{},{},{},{},{},{},{},{},{},{}\r\n",
-                v.time_ms,
-                v.ease,
-                v.exploded_milli,
-                v.opacity_milli,
-                v.open_milli,
-                v.edges_milli,
-                v.wood_tint_milli,
-                v.texture_milli,
-                v.checkered_milli,
-                v.chamfer_milli,
-                u8::from(v.solid_pieces),
-                v.material_tag,
-                v.shadow_milli,
-            ));
-        }
-        for h in &m.visibility_keys {
-            out.push_str(&format!(
-                "H,{},{},{},{},{},{}\r\n",
-                h.time_ms,
-                h.fade_ms,
-                h.piece_visible_mask,
-                u8::from(h.show_result_overlay),
-                u8::from(h.show_cage),
-                u8::from(h.show_pieces_grid),
-            ));
-        }
-        for o in &m.overlay_clips {
-            out.push_str(&format!(
-                "O,{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\r\n",
-                o.start_ms,
-                o.end_ms,
-                o.fade_in_ms,
-                o.fade_out_ms,
-                o.position,
-                o.font_family,
-                o.font_size_milli,
-                o.text_color[0],
-                o.text_color[1],
-                o.text_color[2],
-                o.text_color[3],
-                o.bg_color[0],
-                o.bg_color[1],
-                o.bg_color[2],
-                o.bg_color[3],
-                u8::from(o.show_backdrop),
-            ));
-            out.push_str(&format!("OT {}\r\n", escape_movie_text(&o.title)));
-            out.push_str(&format!("OS {}\r\n", escape_movie_text(&o.subtitle)));
-            out.push_str(&format!("OB {}\r\n", escape_movie_text(&o.body)));
-        }
+        write_movie_directive(out, m);
     }
     if let Some(ref info) = sol.separation_info {
         let sanitized = info.replace(['\r', '\n'], " ");
@@ -921,6 +489,459 @@ fn unescape_movie_text(s: &str) -> String {
         }
     }
     out
+}
+
+fn read_movie_directive(
+    peek_tokens: &[&str],
+    mline_no: usize,
+    lines: &[&str],
+    cursor: &mut usize,
+) -> Result<SavedMovieData, ParseError> {
+    if peek_tokens.len() < 6 {
+        return Err(ParseError::InvalidSyntax {
+            line: mline_no,
+            message: "MOVIE requires 5 fields: duration_ms,looping,speed_pct,cam_count,step_count".to_string(),
+        });
+    }
+    let duration_ms = parse_u64(mline_no, peek_tokens[1])? as u32;
+    let looping = parse_u8(mline_no, peek_tokens[2])? != 0;
+    let speed_pct = parse_u64(mline_no, peek_tokens[3])? as u32;
+    let cam_count = parse_usize(mline_no, peek_tokens[4])?;
+    let step_count = parse_usize(mline_no, peek_tokens[5])?;
+    let view_count = peek_tokens
+        .get(6)
+        .map(|t| parse_usize(mline_no, t))
+        .transpose()?
+        .unwrap_or(0);
+    let vis_count = peek_tokens
+        .get(7)
+        .map(|t| parse_usize(mline_no, t))
+        .transpose()?
+        .unwrap_or(0);
+    let ov_count = peek_tokens
+        .get(8)
+        .map(|t| parse_usize(mline_no, t))
+        .transpose()?
+        .unwrap_or(0);
+    let step_badge_enabled = peek_tokens
+        .get(9)
+        .map(|t| parse_u8(mline_no, t))
+        .transpose()?
+        .unwrap_or(0)
+        != 0;
+    let step_badge_pos = peek_tokens
+        .get(10)
+        .map(|t| parse_u8(mline_no, t))
+        .transpose()?
+        .unwrap_or(2);
+    let step_badge_size_milli = peek_tokens
+        .get(11)
+        .map(|t| parse_u64(mline_no, t))
+        .transpose()?
+        .map_or(18_000, |v| v as u32);
+    let show_aspect_guide = peek_tokens
+        .get(12)
+        .map(|t| parse_u8(mline_no, t))
+        .transpose()?
+        .unwrap_or(0)
+        != 0;
+    let custom_bg = if peek_tokens.len() >= 17
+        && parse_u8(mline_no, peek_tokens[13])? != 0
+    {
+        Some([
+            parse_u8(mline_no, peek_tokens[14])?,
+            parse_u8(mline_no, peek_tokens[15])?,
+            parse_u8(mline_no, peek_tokens[16])?,
+        ])
+    } else {
+        None
+    };
+    let step_badge_font = peek_tokens
+        .get(17)
+        .map(|t| parse_u8(mline_no, t))
+        .transpose()?
+        .unwrap_or(1);
+    let step_badge_text_color = if peek_tokens.len() >= 22 {
+        [
+            parse_u8(mline_no, peek_tokens[18])?,
+            parse_u8(mline_no, peek_tokens[19])?,
+            parse_u8(mline_no, peek_tokens[20])?,
+            parse_u8(mline_no, peek_tokens[21])?,
+        ]
+    } else {
+        [242, 246, 255, 255]
+    };
+    let step_badge_bg_color = if peek_tokens.len() >= 26 {
+        [
+            parse_u8(mline_no, peek_tokens[22])?,
+            parse_u8(mline_no, peek_tokens[23])?,
+            parse_u8(mline_no, peek_tokens[24])?,
+            parse_u8(mline_no, peek_tokens[25])?,
+        ]
+    } else {
+        [16, 20, 28, 165]
+    };
+    let step_badge_show_backdrop = peek_tokens
+        .get(26)
+        .map(|t| parse_u8(mline_no, t))
+        .transpose()?
+        .map_or(true, |v| v != 0);
+    let mut camera_clips = Vec::with_capacity(cam_count);
+    for _ in 0..cam_count {
+        if *cursor >= lines.len() {
+            return Err(ParseError::UnexpectedEof {
+                line: *cursor + 1,
+                context: "MOVIE camera clip",
+            });
+        }
+        let cline_no = *cursor + 1;
+        let toks: Vec<&str> = lines[*cursor]
+            .split(|c: char| c == ',' || c == ' ' || c == '\t')
+            .filter(|s| !s.is_empty())
+            .collect();
+        *cursor += 1;
+        if toks.len() < 16 || !toks[0].eq_ignore_ascii_case("C") {
+            return Err(ParseError::InvalidSyntax {
+                line: cline_no,
+                message: "MOVIE camera clip expects C + 15 fields".to_string(),
+            });
+        }
+        let start_ms = parse_u64(cline_no, toks[1])? as u32;
+        let end_ms = parse_u64(cline_no, toks[2])? as u32;
+        let ease = parse_u8(cline_no, toks[3])?;
+        let syaw = parse_f32(cline_no, toks[4])?;
+        let spitch = parse_f32(cline_no, toks[5])?;
+        let sdist = parse_f32(cline_no, toks[6])?;
+        let stx = parse_f32(cline_no, toks[7])?;
+        let sty = parse_f32(cline_no, toks[8])?;
+        let stz = parse_f32(cline_no, toks[9])?;
+        let eyaw = parse_f32(cline_no, toks[10])?;
+        let epitch = parse_f32(cline_no, toks[11])?;
+        let edist = parse_f32(cline_no, toks[12])?;
+        let etx = parse_f32(cline_no, toks[13])?;
+        let ety = parse_f32(cline_no, toks[14])?;
+        let etz = parse_f32(cline_no, toks[15])?;
+        camera_clips.push(SavedCameraClip {
+            start_ms,
+            end_ms,
+            ease,
+            start_pose: SavedCameraPose::from_f32(syaw, spitch, sdist, [stx, sty, stz]),
+            end_pose: SavedCameraPose::from_f32(eyaw, epitch, edist, [etx, ety, etz]),
+        });
+    }
+    let mut step_clips = Vec::with_capacity(step_count);
+    for _ in 0..step_count {
+        if *cursor >= lines.len() {
+            return Err(ParseError::UnexpectedEof {
+                line: *cursor + 1,
+                context: "MOVIE step clip",
+            });
+        }
+        let sline_no = *cursor + 1;
+        let toks: Vec<&str> = lines[*cursor]
+            .split(|c: char| c == ',' || c == ' ' || c == '\t')
+            .filter(|s| !s.is_empty())
+            .collect();
+        *cursor += 1;
+        if toks.len() < 6 || !toks[0].eq_ignore_ascii_case("S") {
+            return Err(ParseError::InvalidSyntax {
+                line: sline_no,
+                message: "MOVIE step clip expects S + 5 fields".to_string(),
+            });
+        }
+        let start_ms = parse_u64(sline_no, toks[1])? as u32;
+        let end_ms = parse_u64(sline_no, toks[2])? as u32;
+        let ease = parse_u8(sline_no, toks[3])?;
+        let from_step_milli = parse_i64(sline_no, toks[4])? as i32;
+        let to_step_milli = parse_i64(sline_no, toks[5])? as i32;
+        step_clips.push(SavedStepClip {
+            start_ms,
+            end_ms,
+            ease,
+            from_step_milli,
+            to_step_milli,
+        });
+    }
+    let mut viewport_keys = Vec::with_capacity(view_count);
+    for _ in 0..view_count {
+        if *cursor >= lines.len() {
+            return Err(ParseError::UnexpectedEof {
+                line: *cursor + 1,
+                context: "MOVIE viewport key",
+            });
+        }
+        let vline_no = *cursor + 1;
+        let toks: Vec<&str> = lines[*cursor]
+            .split(|c: char| c == ',' || c == ' ' || c == '\t')
+            .filter(|s| !s.is_empty())
+            .collect();
+        *cursor += 1;
+        if toks.len() < 13 || !toks[0].eq_ignore_ascii_case("V") {
+            return Err(ParseError::InvalidSyntax {
+                line: vline_no,
+                message: "MOVIE viewport key expects V + 12 fields".to_string(),
+            });
+        }
+        let shadow_milli = if toks.len() >= 14 {
+            parse_u64(vline_no, toks[13])? as u16
+        } else {
+            1000
+        };
+        let show_inside_milli = if toks.len() >= 15 {
+            parse_u64(vline_no, toks[14])? as u16
+        } else {
+            0
+        };
+        viewport_keys.push(SavedViewportKey {
+            time_ms: parse_u64(vline_no, toks[1])? as u32,
+            ease: parse_u8(vline_no, toks[2])?,
+            exploded_milli: parse_u64(vline_no, toks[3])? as u16,
+            opacity_milli: parse_u64(vline_no, toks[4])? as u16,
+            open_milli: parse_u64(vline_no, toks[5])? as u16,
+            edges_milli: parse_u64(vline_no, toks[6])? as u16,
+            wood_tint_milli: parse_u64(vline_no, toks[7])? as u16,
+            texture_milli: parse_u64(vline_no, toks[8])? as u16,
+            shadow_milli,
+            checkered_milli: parse_u64(vline_no, toks[9])? as u16,
+            chamfer_milli: parse_u64(vline_no, toks[10])? as u16,
+            show_inside_milli,
+            solid_pieces: parse_u8(vline_no, toks[11])? != 0,
+            material_tag: parse_u8(vline_no, toks[12])?,
+        });
+    }
+    let mut visibility_keys = Vec::with_capacity(vis_count);
+    for _ in 0..vis_count {
+        if *cursor >= lines.len() {
+            return Err(ParseError::UnexpectedEof {
+                line: *cursor + 1,
+                context: "MOVIE visibility key",
+            });
+        }
+        let hline_no = *cursor + 1;
+        let toks: Vec<&str> = lines[*cursor]
+            .split(|c: char| c == ',' || c == ' ' || c == '\t')
+            .filter(|s| !s.is_empty())
+            .collect();
+        *cursor += 1;
+        if toks.len() < 7 || !toks[0].eq_ignore_ascii_case("H") {
+            return Err(ParseError::InvalidSyntax {
+                line: hline_no,
+                message: "MOVIE visibility key expects H + 6 fields".to_string(),
+            });
+        }
+        visibility_keys.push(SavedVisibilityKey {
+            time_ms: parse_u64(hline_no, toks[1])? as u32,
+            fade_ms: parse_u64(hline_no, toks[2])? as u32,
+            piece_visible_mask: parse_u64(hline_no, toks[3])? as u32,
+            show_result_overlay: parse_u8(hline_no, toks[4])? != 0,
+            show_cage: parse_u8(hline_no, toks[5])? != 0,
+            show_pieces_grid: parse_u8(hline_no, toks[6])? != 0,
+        });
+    }
+    let mut overlay_clips = Vec::with_capacity(ov_count);
+    for _ in 0..ov_count {
+        if *cursor >= lines.len() {
+            return Err(ParseError::UnexpectedEof {
+                line: *cursor + 1,
+                context: "MOVIE overlay clip",
+            });
+        }
+        let oline_no = *cursor + 1;
+        let toks: Vec<&str> = lines[*cursor]
+            .split(|c: char| c == ',' || c == ' ' || c == '\t')
+            .filter(|s| !s.is_empty())
+            .collect();
+        *cursor += 1;
+        if toks.len() < 17 || !toks[0].eq_ignore_ascii_case("O") {
+            return Err(ParseError::InvalidSyntax {
+                line: oline_no,
+                message: "MOVIE overlay clip expects O + 16 fields".to_string(),
+            });
+        }
+        let mut read_ov_text = |expected_tag: &str| -> Result<String, ParseError> {
+            if *cursor >= lines.len() {
+                return Err(ParseError::UnexpectedEof {
+                    line: *cursor + 1,
+                    context: "MOVIE overlay text",
+                });
+            }
+            let raw = lines[*cursor];
+            *cursor += 1;
+            let trimmed = raw.trim_start();
+            let rest = if let Some(after) = trimmed.strip_prefix(expected_tag) {
+                after.strip_prefix(' ').unwrap_or(after)
+            } else {
+                trimmed
+            };
+            Ok(unescape_movie_text(rest))
+        };
+        let title = read_ov_text("OT")?;
+        let subtitle = read_ov_text("OS")?;
+        let body = read_ov_text("OB")?;
+        overlay_clips.push(SavedOverlayClip {
+            start_ms: parse_u64(oline_no, toks[1])? as u32,
+            end_ms: parse_u64(oline_no, toks[2])? as u32,
+            fade_in_ms: parse_u64(oline_no, toks[3])? as u32,
+            fade_out_ms: parse_u64(oline_no, toks[4])? as u32,
+            position: parse_u8(oline_no, toks[5])?,
+            font_family: parse_u8(oline_no, toks[6])?,
+            font_size_milli: parse_u64(oline_no, toks[7])? as u32,
+            text_color: [
+                parse_u8(oline_no, toks[8])?,
+                parse_u8(oline_no, toks[9])?,
+                parse_u8(oline_no, toks[10])?,
+                parse_u8(oline_no, toks[11])?,
+            ],
+            bg_color: [
+                parse_u8(oline_no, toks[12])?,
+                parse_u8(oline_no, toks[13])?,
+                parse_u8(oline_no, toks[14])?,
+                parse_u8(oline_no, toks[15])?,
+            ],
+            show_backdrop: parse_u8(oline_no, toks[16])? != 0,
+            title,
+            subtitle,
+            body,
+        });
+    }
+    Ok(SavedMovieData {
+        duration_ms,
+        looping,
+        speed_pct,
+        camera_clips,
+        step_clips,
+        viewport_keys,
+        visibility_keys,
+        overlay_clips,
+        step_badge_enabled,
+        step_badge_pos,
+        step_badge_font,
+        step_badge_size_milli,
+        step_badge_text_color,
+        step_badge_bg_color,
+        step_badge_show_backdrop,
+        show_aspect_guide,
+        custom_bg,
+        source_solution: None,
+    })
+}
+
+fn write_movie_directive(out: &mut String, m: &SavedMovieData) {
+    let (bg_en, bg_rgb) = match m.custom_bg {
+        Some(rgb) => (1u8, rgb),
+        None => (0u8, [0, 0, 0]),
+    };
+    out.push_str(&format!(
+        "MOVIE {},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\r\n",
+        m.duration_ms,
+        u8::from(m.looping),
+        m.speed_pct,
+        m.camera_clips.len(),
+        m.step_clips.len(),
+        m.viewport_keys.len(),
+        m.visibility_keys.len(),
+        m.overlay_clips.len(),
+        u8::from(m.step_badge_enabled),
+        m.step_badge_pos,
+        m.step_badge_size_milli,
+        u8::from(m.show_aspect_guide),
+        bg_en,
+        bg_rgb[0],
+        bg_rgb[1],
+        bg_rgb[2],
+        m.step_badge_font,
+        m.step_badge_text_color[0],
+        m.step_badge_text_color[1],
+        m.step_badge_text_color[2],
+        m.step_badge_text_color[3],
+        m.step_badge_bg_color[0],
+        m.step_badge_bg_color[1],
+        m.step_badge_bg_color[2],
+        m.step_badge_bg_color[3],
+        u8::from(m.step_badge_show_backdrop),
+    ));
+    for c in &m.camera_clips {
+        let st = c.start_pose.target();
+        let et = c.end_pose.target();
+        out.push_str(&format!(
+            "C,{},{},{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4}\r\n",
+            c.start_ms,
+            c.end_ms,
+            c.ease,
+            c.start_pose.yaw(),
+            c.start_pose.pitch(),
+            c.start_pose.distance(),
+            st[0],
+            st[1],
+            st[2],
+            c.end_pose.yaw(),
+            c.end_pose.pitch(),
+            c.end_pose.distance(),
+            et[0],
+            et[1],
+            et[2],
+        ));
+    }
+    for s in &m.step_clips {
+        out.push_str(&format!(
+            "S,{},{},{},{},{}\r\n",
+            s.start_ms, s.end_ms, s.ease, s.from_step_milli, s.to_step_milli,
+        ));
+    }
+    for v in &m.viewport_keys {
+        out.push_str(&format!(
+            "V,{},{},{},{},{},{},{},{},{},{},{},{},{},{}\r\n",
+            v.time_ms,
+            v.ease,
+            v.exploded_milli,
+            v.opacity_milli,
+            v.open_milli,
+            v.edges_milli,
+            v.wood_tint_milli,
+            v.texture_milli,
+            v.checkered_milli,
+            v.chamfer_milli,
+            u8::from(v.solid_pieces),
+            v.material_tag,
+            v.shadow_milli,
+            v.show_inside_milli,
+        ));
+    }
+    for h in &m.visibility_keys {
+        out.push_str(&format!(
+            "H,{},{},{},{},{},{}\r\n",
+            h.time_ms,
+            h.fade_ms,
+            h.piece_visible_mask,
+            u8::from(h.show_result_overlay),
+            u8::from(h.show_cage),
+            u8::from(h.show_pieces_grid),
+        ));
+    }
+    for o in &m.overlay_clips {
+        out.push_str(&format!(
+            "O,{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\r\n",
+            o.start_ms,
+            o.end_ms,
+            o.fade_in_ms,
+            o.fade_out_ms,
+            o.position,
+            o.font_family,
+            o.font_size_milli,
+            o.text_color[0],
+            o.text_color[1],
+            o.text_color[2],
+            o.text_color[3],
+            o.bg_color[0],
+            o.bg_color[1],
+            o.bg_color[2],
+            o.bg_color[3],
+            u8::from(o.show_backdrop),
+        ));
+        out.push_str(&format!("OT {}\r\n", escape_movie_text(&o.title)));
+        out.push_str(&format!("OS {}\r\n", escape_movie_text(&o.subtitle)));
+        out.push_str(&format!("OB {}\r\n", escape_movie_text(&o.body)));
+    }
 }
 
 fn write_grid(out: &mut String, keyword: &str, grid: &VoxelGrid, forced_color: u8, extra: &str) {
@@ -977,6 +998,7 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
     let mut cursor = 0usize;
     let mut puzzle = Puzzle::new();
     let mut legacy_outer_limits: Option<bool> = None;
+    let mut puzzle_movie_solution: Option<PuzzleSolution> = None;
 
     while cursor < lines.len() {
         let line_no = cursor + 1;
@@ -1206,6 +1228,16 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
             "SOLUTION" => {
                 let sol = read_solution_directive("SOLUTION", &tokens, line_no, &lines, &mut cursor)?;
                 puzzle.solutions.push(sol);
+            }
+            "MOVIE" => {
+                let m = read_movie_directive(&tokens, line_no, &lines, &mut cursor)?;
+                puzzle.movie = Some(m);
+            }
+            "MOVIESOLUTION" => {
+                let mut sol =
+                    read_solution_directive("MOVIESOLUTION", &tokens, line_no, &lines, &mut cursor)?;
+                sol.movie = None;
+                puzzle_movie_solution = Some(sol);
             }
             "GENERATED" => {
                 let sol =
@@ -1658,6 +1690,11 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
     if legacy_outer_limits == Some(false) {
         puzzle.clear_must_contain();
     }
+    if let Some(sol) = puzzle_movie_solution {
+        if let Some(ref mut m) = puzzle.movie {
+            m.source_solution = Some(Box::new(sol));
+        }
+    }
 
     Ok(puzzle)
 }
@@ -1939,6 +1976,20 @@ pub fn serialize_puz(puzzle: &Puzzle) -> String {
                     out.push_str("\r\n");
                 }
             }
+        }
+    }
+
+    if let Some(ref m) = puzzle.movie {
+        write_movie_directive(&mut out, m);
+        if let Some(ref sol) = m.source_solution {
+            let mut clean_sol = (**sol).clone();
+            clean_sol.movie = None;
+            write_solution_directive(
+                &mut out,
+                "MOVIESOLUTION",
+                &clean_sol,
+                clean_sol.placements.len(),
+            );
         }
     }
 
@@ -2240,6 +2291,7 @@ mod tests {
                 shadow_milli: 850,
                 checkered_milli: 150,
                 chamfer_milli: 40,
+                show_inside_milli: 650,
                 solid_pieces: true,
                 material_tag: 1,
             }],
@@ -2275,6 +2327,7 @@ mod tests {
             step_badge_show_backdrop: true,
             show_aspect_guide: true,
             custom_bg: Some([32, 44, 60]),
+            source_solution: None,
         });
         p.solutions.push(sol);
 

@@ -57,6 +57,8 @@ pub struct VoxelRenderOptions {
     pub open_amount: f32,
     /// Edge chamfer/bevel width: `0.0` (sharp 90° edges) to `0.16` (heavy bevel).
     pub chamfer_amount: f32,
+    /// Transparency of the "Must be filled" outer shell (`0.0` = solid, `1.0` = hidden so inside shows).
+    pub show_inside_amount: f32,
     pub exploded: f32,
     /// Checkerboard voxel contrast: `0.0` (off) to `1.0` (strong alternating darkening).
     pub checkered_amount: f32,
@@ -79,6 +81,7 @@ impl Default for VoxelRenderOptions {
             show_cage: true,
             open_amount: 0.03,
             chamfer_amount: 0.03,
+            show_inside_amount: 0.0,
             exploded: 0.0,
             checkered_amount: 0.0,
             opacity: 1.0,
@@ -120,6 +123,8 @@ pub struct RenderSceneData {
     pub voxel_colors: Option<VoxelGrid>,
     /// Palette for 1-based color indices in `voxel_colors`.
     pub color_palette: Vec<ConstraintColor>,
+    /// Optional "Must be filled" mask aligned with `grid`; faded by `options.show_inside_amount`.
+    pub must_fill_mask: Option<VoxelGrid>,
     pub options: VoxelRenderOptions,
 }
 
@@ -141,6 +146,7 @@ impl Default for RenderSceneData {
             custom_background: None,
             voxel_colors: None,
             color_palette: Vec::new(),
+            must_fill_mask: None,
             options: VoxelRenderOptions::default(),
         }
     }
@@ -258,15 +264,18 @@ impl OrbitCamera {
         (yaw, pitch)
     }
 
-    /// Rotate relative to the current camera view axes around `pivot` (or `self.target` if `None`).
+    /// Orbit around `pivot` (or `self.target` if `None`) while keeping world +Y upright (zero roll),
+    /// matching Movie mode's camera behavior.
     pub fn orbit_relative(&mut self, drag: Vec2, pivot: Vec3) {
         let sensitivity = 0.008;
-        let rot_h = Quat::from_axis_angle(self.up(), Rad(-drag.x * sensitivity));
-        let rot_v = Quat::from_axis_angle(self.right(), Rad(-drag.y * sensitivity));
-        let delta_q = (rot_h * rot_v).normalize();
+        let (yaw, pitch) = self.yaw_pitch();
+        let new_yaw = yaw - drag.x * sensitivity;
+        let new_pitch = (pitch + drag.y * sensitivity).clamp(-1.54, 1.54);
+        let new_orient = quat_from_yaw_pitch(new_yaw, new_pitch);
+        let delta_q = (new_orient * self.orientation.conjugate()).normalize();
 
         let new_target = pivot + delta_q * (self.target - pivot);
-        self.orientation = (delta_q * self.orientation).normalize();
+        self.orientation = new_orient;
         self.target = new_target;
     }
 
@@ -310,6 +319,7 @@ struct PieceCacheKey {
     contact_ao_visible: [bool; MAX_PIECES],
     voxel_colors_data: Option<Vec<u8>>,
     color_palette: Vec<ConstraintColor>,
+    must_fill_data: Option<Vec<u8>>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -361,6 +371,7 @@ struct ShadowCacheKey {
     cache_key: PieceCacheKey,
     cage_key: Option<CageCacheKey>,
     piece_visible: [bool; MAX_PIECES],
+    outer_casts_shadow: bool,
     translations_mm: [[i32; 3]; MAX_PIECES],
     /// Quantized key-light direction so viewer-fixed shadows update smoothly while rotating the puzzle.
     key_dir_mm: [i32; 3],
@@ -373,6 +384,7 @@ struct TranslucentSortKey {
     include_cage: bool,
     piece_visible: [bool; MAX_PIECES],
     piece_alpha_u8: [u8; MAX_PIECES],
+    outer_alpha_u8: [u8; MAX_PIECES],
     cage_alpha_u8: u8,
     translations_mm: [[i32; 3]; MAX_PIECES],
     material_tag: u8, // 0 = SolidColors, 1 = WoodPerPiece, 2+idx = Wood(idx)
@@ -388,6 +400,8 @@ struct TranslucentSortCache {
 struct CachedPieceMeshes {
     /// Piece index `0..MAX_PIECES`
     piece_idx: usize,
+    /// True when this mesh holds only the "Must be filled" outer voxels faded by `show_inside_amount`.
+    is_outer_shell: bool,
     solid_mesh: Mesh,
     /// CPU copy of un-transformed solid triangles (3 vertices per triangle) for back-to-front translucent sorting.
     solid_positions: Vec<Vec3>,
@@ -1031,6 +1045,7 @@ impl ThreeDRenderer {
                 contact_ao_visible: [true; MAX_PIECES],
                 voxel_colors_data: None,
                 color_palette: Vec::new(),
+                must_fill_data: None,
             };
             let needs_rebuild = self.piece_grid_cache[idx]
                 .as_ref()
@@ -1046,6 +1061,7 @@ impl ThreeDRenderer {
                     None,
                     None,
                     &[],
+                    None,
                 );
                 self.piece_grid_cache[idx] = Some(PieceMeshCache {
                     key: cache_key,
@@ -1252,6 +1268,15 @@ impl ThreeDRenderer {
         let checkered_pct = (scene.options.checkered_amount.clamp(0.0, 1.0) * 100.0).round() as u8;
         let global_opacity = scene.options.opacity.clamp(0.0, 1.0);
 
+        let show_inside_amount = scene.options.show_inside_amount.clamp(0.0, 1.0);
+        let active_must_fill = if show_inside_amount > 0.005 {
+            scene
+                .must_fill_mask
+                .as_ref()
+                .filter(|m| m.max == scene.grid.max && m.count_nonzero() > 0)
+        } else {
+            None
+        };
         let active_voxel_colors = scene
             .voxel_colors
             .as_ref()
@@ -1277,6 +1302,7 @@ impl ThreeDRenderer {
             } else {
                 Vec::new()
             },
+            must_fill_data: active_must_fill.map(|m| m.data.clone()),
         };
 
         let needs_rebuild = self.cache.as_ref().is_none_or(|c| c.key != cache_key);
@@ -1291,6 +1317,7 @@ impl ThreeDRenderer {
                 None,
                 active_voxel_colors,
                 &scene.color_palette,
+                active_must_fill,
             );
             self.cache = Some(PieceMeshCache {
                 key: cache_key.clone(),
@@ -1334,6 +1361,7 @@ impl ThreeDRenderer {
                         Some([CAGE_COLOR.r(), CAGE_COLOR.g(), CAGE_COLOR.b()]),
                         None,
                         &[],
+                        None,
                     );
                     if let Some(mesh) = built.pop() {
                         self.cage_cache = Some(CachedCageMesh {
@@ -1430,6 +1458,7 @@ impl ThreeDRenderer {
                 (key_dir.y * 1000.0).round() as i32,
                 (key_dir.z * 1000.0).round() as i32,
             ];
+            let outer_casts_shadow = show_inside_amount < 0.5;
             let new_shadow_key = ShadowCacheKey {
                 cache_key: cache_key.clone(),
                 cage_key: if cage_casts_shadow {
@@ -1438,13 +1467,16 @@ impl ThreeDRenderer {
                     None
                 },
                 piece_visible: shadow_casters,
+                outer_casts_shadow,
                 translations_mm,
                 key_dir_mm,
             };
             if self.shadow_key.as_ref() != Some(&new_shadow_key) {
                 let mut casters: Vec<&Mesh> = cached_pieces
                     .iter()
-                    .filter(|cp| shadow_casters[cp.piece_idx])
+                    .filter(|cp| {
+                        shadow_casters[cp.piece_idx] && (!cp.is_outer_shell || outer_casts_shadow)
+                    })
                     .map(|cp| &cp.solid_mesh)
                     .collect();
                 if cage_casts_shadow {
@@ -1487,7 +1519,10 @@ impl ThreeDRenderer {
         let cam_pos = camera.position();
 
         for (ci, cp) in cached_pieces.iter().enumerate() {
-            let opacity = scene.piece_opacity[cp.piece_idx].clamp(0.0, 1.0) * global_opacity;
+            let mut opacity = scene.piece_opacity[cp.piece_idx].clamp(0.0, 1.0) * global_opacity;
+            if cp.is_outer_shell {
+                opacity *= 1.0 - show_inside_amount;
+            }
             if !scene.options.piece_visible[cp.piece_idx] || opacity <= 0.01 {
                 continue;
             }
@@ -1592,9 +1627,13 @@ impl ThreeDRenderer {
                 m
             };
             for cp in cached_pieces.iter_mut() {
-                if !scene.options.piece_visible[cp.piece_idx]
-                    || scene.piece_opacity[cp.piece_idx] < 0.5
-                {
+                let eff_op = scene.piece_opacity[cp.piece_idx].clamp(0.0, 1.0)
+                    * if cp.is_outer_shell {
+                        1.0 - show_inside_amount
+                    } else {
+                        1.0
+                    };
+                if !scene.options.piece_visible[cp.piece_idx] || eff_op < 0.5 {
                     continue;
                 }
                 if let Some(ref mut edge_gpu) = cp.edge_mesh {
@@ -1627,9 +1666,15 @@ impl ThreeDRenderer {
             && cage_eff_opacity < 0.99;
         if !fading_indices.is_empty() || include_translucent_cage {
             let mut piece_alpha_u8 = [0u8; MAX_PIECES];
+            let mut outer_alpha_u8 = [0u8; MAX_PIECES];
             for &(ci, opacity, _) in &fading_indices {
-                let pidx = cached_pieces[ci].piece_idx;
-                piece_alpha_u8[pidx] = (opacity * 255.0).round().clamp(1.0, 254.0) as u8;
+                let cp = &cached_pieces[ci];
+                let a = (opacity * 255.0).round().clamp(1.0, 254.0) as u8;
+                if cp.is_outer_shell {
+                    outer_alpha_u8[cp.piece_idx] = a;
+                } else {
+                    piece_alpha_u8[cp.piece_idx] = a;
+                }
             }
             let cage_alpha_u8 = if include_translucent_cage {
                 (cage_eff_opacity * 255.0).round().clamp(1.0, 254.0) as u8
@@ -1654,6 +1699,7 @@ impl ThreeDRenderer {
                 include_cage: include_translucent_cage,
                 piece_visible: scene.options.piece_visible,
                 piece_alpha_u8,
+                outer_alpha_u8,
                 cage_alpha_u8,
                 translations_mm,
                 material_tag,
@@ -1728,10 +1774,15 @@ impl ThreeDRenderer {
                                 }
                             }
                         };
+                        let a = if cp.is_outer_shell {
+                            outer_alpha_u8[cp.piece_idx]
+                        } else {
+                            piece_alpha_u8[cp.piece_idx]
+                        };
                         (
                             cp,
                             piece_translations[cp.piece_idx],
-                            piece_alpha_u8[cp.piece_idx],
+                            a,
                             s,
                         )
                     };
@@ -1823,9 +1874,13 @@ impl ThreeDRenderer {
                 blend: Blend::TRANSPARENCY,
             };
             for cp in cached_pieces.iter_mut() {
-                if !scene.options.piece_visible[cp.piece_idx]
-                    || scene.piece_opacity[cp.piece_idx] < 0.5
-                {
+                let eff_op = scene.piece_opacity[cp.piece_idx].clamp(0.0, 1.0)
+                    * if cp.is_outer_shell {
+                        1.0 - show_inside_amount
+                    } else {
+                        1.0
+                    };
+                if !scene.options.piece_visible[cp.piece_idx] || eff_op < 0.5 {
                     continue;
                 }
                 if let Some(ref mut edge_gpu) = cp.edge_mesh {
@@ -1859,7 +1914,8 @@ impl ThreeDRenderer {
         };
 
         for cp in cached_pieces.iter_mut() {
-            if scene.options.piece_visible[cp.piece_idx]
+            if cp.is_outer_shell
+                || scene.options.piece_visible[cp.piece_idx]
                 || scene.piece_opacity[cp.piece_idx] <= 0.01
             {
                 continue;
@@ -2791,6 +2847,7 @@ fn build_all_piece_meshes(
     override_rgb: Option<[u8; 3]>,
     voxel_colors: Option<&VoxelGrid>,
     color_palette: &[ConstraintColor],
+    must_fill_mask: Option<&VoxelGrid>,
 ) -> Vec<CachedPieceMeshes> {
     let half_x = (center_max.x as f32 - 1.0) * 0.5;
     let half_y = (center_max.y as f32 - 1.0) * 0.5;
@@ -2913,17 +2970,40 @@ fn build_all_piece_meshes(
             }
         }
 
-        let mut positions = Vec::new();
-        let mut normals = Vec::new();
-        let mut uvs = Vec::new();
-        let mut colors = Vec::new();
+        let is_voxel_outer = |vx: i16, vy: i16, vz: i16| -> bool {
+            must_fill_mask.is_some_and(|m| m.in_bounds(vx, vy, vz) && m.get(vx, vy, vz) != 0)
+        };
+        let layer_flags: &[bool] = if must_fill_mask.is_some() {
+            &[false, true]
+        } else {
+            &[false]
+        };
 
-        let mut edge_positions = Vec::new();
-        let mut edge_normals = Vec::new();
+        for &is_outer_layer in layer_flags {
+            let layer_voxels: Vec<(i16, i16, i16)> = if must_fill_mask.is_some() {
+                voxels
+                    .iter()
+                    .copied()
+                    .filter(|&(x, y, z)| is_voxel_outer(x, y, z) == is_outer_layer)
+                    .collect()
+            } else {
+                voxels.clone()
+            };
+            if layer_voxels.is_empty() {
+                continue;
+            }
 
-        let mut sum_wp = vec3(0.0, 0.0, 0.0);
+            let mut positions = Vec::new();
+            let mut normals = Vec::new();
+            let mut uvs = Vec::new();
+            let mut colors = Vec::new();
 
-        for &(x, y, z) in voxels {
+            let mut edge_positions = Vec::new();
+            let mut edge_normals = Vec::new();
+
+            let mut sum_wp = vec3(0.0, 0.0, 0.0);
+
+            for &(x, y, z) in &layer_voxels {
             let wp = vec3(x as f32 - half_x, -(y as f32 - half_y), -(z as f32 - half_z));
             sum_wp += wp;
 
@@ -2971,7 +3051,9 @@ fn build_all_piece_meshes(
                 let gx = x + wx;
                 let gy = y - wy;
                 let gz = z - wz;
-                grid.in_bounds(gx, gy, gz) && grid.get(gx, gy, gz) == v_id
+                grid.in_bounds(gx, gy, gz)
+                    && grid.get(gx, gy, gz) == v_id
+                    && (must_fill_mask.is_none() || is_voxel_outer(gx, gy, gz) == is_outer_layer)
             };
 
             // Occupancy query for Ambient Occlusion (active in ALL modes).
@@ -3334,16 +3416,21 @@ fn build_all_piece_meshes(
             None
         };
 
-        let ghost_raster_mesh = Some(build_outside_raster_mesh(
-            context,
-            grid,
-            center_max,
-            Some(v_id),
-        ));
+        let ghost_raster_mesh = if !is_outer_layer {
+            Some(build_outside_raster_mesh(
+                context,
+                grid,
+                center_max,
+                Some(v_id),
+            ))
+        } else {
+            None
+        };
 
-        let centroid = sum_wp / (voxels.len() as f32);
+        let centroid = sum_wp / (layer_voxels.len() as f32);
         result.push(CachedPieceMeshes {
             piece_idx: idx,
+            is_outer_shell: is_outer_layer,
             solid_mesh,
             solid_positions: positions,
             solid_normals: normals,
@@ -3355,6 +3442,7 @@ fn build_all_piece_meshes(
             centroid,
             color: Srgba::new(base_rgb[0], base_rgb[1], base_rgb[2], 255),
         });
+        }
     }
 
     result

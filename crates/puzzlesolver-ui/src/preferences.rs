@@ -1,5 +1,5 @@
 use puzzlesolver_core::{
-    GeneratorOptions, GeneratorSearchMode, SolutionLimits, SolveOptions,
+    GeneratorOptions, GeneratorSearchMode, GeneratorSortBy, SolutionLimits, SolveOptions,
     DEFAULT_MAX_EASIEST_SOLUTIONS, DEFAULT_MAX_HARDEST_SOLUTIONS,
 };
 
@@ -116,6 +116,7 @@ pub struct GeneratingPreferences {
     pub start_from_solution: bool,
     pub disassemble_only: bool,
     pub notchable_only: bool,
+    pub no_overhang_only: bool,
     pub max_notchable_combinations: usize,
     pub allow_empty: bool,
     pub max_empty_voxels: usize,
@@ -127,6 +128,7 @@ pub struct GeneratingPreferences {
     pub reject_easier_solutions: bool,
     pub auto_refine_unique: bool,
     pub diverse_moves_only: bool,
+    pub sort_by: GeneratorSortBy,
     pub max_threads: usize,
     pub randomized: bool,
     pub seed: u64,
@@ -145,6 +147,7 @@ impl GeneratingPreferences {
             start_from_solution: opts.start_from_solution,
             disassemble_only: opts.disassemble_only,
             notchable_only: opts.notchable_only,
+            no_overhang_only: opts.no_overhang_only,
             max_notchable_combinations: opts.max_notchable_combinations,
             allow_empty: opts.allow_empty,
             max_empty_voxels: opts.max_empty_voxels,
@@ -156,6 +159,7 @@ impl GeneratingPreferences {
             reject_easier_solutions: opts.reject_easier_solutions,
             auto_refine_unique: opts.auto_refine_unique,
             diverse_moves_only: opts.diverse_moves_only,
+            sort_by: opts.sort_by,
             max_threads: DEFAULT_MAX_THREADS,
             randomized: opts.randomized,
             seed: opts.seed,
@@ -168,6 +172,7 @@ impl GeneratingPreferences {
         opts.require_connected = true;
         opts.disassemble_only = self.disassemble_only;
         opts.notchable_only = self.notchable_only;
+        opts.no_overhang_only = self.no_overhang_only;
         opts.max_notchable_combinations = self
             .max_notchable_combinations
             .clamp(1, MAX_NOTCHABLE_LIMIT);
@@ -187,6 +192,7 @@ impl GeneratingPreferences {
         opts.auto_refine_unique = self.auto_refine_unique;
         opts.deduplicate = true;
         opts.diverse_moves_only = self.diverse_moves_only;
+        opts.sort_by = self.sort_by;
         opts.randomized = self.randomized;
         opts.seed = self.seed;
     }
@@ -360,6 +366,10 @@ impl AppPreferences {
             self.generating.notchable_only
         ));
         out.push_str(&format!(
+            "no_overhang_only = {}\n",
+            self.generating.no_overhang_only
+        ));
+        out.push_str(&format!(
             "max_notchable_combinations = {}\n",
             self.generating.max_notchable_combinations
         ));
@@ -396,6 +406,10 @@ impl AppPreferences {
         out.push_str(&format!(
             "diverse_moves_only = {}\n",
             self.generating.diverse_moves_only
+        ));
+        out.push_str(&format!(
+            "sort_by = {}\n",
+            self.generating.sort_by.as_str()
         ));
         out.push_str(&format!("max_threads = {}\n", self.generating.max_threads));
         out.push_str(&format!("randomized = {}\n", self.generating.randomized));
@@ -532,6 +546,11 @@ impl AppPreferences {
                             prefs.generating.notchable_only = b;
                         }
                     }
+                    "no_overhang_only" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.generating.no_overhang_only = b;
+                        }
+                    }
                     "max_notchable_combinations" => {
                         if let Ok(n) = val.parse::<usize>() {
                             prefs.generating.max_notchable_combinations = n;
@@ -585,6 +604,11 @@ impl AppPreferences {
                     "diverse_moves_only" => {
                         if let Some(b) = parse_bool(val) {
                             prefs.generating.diverse_moves_only = b;
+                        }
+                    }
+                    "sort_by" => {
+                        if let Some(s) = GeneratorSortBy::from_str_lossy(val) {
+                            prefs.generating.sort_by = s;
                         }
                     }
                     "max_threads" => {
@@ -1065,6 +1089,7 @@ mod tests {
 
         prefs.generating.search_mode = GeneratorSearchMode::HillClimb;
         prefs.generating.notchable_only = false;
+        prefs.generating.no_overhang_only = true;
         prefs.generating.max_notchable_combinations = 500_000;
         prefs.generating.allow_empty = true;
         prefs.generating.max_empty_voxels = 128;
@@ -1076,6 +1101,7 @@ mod tests {
         prefs.generating.reject_easier_solutions = false;
         prefs.generating.auto_refine_unique = true;
         prefs.generating.diverse_moves_only = true;
+        prefs.generating.sort_by = GeneratorSortBy::HighestTotalMoves;
         prefs.generating.max_threads = 8;
         prefs.generating.randomized = true;
         prefs.generating.seed = 777_12345;

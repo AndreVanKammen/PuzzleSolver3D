@@ -1261,6 +1261,9 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
                                 opts.disassemble_only = parse_u8(line_no, v)? != 0
                             }
                             "notchable_only" => opts.notchable_only = parse_u8(line_no, v)? != 0,
+                            "no_overhang_only" => {
+                                opts.no_overhang_only = parse_u8(line_no, v)? != 0
+                            }
                             "max_notchable_combinations" => {
                                 opts.max_notchable_combinations = parse_usize(line_no, v)?
                             }
@@ -1288,6 +1291,13 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
                             "deduplicate" => opts.deduplicate = parse_u8(line_no, v)? != 0,
                             "diverse_moves_only" => {
                                 opts.diverse_moves_only = parse_u8(line_no, v)? != 0
+                            }
+                            "sort_by" => {
+                                if let Some(s) =
+                                    puzzlesolver_core::GeneratorSortBy::from_str_lossy(v)
+                                {
+                                    opts.sort_by = s;
+                                }
                             }
                             "randomized" => opts.randomized = parse_u8(line_no, v)? != 0,
                             "seed" => opts.seed = parse_u64(line_no, v)?,
@@ -1842,12 +1852,13 @@ pub fn serialize_puz(puzzle: &Puzzle) -> String {
 
     if let Some(opts) = &puzzle.generator_options {
         out.push_str(&format!(
-            "GENOPTIONS search_mode={},start_from_solution={},require_connected={},disassemble_only={},notchable_only={},max_notchable_combinations={},max_non_notchable_voxels={},allow_empty={},max_empty_voxels={},min_piece_voxels={},min_move_level={},max_saved={},max_sample_attempts={},verify_unique={},verify_unique_min_level={},reject_easier_solutions={},auto_refine_unique={},deduplicate={},diverse_moves_only={},randomized={},seed={}\r\n",
+            "GENOPTIONS search_mode={},start_from_solution={},require_connected={},disassemble_only={},notchable_only={},no_overhang_only={},max_notchable_combinations={},max_non_notchable_voxels={},allow_empty={},max_empty_voxels={},min_piece_voxels={},min_move_level={},max_saved={},max_sample_attempts={},verify_unique={},verify_unique_min_level={},reject_easier_solutions={},auto_refine_unique={},deduplicate={},diverse_moves_only={},sort_by={},randomized={},seed={}\r\n",
             opts.search_mode.as_str(),
             u8::from(opts.start_from_solution),
             u8::from(opts.require_connected),
             u8::from(opts.disassemble_only),
             u8::from(opts.notchable_only),
+            u8::from(opts.no_overhang_only),
             opts.max_notchable_combinations,
             opts.max_non_notchable_voxels,
             u8::from(opts.allow_empty),
@@ -1862,6 +1873,7 @@ pub fn serialize_puz(puzzle: &Puzzle) -> String {
             u8::from(opts.auto_refine_unique),
             u8::from(opts.deduplicate),
             u8::from(opts.diverse_moves_only),
+            opts.sort_by.as_str(),
             u8::from(opts.randomized),
             opts.seed,
         ));
@@ -2096,6 +2108,7 @@ mod tests {
             require_connected: false,
             disassemble_only: true,
             notchable_only: false,
+            no_overhang_only: true,
             max_notchable_combinations: 42,
             max_non_notchable_voxels: 18,
             allow_empty: true,
@@ -2110,6 +2123,7 @@ mod tests {
             auto_refine_unique: true,
             deduplicate: false,
             diverse_moves_only: true,
+            sort_by: puzzlesolver_core::GeneratorSortBy::HighestTotalMoves,
             randomized: true,
             seed: 0xdead_beef_cafe_babe,
         };

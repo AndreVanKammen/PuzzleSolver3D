@@ -20,7 +20,7 @@ On-demand reference for BurrTools `.xmpuzzle` interoperability, woodworking cut 
   1. Builds closed exposed-face quads using unified `eroded_grid_corner(gx, gy, gz)` positions (2×2×2 neighbor count per axis) so `margin > 0` never tears seams on solid pieces.
   2. When `chamfer > 0`, classifies convex dihedral edges using exact cardinal normals (`dot_nn == 0 && dot_n2_in1 < -0.5`), unifies chamfer shifts per `(VKey, normal_i)` across coplanar faces, subdivides collinear edge splits via interior centroid fan triangulation (prevents T-junctions), and emits single bridge quads / inner-corner miter triangles / reversed-ring vertex corner caps.
 - **Coordinate convention:** `z_up: true` applies right-handed `(x, -z, y)` for STL print beds; `z_up: false` keeps PuzzleSolver/glTF Y-up.
-- **STL layouts:** `PrintBed` (`orient_grid_flat_for_printing` minimizes Z height and maximizes bottom contact, shelf-packed onto `Z = 0`), `SelectedPiece`, and `Assembled`.
+- **STL layouts:** `PrintBed` (`orient_grid_flat_for_printing` minimizes overhanging voxels first—guaranteeing 0 overhangs whenever a no-overhang orientation exists—then minimizes Z height and maximizes bottom contact, shelf-packed onto `Z = 0`), `SelectedPiece`, and `Assembled`.
 - **Binary STL invariant:** 80-byte header must **not** start with `"solid"`; byte length is exactly `84 + 50 * tri_count`.
 - **Tests:** `cube_l_and_notched_piece_are_watertight_across_params` verifies 0 unmatched half-edges and positive signed volume across `(margin, chamfer)` pairs `(0, 0)`, `(0.15, 0)`, `(0, 0.4)`, `(0.15, 0.4)`.
 

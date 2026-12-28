@@ -9,7 +9,7 @@ On-demand reference for modifying, debugging, or extending the 5-track Movie Edi
   - Always chain `prev_pose` deterministically across steps (`populate_default_cameras`, `update_auto_camera`, `rebuild_with_options`) so camera targets never drift frame-to-frame.
 - **Ease-out overlap**:
   - In `Solutions` mode (`camera_separate`), `update_auto_camera` releases `auto_cam_moving` once `ang_diff <= 0.15` rad (`~8.5°`), letting the piece start sliding during the camera's final ease-out.
-  - In `Movie` mode (`rebuild_with_options`), piece clips start `cam_move_overlap` (default `28%`) before the end of each camera glide, and redundant camera moves (`< 0.10` rad) are skipped.
+  - In `Movie` mode (`rebuild_with_options`), piece clips start `cam_move_overlap` (`0%–100%`, default `28%`) before the end of each camera glide (with `100%` starting camera and piece motion simultaneously), and redundant camera moves (`< 0.10` rad) are skipped.
 - Per-step camera buttons in the Solutions move sequence list were intentionally removed—all camera keyframe editing lives in the Movie Editor.
 
 ## 5-Track Timeline (`crates/puzzlesolver-ui/src/movie.rs`)

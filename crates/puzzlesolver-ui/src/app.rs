@@ -4,10 +4,10 @@ use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use puzzlesolver_core::{
     canonical_move_signature, check_generator_workload, checkpoint_fingerprint, disassembly_level,
     disassembly_stage_levels, extract_pieces_from_solution, generate_placements_from_pieces,
-    max_variable_empty_voxels, solution_difficulty_key, solution_piece_faces, xyz_from_offset,
-    ConstraintColor, DisassemblyLevel, GeneratorCheckpointKind, GeneratorOptions,
-    GeneratorSearchMode, GeneratorStats, GeneratorWorkloadWarning, Int3D, Puzzle, PuzzleSolution,
-    RefineOptions, SavedCameraPose, VoxelGrid, MAX_PIECES, OUT_OF_PUZ_POS,
+    max_variable_empty_voxels, solution_difficulty_key, solution_piece_faces, solution_rank_u64_by,
+    xyz_from_offset, ConstraintColor, DisassemblyLevel, GeneratorCheckpointKind, GeneratorOptions,
+    GeneratorSearchMode, GeneratorSortBy, GeneratorStats, GeneratorWorkloadWarning, Int3D, Puzzle,
+    PuzzleSolution, RefineOptions, SavedCameraPose, VoxelGrid, MAX_PIECES, OUT_OF_PUZ_POS,
 };
 use puzzlesolver_io::{
     export_puzzle_glb, export_puzzle_stl, generate_cut_sheet_html, is_burrtools_bytes,
@@ -100,14 +100,18 @@ const INFO_GEN_DISASSEMBLE: &str =
     "Only accept assemblies that can be fully disassembled by sliding pieces apart (filters out permanently locked puzzles).";
 const INFO_GEN_NOTCHABLE: &str =
     "Restrict generated pieces to saw-cuttable (notchable) shapes with straight transverse cuts along each slot's longest axis. Turn off to allow arbitrary non-notchable shapes (may switch to Sampled mode on large overlaps).";
+const INFO_GEN_NO_OVERHANG: &str =
+    "Only generate pieces that can be 3D printed flat on a build plate without overhangs or supports (at least one of the 6 axis-aligned orientations has every voxel supported from below).";
 const INFO_GEN_MAX_NOTCHABLE: &str =
-    "Upper limit on candidate notchable shapes per placement slot. Slots above 65,536 combinations automatically switch from Exhaustive search to Sampled mode.";
+    "Upper limit on precomputed notchable shapes per placement slot in Exhaustive mode. In Auto, Sampled, or Hill-climb mode, slots above this limit (or above 65,536) automatically switch to low-RAM constructive notchable search.";
 const INFO_GEN_ALLOW_EMPTY: &str =
     "Allow empty internal voids (holes) inside the assembled puzzle. Enables higher-level burrs (e.g. L4–L10 on a 6-piece burr), at the cost of a much larger search space.";
 const INFO_GEN_MAX_EMPTY: &str =
     "Maximum total empty overlap voxels (holes) allowed across the assembled puzzle.";
 const INFO_GEN_DIVERSE_MOVES: &str =
     "Keep at most one puzzle per canonical disassembly move sequence (invariant under 3D rotations/reflections and piece renumbering). Filters out near-identical 1-voxel cousins that share the exact same disassembly moves, both during generation and in the displayed list.";
+const INFO_GEN_SORT_BY: &str =
+    "Choose how generated puzzles are ranked and sorted: by highest first-separation level first (then total moves), or by highest total disassembly moves first (then level). Applies both during generation (top-N retention and Hill-climb) and live to the displayed list.";
 const INFO_GEN_RANDOMIZED: &str =
     "Traverse the search space in randomized order instead of lexicographic order, helping discover diverse puzzles earlier when stopping early.";
 const INFO_GEN_MIN_LEVEL: &str =
@@ -3375,9 +3379,9 @@ impl PuzzleSolverApp {
                                 ui,
                                 "Camera/move overlap",
                                 Some(&ov_txt),
-                                "Start sliding the piece during the last ease-out of the camera glide for fluid motion.",
+                                "Start sliding the piece during the camera glide (0% = sequential, 100% = fully simultaneous).",
                                 &mut self.movie_rebuild_opts.cam_move_overlap,
-                                0.0..=0.65,
+                                0.0..=1.0,
                                 compact,
                             );
                             checkbox_row_info(
@@ -6769,6 +6773,7 @@ impl PuzzleSolverApp {
                     let prev_mode = self.gen_options.search_mode;
                     let prev_start_from_sol = self.gen_options.start_from_solution;
                     let prev_notchable = self.gen_options.notchable_only;
+                    let prev_no_overhang = self.gen_options.no_overhang_only;
                     let prev_allow_empty = self.gen_options.allow_empty;
                     ui.spacing_mut().item_spacing.y = 4.0;
                     Self::show_search_mode_combo(
@@ -6870,6 +6875,13 @@ impl PuzzleSolverApp {
                     }
                     checkbox_row_info(
                         ui,
+                        &mut self.gen_options.no_overhang_only,
+                        "No overhang (3D print)",
+                        INFO_GEN_NO_OVERHANG,
+                        compact,
+                    );
+                    checkbox_row_info(
+                        ui,
                         &mut self.gen_options.allow_empty,
                         "Allow empty voxels (holey)",
                         INFO_GEN_ALLOW_EMPTY,
@@ -6903,6 +6915,7 @@ impl PuzzleSolverApp {
                     if self.gen_options.search_mode != prev_mode
                         || self.gen_options.start_from_solution != prev_start_from_sol
                         || self.gen_options.notchable_only != prev_notchable
+                        || self.gen_options.no_overhang_only != prev_no_overhang
                         || self.gen_options.allow_empty != prev_allow_empty
                     {
                         self.pending_gen_warning = None;
@@ -6964,6 +6977,12 @@ impl PuzzleSolverApp {
                     "Diverse moves only (unique move seq)",
                     INFO_GEN_DIVERSE_MOVES,
                     compact,
+                );
+                Self::show_sort_by_combo(
+                    ui,
+                    "gen_sort_by_combo",
+                    &mut self.gen_options.sort_by,
+                    is_mobile,
                 );
             });
 
@@ -7193,21 +7212,28 @@ impl PuzzleSolverApp {
 
         if !self.puzzle.generated_solutions.is_empty() {
             ui.separator();
+            let sort_by = self.gen_options.sort_by;
+            let mut sorted_indices: Vec<usize> = (0..self.puzzle.generated_solutions.len()).collect();
+            sorted_indices.sort_by(|&a, &b| {
+                let sa = &self.puzzle.generated_solutions[a];
+                let sb = &self.puzzle.generated_solutions[b];
+                let ra = solution_rank_u64_by(sa, sort_by);
+                let rb = solution_rank_u64_by(sb, sort_by);
+                rb.cmp(&ra).then_with(|| sa.grid.data.cmp(&sb.grid.data))
+            });
             let visible_indices: Vec<usize> = if self.gen_options.diverse_moves_only {
                 let mut seen_moves: std::collections::HashSet<Vec<u8>> =
                     std::collections::HashSet::new();
-                self.puzzle
-                    .generated_solutions
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, sol)| {
+                sorted_indices
+                    .into_iter()
+                    .filter(|&i| {
+                        let sol = &self.puzzle.generated_solutions[i];
                         sol.shifts.is_empty()
                             || seen_moves.insert(canonical_move_signature(&sol.shifts))
                     })
-                    .map(|(i, _)| i)
                     .collect()
             } else {
-                (0..self.puzzle.generated_solutions.len()).collect()
+                sorted_indices
             };
             if !visible_indices.is_empty() && !visible_indices.contains(&self.selected_generated) {
                 self.selected_generated = visible_indices[0];
@@ -7220,7 +7246,14 @@ impl PuzzleSolverApp {
                     total_gen
                 )
             } else {
-                "Generated puzzles (highest first)".to_string()
+                match sort_by {
+                    GeneratorSortBy::HighestLevel => {
+                        "Generated puzzles (highest level first)".to_string()
+                    }
+                    GeneratorSortBy::HighestTotalMoves => {
+                        "Generated puzzles (most moves first)".to_string()
+                    }
+                }
             };
             ui.label(RichText::new(list_heading).strong());
 
@@ -7309,6 +7342,7 @@ impl PuzzleSolverApp {
                             let ropts = RefineOptions {
                                 require_connected: true,
                                 notchable_only: self.gen_options.notchable_only,
+                                no_overhang_only: self.gen_options.no_overhang_only,
                                 allow_empty: self.gen_options.allow_empty,
                                 max_empty_voxels: self.gen_options.max_empty_voxels,
                                 max_edits: 3,
@@ -8975,6 +9009,40 @@ impl PuzzleSolverApp {
         }
     }
 
+    fn show_sort_by_combo(
+        ui: &mut egui::Ui,
+        id_salt: &str,
+        sort_by: &mut GeneratorSortBy,
+        is_mobile: bool,
+    ) {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.horizontal(|ui| {
+                info_icon(ui, INFO_GEN_SORT_BY);
+                ui.label("Sort by")
+                    .on_hover_text(INFO_GEN_SORT_BY)
+                    .on_disabled_hover_text(INFO_GEN_SORT_BY);
+            });
+            ui.scope(|ui| {
+                if is_mobile {
+                    ui.spacing_mut().interact_size.y = 36.0;
+                    ui.spacing_mut().button_padding = Vec2::new(10.0, 6.0);
+                }
+                egui::ComboBox::from_id_salt(id_salt)
+                    .width(ui.available_width())
+                    .selected_text(sort_by.display_name())
+                    .show_ui(ui, |ui| {
+                        for s in [
+                            GeneratorSortBy::HighestLevel,
+                            GeneratorSortBy::HighestTotalMoves,
+                        ] {
+                            ui.selectable_value(sort_by, s, s.display_name());
+                        }
+                    });
+            });
+        });
+    }
+
     fn show_search_mode_combo(
         ui: &mut egui::Ui,
         id_salt: &str,
@@ -9550,6 +9618,13 @@ impl PuzzleSolverApp {
                         );
                         checkbox_row_info(
                             ui,
+                            &mut self.prefs_draft.generating.no_overhang_only,
+                            "No overhang (3D print)",
+                            INFO_GEN_NO_OVERHANG,
+                            compact,
+                        );
+                        checkbox_row_info(
+                            ui,
                             &mut self.prefs_draft.generating.allow_empty,
                             "Allow empty voxels (holey)",
                             INFO_GEN_ALLOW_EMPTY,
@@ -9632,6 +9707,12 @@ impl PuzzleSolverApp {
                             "Diverse moves only (unique move seq)",
                             INFO_GEN_DIVERSE_MOVES,
                             compact,
+                        );
+                        Self::show_sort_by_combo(
+                            ui,
+                            "prefs_gen_sort_by_combo",
+                            &mut self.prefs_draft.generating.sort_by,
+                            is_mobile,
                         );
                     });
 

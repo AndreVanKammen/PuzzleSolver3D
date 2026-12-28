@@ -1441,7 +1441,7 @@ impl MovieTimeline {
 
         let cam_seg = opts.cam_duration.clamp(0.2, 4.0);
         let move_seg = opts.move_duration.clamp(0.2, 4.0);
-        let overlap_frac = opts.cam_move_overlap.clamp(0.0, 0.75);
+        let overlap_frac = opts.cam_move_overlap.clamp(0.0, 1.0);
 
         let mut push_move_pair = |from_s: usize, to_s: usize, target_pose: SavedCameraPose, t_cur: &mut f32, prev_p: &mut SavedCameraPose| {
             let ang_diff = pose_angular_distance(prev_p, &target_pose);
@@ -1458,9 +1458,9 @@ impl MovieTimeline {
                     end_pose: target_pose,
                     ease: EaseType::EaseInOut,
                 });
-                // Overlap piece move start with the last ease-out of the camera glide!
-                let overlap = (seg_len * overlap_frac).min(move_seg * 0.45);
-                let move_start = (t_cam_end - overlap).max(*t_cur + MIN_CLIP_DUR * 0.5);
+                // Overlap piece move start with the camera glide (0% = sequential, 100% = simultaneous).
+                let overlap = seg_len * overlap_frac;
+                let move_start = (t_cam_end - overlap).max(*t_cur);
                 let move_end = move_start + move_seg;
                 self.step_clips.push(DisassemblyClip {
                     start: move_start,
@@ -1470,7 +1470,7 @@ impl MovieTimeline {
                     ease: EaseType::EaseInOut,
                 });
                 *prev_p = target_pose;
-                *t_cur = move_end;
+                *t_cur = move_end.max(t_cam_end);
             } else {
                 // Camera is already well-aligned for this move — slide piece cleanly with a short breath!
                 let move_start = *t_cur + 0.08;

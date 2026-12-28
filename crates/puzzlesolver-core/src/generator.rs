@@ -120,6 +120,40 @@ impl GeneratorSearchMode {
     }
 }
 
+/// Primary ranking / sorting criterion for retained generated puzzles and Hill-climb elites.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GeneratorSortBy {
+    /// Rank by highest first-separation level first, then highest total moves (default).
+    #[default]
+    HighestLevel,
+    /// Rank by highest total moves first, then highest first-separation level.
+    HighestTotalMoves,
+}
+
+impl GeneratorSortBy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::HighestLevel => "level",
+            Self::HighestTotalMoves => "total_moves",
+        }
+    }
+
+    pub fn from_str_lossy(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "level" | "highest_level" => Some(Self::HighestLevel),
+            "moves" | "total_moves" | "highest_total_moves" => Some(Self::HighestTotalMoves),
+            _ => None,
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::HighestLevel => "Highest level",
+            Self::HighestTotalMoves => "Highest total moves",
+        }
+    }
+}
+
 /// Options controlling burr puzzle generation from `Puzzle.placement_volumes`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GeneratorOptions {
@@ -135,6 +169,9 @@ pub struct GeneratorOptions {
     /// Restrict carved-out notches to straight full-width transverse saw cuts (Bill Cutler's
     /// notchable burr definition).
     pub notchable_only: bool,
+    /// Restrict generated pieces to 3D-printable shapes with no overhangs (at least one of the 6
+    /// axis-aligned orientations has every voxel supported from below down to the build plate).
+    pub no_overhang_only: bool,
     /// Maximum number of notchable slice combinations allowed per placement slot when
     /// `notchable_only` is enabled.
     pub max_notchable_combinations: usize,
@@ -169,6 +206,8 @@ pub struct GeneratorOptions {
     /// Keep at most one retained puzzle per canonical disassembly move sequence (invariant under
     /// 3D rotations/reflections and piece relabeling), filtering out 1-voxel cousins with identical moves.
     pub diverse_moves_only: bool,
+    /// Primary sort / retention ranking criterion (`HighestLevel` or `HighestTotalMoves`).
+    pub sort_by: GeneratorSortBy,
     /// Shuffle per-slot pattern order for diverse early discoveries.
     pub randomized: bool,
     /// Deterministic PRNG seed used when `randomized` is `true`.
@@ -183,6 +222,7 @@ impl Default for GeneratorOptions {
             require_connected: true,
             disassemble_only: true,
             notchable_only: true,
+            no_overhang_only: false,
             max_notchable_combinations: DEFAULT_MAX_NOTCHABLE_COMBINATIONS,
             max_non_notchable_voxels: DEFAULT_MAX_NON_NOTCHABLE_VOXELS,
             allow_empty: false,
@@ -197,6 +237,7 @@ impl Default for GeneratorOptions {
             auto_refine_unique: false,
             deduplicate: true,
             diverse_moves_only: false,
+            sort_by: GeneratorSortBy::HighestLevel,
             randomized: false,
             seed: 0x2026_1221_b001,
         }
@@ -550,29 +591,63 @@ pub fn solution_piece_faces(grid: &VoxelGrid) -> usize {
     faces
 }
 
-/// Compact 64-bit total-order rank for generated puzzles (higher is better):
-/// 1. Higher official separation `level` (16 bits)
-/// 2. Higher `shift_len` / total moves (16 bits)
-/// 3. Fewer total exposed piece `faces` (18 bits, inverted — cleanest geometry first)
-/// 4. More `filled` voxels / fewer empty holes (14 bits)
+/// Compact 64-bit total-order rank for generated puzzles using the chosen `GeneratorSortBy`
+/// criterion (higher is better):
+/// - `HighestLevel`: `level` (16b) -> `shift_len` (16b) -> fewest `faces` (18b) -> most `filled` (14b)
+/// - `HighestTotalMoves`: `shift_len` (16b) -> `level` (16b) -> fewest `faces` (18b) -> most `filled` (14b)
 #[inline]
-pub fn pack_solution_rank(level: usize, shift_len: usize, faces: usize, filled: usize) -> u64 {
+pub fn pack_solution_rank_by(
+    sort_by: GeneratorSortBy,
+    level: usize,
+    shift_len: usize,
+    faces: usize,
+    filled: usize,
+) -> u64 {
     let l = level.min(0xFFFF) as u64;
     let m = shift_len.min(0xFFFF) as u64;
     let inv_f = 0x3_FFFFu64.saturating_sub((faces as u64).min(0x3_FFFF));
     let fill = filled.min(0x3FFF) as u64;
-    (l << 48) | (m << 32) | (inv_f << 14) | fill
+    match sort_by {
+        GeneratorSortBy::HighestLevel => (l << 48) | (m << 32) | (inv_f << 14) | fill,
+        GeneratorSortBy::HighestTotalMoves => (m << 48) | (l << 32) | (inv_f << 14) | fill,
+    }
 }
 
-/// Compute the compact 64-bit rank for a retained `PuzzleSolution`.
+/// Compact 64-bit total-order rank for generated puzzles (higher is better, sorted by highest level).
 #[inline]
-pub fn solution_rank_u64(sol: &PuzzleSolution) -> u64 {
-    pack_solution_rank(
+pub fn pack_solution_rank(level: usize, shift_len: usize, faces: usize, filled: usize) -> u64 {
+    pack_solution_rank_by(GeneratorSortBy::HighestLevel, level, shift_len, faces, filled)
+}
+
+/// Compute the compact 64-bit rank for a retained `PuzzleSolution` under `sort_by`.
+#[inline]
+pub fn solution_rank_u64_by(sol: &PuzzleSolution, sort_by: GeneratorSortBy) -> u64 {
+    pack_solution_rank_by(
+        sort_by,
         first_piece_shift_level(sol),
         sol.shifts.len(),
         solution_piece_faces(&sol.grid),
         sol.grid.count_nonzero(),
     )
+}
+
+/// Compute the compact 64-bit rank for a retained `PuzzleSolution` (sorted by highest level).
+#[inline]
+pub fn solution_rank_u64(sol: &PuzzleSolution) -> u64 {
+    solution_rank_u64_by(sol, GeneratorSortBy::HighestLevel)
+}
+
+#[inline]
+fn elite_score_key(
+    sort_by: GeneratorSortBy,
+    level: usize,
+    moves: usize,
+    faces: usize,
+) -> (usize, usize, std::cmp::Reverse<usize>) {
+    match sort_by {
+        GeneratorSortBy::HighestLevel => (level, moves, std::cmp::Reverse(faces)),
+        GeneratorSortBy::HighestTotalMoves => (moves, level, std::cmp::Reverse(faces)),
+    }
 }
 
 /// Return the official first-separation level (number of moves until the puzzle first comes apart)
@@ -728,6 +803,7 @@ pub fn checkpoint_fingerprint(puzzle: &Puzzle, options: &GeneratorOptions) -> u6
         u8::from(options.require_connected),
         u8::from(options.disassemble_only),
         u8::from(options.notchable_only),
+        u8::from(options.no_overhang_only),
         u8::from(options.allow_empty),
         u8::from(options.deduplicate),
         u8::from(options.randomized),
@@ -1250,6 +1326,8 @@ impl IncrementalGenerator {
         let mut precomputed_slices: Vec<Vec<Vec<Vec<usize>>>> = Vec::new();
         if options.notchable_only {
             let max_notchable = options.max_notchable_combinations.max(1);
+            let strict_exhaustive = options.search_mode == GeneratorSearchMode::Exhaustive
+                && !options.start_from_solution;
             precomputed_slices.reserve(slot_count);
             for si in 0..slot_count {
                 let (slice_choices, prod_est) = build_notchable_slice_choices(
@@ -1260,10 +1338,13 @@ impl IncrementalGenerator {
                     &options,
                 )?;
                 if prod_est > max_notchable {
-                    return Err(format!(
-                        "Placement P{} has {prod_est} notchable combinations (limit {max_notchable}). Increase 'Max notchable pieces' or shrink/split the placement.",
-                        si + 1
-                    ));
+                    if strict_exhaustive {
+                        return Err(format!(
+                            "Placement P{} has {prod_est} notchable combinations (limit {max_notchable}). Switch Search mode to 'Auto', 'Sampled', or 'Hill-climb', or increase 'Max notchable pieces'.",
+                            si + 1
+                        ));
+                    }
+                    use_constructive = true;
                 }
                 if prod_est > EXHAUSTIVE_NOTCHABLE_MAX_COMBOS {
                     use_constructive = true;
@@ -1400,6 +1481,25 @@ impl IncrementalGenerator {
             let mut disasm = Disassembler::new();
             let mut direct_analysis = direct_analysis;
             let (init_elite, seed_elite) = if let Some(ref occ) = seed_occ_mapped {
+                if options.no_overhang_only {
+                    let mut tmp_occ = vec![0u32; total];
+                    let mut tmp_stamp = 0u32;
+                    for si in 0..slot_count {
+                        let id = (si + 1) as u8;
+                        let voxels: Vec<usize> = occ
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(off, &v)| (v == id).then_some(off))
+                            .collect();
+                        if !has_no_overhang_offsets(max, &voxels, &[], &mut tmp_occ, &mut tmp_stamp)
+                        {
+                            return Err(format!(
+                                "Starting solution piece for placement P{} has overhangs. Turn off 'No overhang' if the starting solution has pieces with overhangs.",
+                                si + 1
+                            ));
+                        }
+                    }
+                }
                 let (lvl, moves, faces) = evaluate_seed_occ_baseline(
                     occ,
                     max,
@@ -1679,10 +1779,11 @@ impl IncrementalGenerator {
                     }
                     let Some(pi) = slot_patterns[si].iter().position(|p| p.bit0 == target_bit0)
                     else {
-                        let hint = if options.notchable_only {
-                            " Turn off 'Notchable only' if the starting solution has non-notchable cuts."
-                        } else {
-                            ""
+                        let hint = match (options.notchable_only, options.no_overhang_only) {
+                            (true, true) => " Turn off 'Notchable only' or 'No overhang' if the starting solution has non-notchable cuts or overhangs.",
+                            (true, false) => " Turn off 'Notchable only' if the starting solution has non-notchable cuts.",
+                            (false, true) => " Turn off 'No overhang' if the starting solution has pieces with overhangs.",
+                            (false, false) => "",
                         };
                         return Err(format!(
                             "Starting solution piece for placement P{} does not match the current generator constraints.{hint}",
@@ -2837,7 +2938,8 @@ impl IncrementalGenerator {
     fn retain_solution(&mut self, sol: PuzzleSolution, cap: usize) {
         let final_dl = disassembly_level(&sol);
         let final_level = final_dl.first_separation;
-        let final_rank = solution_rank_u64(&sol);
+        let sort_by = self.options.sort_by;
+        let final_rank = solution_rank_u64_by(&sol, sort_by);
         if final_level > self.stats.best_level
             || (final_level == self.stats.best_level && final_dl.total_moves > self.stats.best_moves)
         {
@@ -2851,7 +2953,9 @@ impl IncrementalGenerator {
         let piece_key = if self.options.deduplicate {
             let pk = self.piece_set_dedup_key(&sol);
             if let Some(dup_idx) = self.retained_keys.iter().position(|(epk, _)| epk == &pk) {
-                if solution_quality_key(&sol) > solution_quality_key(&self.solutions[dup_idx]) {
+                if solution_quality_key_by(&sol, sort_by)
+                    > solution_quality_key_by(&self.solutions[dup_idx], sort_by)
+                {
                     self.solutions.remove(dup_idx);
                     self.retained_keys.remove(dup_idx);
                 } else {
@@ -2868,7 +2972,9 @@ impl IncrementalGenerator {
             let mk = canonical_move_signature(&sol.shifts);
             if !mk.is_empty() {
                 if let Some(dup_idx) = self.retained_keys.iter().position(|(_, emk)| emk == &mk) {
-                    if solution_quality_key(&sol) > solution_quality_key(&self.solutions[dup_idx]) {
+                    if solution_quality_key_by(&sol, sort_by)
+                        > solution_quality_key_by(&self.solutions[dup_idx], sort_by)
+                    {
                         self.solutions.remove(dup_idx);
                         self.retained_keys.remove(dup_idx);
                     } else {
@@ -2883,7 +2989,7 @@ impl IncrementalGenerator {
         };
 
         let insert_at = self.solutions.partition_point(|existing| {
-            let erank = solution_rank_u64(existing);
+            let erank = solution_rank_u64_by(existing, sort_by);
             erank > final_rank || (erank == final_rank && existing.grid.data < sol.grid.data)
         });
         self.solutions.insert(insert_at, sol);
@@ -2894,7 +3000,7 @@ impl IncrementalGenerator {
         }
         if self.solutions.len() >= cap {
             if let Some(last) = self.solutions.last() {
-                self.min_retain_rank = solution_rank_u64(last);
+                self.min_retain_rank = solution_rank_u64_by(last, sort_by);
             }
         }
     }
@@ -3042,15 +3148,17 @@ impl IncrementalGenerator {
                 let mut best_ei = (hc.rng.next_u64() as usize) % elen;
                 for _ in 0..2 {
                     let cand_ei = (hc.rng.next_u64() as usize) % elen;
-                    let cand_key = (
+                    let cand_key = elite_score_key(
+                        self.options.sort_by,
                         hc.elite[cand_ei].level,
                         hc.elite[cand_ei].moves,
-                        std::cmp::Reverse(hc.elite[cand_ei].faces),
+                        hc.elite[cand_ei].faces,
                     );
-                    let best_key = (
+                    let best_key = elite_score_key(
+                        self.options.sort_by,
                         hc.elite[best_ei].level,
                         hc.elite[best_ei].moves,
-                        std::cmp::Reverse(hc.elite[best_ei].faces),
+                        hc.elite[best_ei].faces,
                     );
                     if cand_key > best_key {
                         best_ei = cand_ei;
@@ -3214,11 +3322,12 @@ impl IncrementalGenerator {
             if built {
                 let score = self.evaluate_leaf();
                 if let Some((lvl, moves, faces)) = score {
-                    let new_key = (lvl, moves, std::cmp::Reverse(faces));
+                    let sort_by = self.options.sort_by;
+                    let new_key = elite_score_key(sort_by, lvl, moves, faces);
                     let best_before = hc
                         .elite
                         .iter()
-                        .map(|e| (e.level, e.moves, std::cmp::Reverse(e.faces)))
+                        .map(|e| elite_score_key(sort_by, e.level, e.moves, e.faces))
                         .max()
                         .unwrap_or((0, 0, std::cmp::Reverse(usize::MAX)));
                     if new_key > best_before {
@@ -3243,9 +3352,10 @@ impl IncrementalGenerator {
                             .elite
                             .iter()
                             .enumerate()
-                            .min_by_key(|(_, e)| (e.level, e.moves, std::cmp::Reverse(e.faces)))
+                            .min_by_key(|(_, e)| elite_score_key(sort_by, e.level, e.moves, e.faces))
                         {
-                            let worst_key = (worst.level, worst.moves, std::cmp::Reverse(worst.faces));
+                            let worst_key =
+                                elite_score_key(sort_by, worst.level, worst.moves, worst.faces);
                             if new_key >= worst_key {
                                 hc.elite[wi] = new_e;
                             } else if lvl + 1 >= parent_lvl && hc.rng.next_u64() % 10 == 0 {
@@ -3398,11 +3508,12 @@ impl IncrementalGenerator {
                     }
                     if state.hill_climb {
                         if let Some((lvl, moves, faces)) = score {
-                            let new_key = (lvl, moves, std::cmp::Reverse(faces));
+                            let sort_by = self.options.sort_by;
+                            let new_key = elite_score_key(sort_by, lvl, moves, faces);
                             let best_before = state
                                 .elite
                                 .iter()
-                                .map(|e| (e.level, e.moves, std::cmp::Reverse(e.faces)))
+                                .map(|e| elite_score_key(sort_by, e.level, e.moves, e.faces))
                                 .max()
                                 .unwrap_or((0, 0, std::cmp::Reverse(usize::MAX)));
                             if new_key > best_before {
@@ -3426,13 +3537,14 @@ impl IncrementalGenerator {
                                     .iter()
                                     .enumerate()
                                     .min_by_key(|(_, e)| {
-                                        (e.level, e.moves, std::cmp::Reverse(e.faces))
+                                        elite_score_key(sort_by, e.level, e.moves, e.faces)
                                     })
                                 {
-                                    let worst_key = (
+                                    let worst_key = elite_score_key(
+                                        sort_by,
                                         worst.level,
                                         worst.moves,
-                                        std::cmp::Reverse(worst.faces),
+                                        worst.faces,
                                     );
                                     if new_key >= worst_key
                                         || (lvl + 1 >= parent_lvl
@@ -3509,6 +3621,19 @@ impl IncrementalGenerator {
             ) else {
                 return false;
             };
+            if self.options.no_overhang_only {
+                for si in 0..self.slot_count {
+                    if !has_no_overhang_offsets(
+                        self.max,
+                        &[],
+                        &state.piece_voxels[si],
+                        &mut state.occ_buf,
+                        &mut state.conn_stamp,
+                    ) {
+                        return false;
+                    }
+                }
+            }
             u
         };
         if unassigned.len() <= self.max_empty_ov {
@@ -3564,12 +3689,20 @@ impl IncrementalGenerator {
                 };
                 let mut placed = false;
                 for si in candidates {
-                    {
+                    let overhang_ok = {
                         let state = self.constructive.as_mut().unwrap();
                         state.occ[off] = (si + 1) as u8;
                         state.piece_voxels[si].push(off);
-                    }
-                    if self.is_current_constructed_disassemblable() {
+                        !self.options.no_overhang_only
+                            || has_no_overhang_offsets(
+                                self.max,
+                                &[],
+                                &state.piece_voxels[si],
+                                &mut state.occ_buf,
+                                &mut state.conn_stamp,
+                            )
+                    };
+                    if overhang_ok && self.is_current_constructed_disassemblable() {
                         pool.swap_remove(idx);
                         placed = true;
                         progress = true;
@@ -3677,7 +3810,13 @@ impl IncrementalGenerator {
             .iter()
             .map(Vec::len)
             .sum();
-        let rank = pack_solution_rank(level, shifts.len(), occ_faces, filled);
+        let rank = pack_solution_rank_by(
+            self.options.sort_by,
+            level,
+            shifts.len(),
+            occ_faces,
+            filled,
+        );
         if rank <= self.min_retain_rank {
             return Some((level, move_count, occ_faces));
         }
@@ -3775,6 +3914,7 @@ impl IncrementalGenerator {
             let ropts = RefineOptions {
                 require_connected: self.options.require_connected,
                 notchable_only: self.options.notchable_only,
+                no_overhang_only: self.options.no_overhang_only,
                 allow_empty: self.options.allow_empty,
                 max_empty_voxels: self.options.max_empty_voxels,
                 max_edits: 2,
@@ -4427,7 +4567,13 @@ impl IncrementalGenerator {
         if self.options.disassemble_only && level < min_keep_level {
             return Some((level, move_count, total_faces));
         }
-        let rank = pack_solution_rank(level, shifts.len(), total_faces, total_filled);
+        let rank = pack_solution_rank_by(
+            self.options.sort_by,
+            level,
+            shifts.len(),
+            total_faces,
+            total_filled,
+        );
         if rank <= self.min_retain_rank {
             return Some((level, move_count, total_faces));
         }
@@ -5503,6 +5649,8 @@ fn build_notchable_slot_patterns(
                     &mut queue,
                     &mut stamp,
                 ))
+            && (!options.no_overhang_only
+                || has_no_overhang_offsets(max, fixed, &kept_ov, &mut occ_buf, &mut stamp))
         {
             out.push(make_slot_pattern(
                 max,
@@ -5564,6 +5712,11 @@ fn build_general_slot_patterns(
         }
         if options.require_connected
             && !is_connected_offsets(max, fixed, &kept_ov, &mut occ_buf, &mut queue, &mut stamp)
+        {
+            continue;
+        }
+        if options.no_overhang_only
+            && !has_no_overhang_offsets(max, fixed, &kept_ov, &mut occ_buf, &mut stamp)
         {
             continue;
         }
@@ -5841,6 +5994,20 @@ fn try_construct_general_skeleton(
                     if !options.require_connected
                         || has_adjacent_with_owner(max, off, &state.occ, id)
                     {
+                        if options.no_overhang_only {
+                            state.piece_voxels[si].push(off);
+                            let ok = has_no_overhang_offsets(
+                                max,
+                                &[],
+                                &state.piece_voxels[si],
+                                &mut state.occ_buf,
+                                &mut state.conn_stamp,
+                            );
+                            state.piece_voxels[si].pop();
+                            if !ok {
+                                continue;
+                            }
+                        }
                         seen += 1;
                         if (state.rng.next_u64() as usize) % seen == 0 {
                             pick = Some(si);
@@ -6100,6 +6267,20 @@ fn try_construct_general(
                     if !options.require_connected
                         || has_adjacent_with_owner(max, off, &state.occ, id)
                     {
+                        if options.no_overhang_only {
+                            state.piece_voxels[si].push(off);
+                            let ok = has_no_overhang_offsets(
+                                max,
+                                &[],
+                                &state.piece_voxels[si],
+                                &mut state.occ_buf,
+                                &mut state.conn_stamp,
+                            );
+                            state.piece_voxels[si].pop();
+                            if !ok {
+                                continue;
+                            }
+                        }
                         seen += 1;
                         if (state.rng.next_u64() as usize) % seen == 0 {
                             pick = Some(si);
@@ -6124,6 +6305,19 @@ fn try_construct_general(
     }
     if unassigned.len() > max_empty_ov && !assign_pool(&mut unassigned, max_empty_ov, state) {
         return false;
+    }
+    if options.no_overhang_only {
+        for si in 0..slot_count {
+            if !has_no_overhang_offsets(
+                max,
+                &[],
+                &state.piece_voxels[si],
+                &mut state.occ_buf,
+                &mut state.conn_stamp,
+            ) {
+                return false;
+            }
+        }
     }
     true
 }
@@ -6310,6 +6504,14 @@ fn try_construct_notchable(
                     &mut state.conn_queue,
                     &mut state.conn_stamp,
                 )
+                || (options.no_overhang_only
+                    && !has_no_overhang_offsets(
+                        max,
+                        &slot_fixed[si],
+                        &kept_ov,
+                        &mut state.occ_buf,
+                        &mut state.conn_stamp,
+                    ))
             {
                 return false;
             }
@@ -6330,6 +6532,17 @@ fn try_construct_notchable(
                     &kept_ov,
                     &mut state.occ_buf,
                     &mut state.conn_queue,
+                    &mut state.conn_stamp,
+                )
+            {
+                return false;
+            }
+            if options.no_overhang_only
+                && !has_no_overhang_offsets(
+                    max,
+                    &slot_fixed[si],
+                    &kept_ov,
+                    &mut state.occ_buf,
                     &mut state.conn_stamp,
                 )
             {
@@ -6411,7 +6624,7 @@ fn try_construct_notchable(
                 state.occ[v] = id;
                 state.piece_voxels[si].push(v);
             }
-            if !options.require_connected
+            if (!options.require_connected
                 || is_connected_offsets(
                     max,
                     &state.piece_voxels[si],
@@ -6419,7 +6632,15 @@ fn try_construct_notchable(
                     &mut state.occ_buf,
                     &mut state.conn_queue,
                     &mut state.conn_stamp,
-                )
+                ))
+                && (!options.no_overhang_only
+                    || has_no_overhang_offsets(
+                        max,
+                        &state.piece_voxels[si],
+                        &[],
+                        &mut state.occ_buf,
+                        &mut state.conn_stamp,
+                    ))
             {
                 chosen_opts[si][s] = new_oi;
                 return true;
@@ -6459,6 +6680,72 @@ fn try_construct_notchable(
         }
     }
     true
+}
+
+/// Check whether the piece formed by `fixed ∪ kept_ov` can be 3D printed flat on a build plate
+/// without overhangs (at least one of the 6 axis-aligned directions `-X/+X/-Y/+Y/-Z/+Z` facing
+/// the build plate has every voxel either on the piece's base plane or supported by an adjacent
+/// voxel of the same piece directly below it).
+fn has_no_overhang_offsets(
+    max: Int3D,
+    fixed: &[usize],
+    kept_ov: &[usize],
+    occ: &mut [u32],
+    stamp: &mut u32,
+) -> bool {
+    let total_voxels = fixed.len() + kept_ov.len();
+    if total_voxels <= 1 {
+        return true;
+    }
+    *stamp = stamp.wrapping_add(1);
+    if *stamp == 0 {
+        occ.fill(0);
+        *stamp = 1;
+    }
+    let mark = *stamp << 1;
+
+    let (mut min_x, mut min_y, mut min_z) = (i16::MAX, i16::MAX, i16::MAX);
+    let (mut max_x, mut max_y, mut max_z) = (i16::MIN, i16::MIN, i16::MIN);
+    for &off in fixed.iter().chain(kept_ov.iter()) {
+        occ[off] = mark;
+        let p = xyz_from_offset(max, off);
+        min_x = min_x.min(p.x);
+        max_x = max_x.max(p.x);
+        min_y = min_y.min(p.y);
+        max_y = max_y.max(p.y);
+        min_z = min_z.min(p.z);
+        max_z = max_z.max(p.z);
+    }
+
+    let stride_y = max.x as usize;
+    let stride_z = (max.x as usize) * (max.y as usize);
+    // bit 0: -X, bit 1: +X, bit 2: -Y, bit 3: +Y, bit 4: -Z, bit 5: +Z
+    let mut ok_mask: u8 = 0b11_1111;
+    for &off in fixed.iter().chain(kept_ov.iter()) {
+        let p = xyz_from_offset(max, off);
+        if (ok_mask & 1) != 0 && p.x > min_x && occ[off - 1] != mark {
+            ok_mask &= !1;
+        }
+        if (ok_mask & 2) != 0 && p.x < max_x && occ[off + 1] != mark {
+            ok_mask &= !2;
+        }
+        if (ok_mask & 4) != 0 && p.y > min_y && occ[off - stride_y] != mark {
+            ok_mask &= !4;
+        }
+        if (ok_mask & 8) != 0 && p.y < max_y && occ[off + stride_y] != mark {
+            ok_mask &= !8;
+        }
+        if (ok_mask & 16) != 0 && p.z > min_z && occ[off - stride_z] != mark {
+            ok_mask &= !16;
+        }
+        if (ok_mask & 32) != 0 && p.z < max_z && occ[off + stride_z] != mark {
+            ok_mask &= !32;
+        }
+        if ok_mask == 0 {
+            return false;
+        }
+    }
+    ok_mask != 0
 }
 
 fn is_connected_offsets(
@@ -6550,15 +6837,17 @@ fn try_mutate_constructive(
     let mut best_ei = (state.rng.next_u64() as usize) % elen;
     for _ in 0..2 {
         let cand = (state.rng.next_u64() as usize) % elen;
-        let cand_key = (
+        let cand_key = elite_score_key(
+            options.sort_by,
             state.elite[cand].level,
             state.elite[cand].moves,
-            std::cmp::Reverse(state.elite[cand].faces),
+            state.elite[cand].faces,
         );
-        let best_key = (
+        let best_key = elite_score_key(
+            options.sort_by,
             state.elite[best_ei].level,
             state.elite[best_ei].moves,
-            std::cmp::Reverse(state.elite[best_ei].faces),
+            state.elite[best_ei].faces,
         );
         if cand_key > best_key {
             best_ei = cand;
@@ -6761,6 +7050,17 @@ fn try_mutate_constructive(
                 &state.piece_voxels[si],
                 &mut state.occ_buf,
                 &mut state.conn_queue,
+                &mut state.conn_stamp,
+            )
+        {
+            return (false, parent_lvl);
+        }
+        if options.no_overhang_only
+            && !has_no_overhang_offsets(
+                max,
+                &[],
+                &state.piece_voxels[si],
+                &mut state.occ_buf,
                 &mut state.conn_stamp,
             )
         {
@@ -7027,23 +7327,37 @@ fn canonical_piece_set_key(grid: &VoxelGrid, piece_count: usize) -> Vec<u8> {
 }
 
 /// Quality tie-breaker when replacing a representative in the same piece-set or canonical move family:
-/// prefers higher `(first_separation, total_moves)`, then uniqueness status (`Unique > No easier > unverified`),
-/// then fewer exposed piece faces (cleanest geometry), then more filled voxels (fewer internal holes).
-pub fn solution_quality_key(
+/// orders by `sort_by` (`HighestLevel` or `HighestTotalMoves`), then uniqueness status
+/// (`Unique > No easier > unverified`), then fewer exposed piece faces (cleanest geometry), then more filled voxels.
+pub fn solution_quality_key_by(
     sol: &PuzzleSolution,
+    sort_by: GeneratorSortBy,
 ) -> (usize, usize, u8, std::cmp::Reverse<usize>, usize) {
     let uniq_tier = match sol.uniqueness {
         Some(u) if u.is_unique_assembly => 2,
         Some(u) if u.has_no_easier_solution => 1,
         _ => 0,
     };
+    let lvl = first_piece_shift_level(sol);
+    let moves = sol.shifts.len();
+    let (primary, secondary) = match sort_by {
+        GeneratorSortBy::HighestLevel => (lvl, moves),
+        GeneratorSortBy::HighestTotalMoves => (moves, lvl),
+    };
     (
-        first_piece_shift_level(sol),
-        sol.shifts.len(),
+        primary,
+        secondary,
         uniq_tier,
         std::cmp::Reverse(solution_piece_faces(&sol.grid)),
         sol.grid.count_nonzero(),
     )
+}
+
+/// Quality tie-breaker (default `HighestLevel` ordering).
+pub fn solution_quality_key(
+    sol: &PuzzleSolution,
+) -> (usize, usize, u8, std::cmp::Reverse<usize>, usize) {
+    solution_quality_key_by(sol, GeneratorSortBy::HighestLevel)
 }
 
 /// Canonical signature of a disassembly move sequence, invariant under all 48 3D
@@ -7188,19 +7502,37 @@ mod tests {
         puzzle.result = res;
         puzzle.placement_volumes = vec![p1, p2];
 
-        // A tight notchable limit should cleanly reject with an informative error.
-        let tight = GeneratorOptions {
+        // In explicit Exhaustive mode, a tight notchable limit should cleanly reject with an informative error.
+        let tight_exhaustive = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
             max_notchable_combinations: 1_000,
             ..Default::default()
         };
-        let err = match IncrementalGenerator::new(&puzzle, tight) {
-            Ok(_) => panic!("expected tight notchable limit to fail"),
+        let err = match IncrementalGenerator::new(&puzzle, tight_exhaustive) {
+            Ok(_) => panic!("expected tight notchable limit to fail in Exhaustive mode"),
             Err(e) => e,
         };
         assert!(
             err.contains("notchable combinations"),
             "unexpected error: {err}"
         );
+
+        // In Auto / HillClimb / Sampled modes, exceeding max_notchable_combinations automatically
+        // switches to low-RAM constructive notchable search instead of blocking with an error.
+        puzzle.clear_must_contain();
+        let tight_auto = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Auto,
+            allow_empty: true,
+            max_empty_voxels: 64,
+            max_notchable_combinations: 1_000,
+            max_saved: 5,
+            ..Default::default()
+        };
+        let mut gen_auto = IncrementalGenerator::new(&puzzle, tight_auto)
+            .expect("Auto mode should fall back to constructive notchable search");
+        assert!(gen_auto.is_constructive());
+        let _ = gen_auto.step_budget(200);
+        assert!(gen_auto.stats.checked > 0);
 
         // Raising max_notchable_combinations (>4,096 exercises lazy RotationOffsets caching)
         // and max_empty_voxels (>32) succeeds and steps cleanly.
@@ -7211,7 +7543,6 @@ mod tests {
             max_saved: 5,
             ..Default::default()
         };
-        puzzle.clear_must_contain();
         let mut gen = IncrementalGenerator::new(&puzzle, raised)
             .expect("raised notchable limit should initialize");
         let _ = gen.step_budget(200);
@@ -7622,6 +7953,7 @@ mod tests {
             require_connected: true,
             disassemble_only: true,
             notchable_only: true,
+            no_overhang_only: false,
             allow_empty: true,
             max_empty_voxels: 8,
             min_move_level: 1,
@@ -7648,6 +7980,7 @@ mod tests {
             require_connected: true,
             disassemble_only: true,
             notchable_only: true,
+            no_overhang_only: false,
             allow_empty: true,
             max_empty_voxels: 10,
             min_move_level: 1,
@@ -7761,5 +8094,226 @@ mod tests {
             cbest_faces < cseed_faces,
             "cleanup evolution should reduce exposed faces from {cseed_faces} to {cbest_faces}"
         );
+    }
+
+    #[test]
+    fn no_overhang_geometry_check_and_rotation_invariance() {
+        use crate::types::do_rot;
+        use crate::uniqueness::{grid_has_no_overhang, piece_has_no_overhang};
+
+        let max = Int3D::new(6, 4, 4);
+        // Empty grid -> false
+        let empty = VoxelGrid::new(max);
+        assert!(!grid_has_no_overhang(&empty));
+        assert!(!piece_has_no_overhang(&empty, 1));
+
+        // Single voxel -> true
+        let mut single = VoxelGrid::new(max);
+        single.set(2, 1, 1, 1);
+        assert!(grid_has_no_overhang(&single));
+
+        // U-shaped bridge in XY plane: overhangs if printed upright (-Y),
+        // but completely flat with no overhangs when laid on -Z/+Z.
+        let mut bridge = VoxelGrid::new(max);
+        for x in 0..4 {
+            bridge.set(x, 2, 1, 1);
+        }
+        bridge.set(0, 1, 1, 1);
+        bridge.set(3, 1, 1, 1);
+        assert!(grid_has_no_overhang(&bridge));
+
+        // True 3D overhang in all 6 directions: 2x2x6 rod with staggered opposing edge notches:
+        // removes (2,1,0), (3,0,1), (4,1,1) -> every of the 6 build-plate orientations has an overhang.
+        let mut overhang_rod = VoxelGrid::new(Int3D::new(6, 2, 2));
+        for x in 0..6 {
+            for y in 0..2 {
+                for z in 0..2 {
+                    overhang_rod.set(x, y, z, 1);
+                }
+            }
+        }
+        overhang_rod.set(2, 1, 0, 0); // breaks -Z and +Y
+        overhang_rod.set(3, 0, 1, 0); // breaks +Z and -Y
+        // Middle notches already break -X and +X.
+        assert!(!grid_has_no_overhang(&overhang_rod));
+
+        // Verify rotation invariance across all 24 proper octahedral rotations for both shapes.
+        let rot_max = Int3D::new(6, 6, 6);
+        for rot in 0..24 {
+            let mut r_bridge = VoxelGrid::new(rot_max);
+            let mut r_over = VoxelGrid::new(rot_max);
+            for z in 0..bridge.max.z {
+                for y in 0..bridge.max.y {
+                    for x in 0..bridge.max.x {
+                        if bridge.get(x, y, z) != 0 {
+                            let (p, _) = do_rot(rot, Int3D::new(x, y, z), rot_max);
+                            r_bridge.set(p.x, p.y, p.z, 1);
+                        }
+                    }
+                }
+            }
+            for z in 0..overhang_rod.max.z {
+                for y in 0..overhang_rod.max.y {
+                    for x in 0..overhang_rod.max.x {
+                        if overhang_rod.get(x, y, z) != 0 {
+                            let (p, _) = do_rot(rot, Int3D::new(x, y, z), rot_max);
+                            r_over.set(p.x, p.y, p.z, 1);
+                        }
+                    }
+                }
+            }
+            assert!(
+                grid_has_no_overhang(&r_bridge),
+                "bridge should have no overhang in rot {rot}"
+            );
+            assert!(
+                !grid_has_no_overhang(&r_over),
+                "overhang_rod should still have overhang in rot {rot}"
+            );
+        }
+    }
+
+    #[test]
+    fn generator_no_overhang_only_enforced_across_modes() {
+        use crate::uniqueness::piece_has_no_overhang;
+
+        // 2x2x6 crossing rods (16 overlap voxels) — small enough for Exhaustive, also tested in Sampled & HillClimb.
+        let max = Int3D::new(6, 6, 4);
+        let mut p1 = VoxelGrid::new(max);
+        let mut p2 = VoxelGrid::new(max);
+        let mut res = VoxelGrid::new(max);
+        for x in 0..6 {
+            for y in 2..4 {
+                for z in 1..3 {
+                    p1.set(x, y, z, 1);
+                    res.set(x, y, z, 1);
+                }
+            }
+        }
+        for x in 2..4 {
+            for y in 0..6 {
+                for z in 1..3 {
+                    p2.set(x, y, z, 2);
+                    res.set(x, y, z, 1);
+                }
+            }
+        }
+        let mut puzzle = Puzzle::new();
+        puzzle.result = res;
+        puzzle.placement_volumes = vec![p1, p2];
+        puzzle.clear_must_contain();
+
+        // 1. Exhaustive non-notchable with no_overhang_only = true vs false
+        let opts_any = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            notchable_only: false,
+            no_overhang_only: false,
+            allow_empty: true,
+            max_empty_voxels: 4,
+            max_saved: 50,
+            ..Default::default()
+        };
+        let mut gen_any = IncrementalGenerator::new(&puzzle, opts_any).expect("init any");
+        while gen_any.step_budget(500) == StepStatus::Running {}
+
+        let opts_no_oh = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            notchable_only: false,
+            no_overhang_only: true,
+            allow_empty: true,
+            max_empty_voxels: 4,
+            max_saved: 50,
+            ..Default::default()
+        };
+        let mut gen_no_oh = IncrementalGenerator::new(&puzzle, opts_no_oh).expect("init no_oh");
+        while gen_no_oh.step_budget(500) == StepStatus::Running {}
+        assert!(!gen_no_oh.solutions.is_empty());
+        assert!(
+            gen_no_oh.stats.unique_disassemblable <= gen_any.stats.unique_disassemblable,
+            "no_overhang_only should be a subset of unrestricted solutions"
+        );
+        for sol in &gen_no_oh.solutions {
+            for pid in 1..=2u8 {
+                assert!(
+                    piece_has_no_overhang(&sol.grid, pid),
+                    "Exhaustive no_overhang_only produced piece {pid} with overhang"
+                );
+            }
+        }
+
+        // 2. Sampled (constructive) mode with no_overhang_only = true
+        let opts_sampled = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Sampled,
+            notchable_only: false,
+            no_overhang_only: true,
+            allow_empty: true,
+            max_empty_voxels: 4,
+            max_sample_attempts: 300,
+            max_saved: 20,
+            seed: 42,
+            ..Default::default()
+        };
+        let mut gen_sampled =
+            IncrementalGenerator::new(&puzzle, opts_sampled).expect("init sampled no_oh");
+        assert!(gen_sampled.is_constructive());
+        while gen_sampled.step_budget(100) == StepStatus::Running {}
+        assert!(!gen_sampled.solutions.is_empty());
+        for sol in &gen_sampled.solutions {
+            for pid in 1..=2u8 {
+                assert!(
+                    piece_has_no_overhang(&sol.grid, pid),
+                    "Sampled no_overhang_only produced piece {pid} with overhang"
+                );
+            }
+        }
+
+        // 3. HillClimb mode with no_overhang_only = true
+        let opts_hc = GeneratorOptions {
+            search_mode: GeneratorSearchMode::HillClimb,
+            notchable_only: false,
+            no_overhang_only: true,
+            allow_empty: true,
+            max_empty_voxels: 4,
+            max_sample_attempts: 300,
+            max_saved: 20,
+            seed: 99,
+            ..Default::default()
+        };
+        let mut gen_hc = IncrementalGenerator::new(&puzzle, opts_hc).expect("init hc no_oh");
+        while gen_hc.step_budget(100) == StepStatus::Running {}
+        assert!(!gen_hc.solutions.is_empty());
+        for sol in &gen_hc.solutions {
+            for pid in 1..=2u8 {
+                assert!(
+                    piece_has_no_overhang(&sol.grid, pid),
+                    "HillClimb no_overhang_only produced piece {pid} with overhang"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sort_by_switches_primary_key_between_level_and_total_moves() {
+        // High-level short puzzle (L6, 10 moves) vs lower-level long puzzle (L4, 18 moves).
+        let rank_lvl_short = pack_solution_rank_by(GeneratorSortBy::HighestLevel, 6, 10, 40, 20);
+        let rank_lvl_long = pack_solution_rank_by(GeneratorSortBy::HighestLevel, 4, 18, 40, 20);
+        assert!(
+            rank_lvl_short > rank_lvl_long,
+            "HighestLevel should prefer L6/10m over L4/18m"
+        );
+
+        let rank_mov_short =
+            pack_solution_rank_by(GeneratorSortBy::HighestTotalMoves, 6, 10, 40, 20);
+        let rank_mov_long =
+            pack_solution_rank_by(GeneratorSortBy::HighestTotalMoves, 4, 18, 40, 20);
+        assert!(
+            rank_mov_long > rank_mov_short,
+            "HighestTotalMoves should prefer L4/18m over L6/10m"
+        );
+
+        // Tie on total moves breaks by higher level under HighestTotalMoves.
+        let tie_hi = pack_solution_rank_by(GeneratorSortBy::HighestTotalMoves, 6, 18, 40, 20);
+        let tie_lo = pack_solution_rank_by(GeneratorSortBy::HighestTotalMoves, 4, 18, 40, 20);
+        assert!(tie_hi > tie_lo);
     }
 }

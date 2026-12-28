@@ -33,6 +33,7 @@ pub struct CriticalPathAnalysis {
 pub struct RefineOptions {
     pub require_connected: bool,
     pub notchable_only: bool,
+    pub no_overhang_only: bool,
     pub allow_empty: bool,
     pub max_empty_voxels: usize,
     /// Maximum number of 1-voxel edits chained via beam search (`1..=3`, default `2`).
@@ -51,6 +52,7 @@ impl Default for RefineOptions {
         Self {
             require_connected: true,
             notchable_only: false,
+            no_overhang_only: false,
             allow_empty: true,
             max_empty_voxels: 32,
             max_edits: 2,
@@ -529,6 +531,100 @@ pub fn grid_is_notchable(grid: &VoxelGrid) -> bool {
         return false;
     }
     piece_is_notchable(&norm, 1, None)
+}
+
+/// Check whether piece `piece_val` in `grid` can be 3D printed flat on a build plate without
+/// overhangs or supports: there exists at least one of the 6 axis-aligned orientations
+/// (`-X`, `+X`, `-Y`, `+Y`, `-Z`, `+Z` facing the build plate) where every voxel either touches
+/// the piece's build-plate plane (`min`/`max` along that axis) or has an occupied voxel of the
+/// same piece directly underneath it. Returns `false` if the piece has no voxels.
+pub fn piece_has_no_overhang(grid: &VoxelGrid, piece_val: u8) -> bool {
+    let max = grid.max;
+    let mx = max.x as usize;
+    let my = max.y as usize;
+    let stride_y = mx;
+    let stride_z = mx * my;
+
+    let (mut min_x, mut min_y, mut min_z) = (i16::MAX, i16::MAX, i16::MAX);
+    let (mut max_x, mut max_y, mut max_z) = (i16::MIN, i16::MIN, i16::MIN);
+    let mut count = 0usize;
+
+    for z in 0..max.z {
+        for y in 0..max.y {
+            let row = (z as usize) * stride_z + (y as usize) * stride_y;
+            for x in 0..max.x {
+                if grid.data[row + x as usize] == piece_val {
+                    count += 1;
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                    min_z = min_z.min(z);
+                    max_z = max_z.max(z);
+                }
+            }
+        }
+    }
+    if count == 0 {
+        return false;
+    }
+    if count == 1 {
+        return true;
+    }
+
+    // Bitmask of valid build-plate "down" directions:
+    // bit 0: -X, bit 1: +X, bit 2: -Y, bit 3: +Y, bit 4: -Z, bit 5: +Z.
+    let mut ok_mask: u8 = 0b11_1111;
+    for z in min_z..=max_z {
+        for y in min_y..=max_y {
+            let row = (z as usize) * stride_z + (y as usize) * stride_y;
+            for x in min_x..=max_x {
+                let off = row + x as usize;
+                if grid.data[off] != piece_val {
+                    continue;
+                }
+                if (ok_mask & 1) != 0 && x > min_x && grid.data[off - 1] != piece_val {
+                    ok_mask &= !1;
+                }
+                if (ok_mask & 2) != 0 && x < max_x && grid.data[off + 1] != piece_val {
+                    ok_mask &= !2;
+                }
+                if (ok_mask & 4) != 0 && y > min_y && grid.data[off - stride_y] != piece_val {
+                    ok_mask &= !4;
+                }
+                if (ok_mask & 8) != 0 && y < max_y && grid.data[off + stride_y] != piece_val {
+                    ok_mask &= !8;
+                }
+                if (ok_mask & 16) != 0 && z > min_z && grid.data[off - stride_z] != piece_val {
+                    ok_mask &= !16;
+                }
+                if (ok_mask & 32) != 0 && z < max_z && grid.data[off + stride_z] != piece_val {
+                    ok_mask &= !32;
+                }
+                if ok_mask == 0 {
+                    return false;
+                }
+            }
+        }
+    }
+    ok_mask != 0
+}
+
+/// Check whether an individual piece `VoxelGrid` can be 3D printed without overhangs,
+/// treating any non-zero voxel as part of the piece. Returns `false` for empty grids.
+pub fn grid_has_no_overhang(grid: &VoxelGrid) -> bool {
+    let mut norm = VoxelGrid::new(grid.max);
+    let mut any = false;
+    for (dst, &src) in norm.data.iter_mut().zip(grid.data.iter()) {
+        if src != 0 {
+            *dst = 1;
+            any = true;
+        }
+    }
+    if !any {
+        return false;
+    }
+    piece_has_no_overhang(&norm, 1)
 }
 
 /// Analyze which voxels in `solution` are critical to maintaining its high-level disassembly path
@@ -1012,6 +1108,16 @@ pub fn refine_to_unique(
                         if !piece_is_notchable(&cand_grid, new_val, sv) {
                             continue;
                         }
+                    }
+                }
+
+                // 3D-print no-overhang check on modified piece(s) when requested.
+                if options.no_overhang_only {
+                    if old_val != 0 && !piece_has_no_overhang(&cand_grid, old_val) {
+                        continue;
+                    }
+                    if new_val != 0 && !piece_has_no_overhang(&cand_grid, new_val) {
+                        continue;
                     }
                 }
 

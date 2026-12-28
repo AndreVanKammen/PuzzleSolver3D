@@ -578,8 +578,8 @@ pub fn show_maker_panel(
                 checkbox_row_info(
                     ui,
                     &mut state.stl_auto_orient_flat,
-                    "Auto-orient flat on bed",
-                    "Rotate each piece automatically so it lies as flat as possible on Z=0 for strong bed adhesion and minimal supports.",
+                    "Auto-orient flat (no overhangs)",
+                    "Rotate each piece automatically into a no-overhang orientation (fewest overhangs first, then flattest Z height and largest bed contact on Z=0).",
                     compact,
                 );
             }

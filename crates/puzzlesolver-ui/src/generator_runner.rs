@@ -1,13 +1,14 @@
 use puzzlesolver_core::{
     checkpoint_fingerprint, coalesce_exact_cover_items, coalesce_first_move_items,
-    effective_edge_grid, effective_result_grid, refine_to_unique, solution_rank_u64,
+    effective_edge_grid, effective_result_grid, refine_to_unique, solution_rank_u64_by,
     ExactCoverWorkItem, FirstMoveWorkItem, GeneratorCheckpoint, GeneratorCheckpointKind,
-    GeneratorOptions, GeneratorStats, IncrementalGenerator, Puzzle, PuzzleSolution, RefineOptions,
-    StepStatus, UniquenessReport, VoxelGrid, CHECKPOINT_TOTAL_WEIGHT,
+    GeneratorOptions, GeneratorSortBy, GeneratorStats, IncrementalGenerator, Puzzle,
+    PuzzleSolution, RefineOptions, StepStatus, UniquenessReport, VoxelGrid,
+    CHECKPOINT_TOTAL_WEIGHT,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use puzzlesolver_core::{
-    analyze_critical_path_cancellable, canonical_move_signature, solution_quality_key,
+    analyze_critical_path_cancellable, canonical_move_signature, solution_quality_key_by,
     verify_solution_uniqueness_cancellable, DEFAULT_UNIQUENESS_MAX_STEPS,
 };
 #[cfg(target_arch = "wasm32")]
@@ -115,6 +116,7 @@ fn merge_worker_solutions(
     dedup_probe: Option<&IncrementalGenerator>,
     dedup_piece_sets: bool,
     diverse_moves_only: bool,
+    sort_by: GeneratorSortBy,
     global_min_rank: &std::sync::atomic::AtomicU64,
 ) -> bool {
     use std::sync::atomic::Ordering;
@@ -124,7 +126,7 @@ fn merge_worker_solutions(
     }
     let mut changed = false;
     for sol in incoming {
-        let rank = solution_rank_u64(&sol);
+        let rank = solution_rank_u64_by(&sol, sort_by);
         // Fast-reject before computing expensive canonical dedup keys!
         if dst.len() >= cap {
             if let Some(last) = dst.last() {
@@ -140,7 +142,9 @@ fn merge_worker_solutions(
                     .iter()
                     .position(|e| e.piece_key.as_deref() == Some(pk.as_slice()))
                 {
-                    if solution_quality_key(&sol) > solution_quality_key(&dst[dup_idx].sol) {
+                    if solution_quality_key_by(&sol, sort_by)
+                        > solution_quality_key_by(&dst[dup_idx].sol, sort_by)
+                    {
                         let mk = if diverse_moves_only && !sol.shifts.is_empty() {
                             Some(canonical_move_signature(&sol.shifts))
                         } else {
@@ -178,7 +182,9 @@ fn merge_worker_solutions(
                     .iter()
                     .position(|e| e.move_key.as_deref() == Some(mk.as_slice()))
                 {
-                    if solution_quality_key(&sol) > solution_quality_key(&dst[dup_idx].sol) {
+                    if solution_quality_key_by(&sol, sort_by)
+                        > solution_quality_key_by(&dst[dup_idx].sol, sort_by)
+                    {
                         dst.remove(dup_idx);
                         let insert_at = dst.partition_point(|e| {
                             e.rank > rank || (e.rank == rank && e.sol.grid.data < sol.grid.data)
@@ -339,6 +345,7 @@ impl GeneratorRunner {
                 let cap = options.max_saved.max(1);
                 let dedup_piece_sets = options.deduplicate;
                 let diverse_moves_only = options.diverse_moves_only;
+                let sort_by = options.sort_by;
                 let global_min_rank = Arc::new(AtomicU64::new(0));
 
                 let mut agg_stats = GeneratorStats {
@@ -364,6 +371,7 @@ impl GeneratorRunner {
                             dedup_piece_sets.then_some(&probe),
                             dedup_piece_sets,
                             diverse_moves_only,
+                            sort_by,
                             &global_min_rank,
                         );
                         resume_cp = Some(cp);
@@ -401,6 +409,7 @@ impl GeneratorRunner {
                         dedup_piece_sets.then_some(&probe),
                         dedup_piece_sets,
                         diverse_moves_only,
+                        sort_by,
                         &global_min_rank,
                     );
                     agg_stats.progress = 100_000;
@@ -992,6 +1001,7 @@ impl GeneratorRunner {
                                 dedup_piece_sets.then_some(&probe),
                                 dedup_piece_sets,
                                 diverse_moves_only,
+                                sort_by,
                                 &global_min_rank,
                             ) {
                                 dirty_solutions = true;
@@ -1011,6 +1021,7 @@ impl GeneratorRunner {
                                             dedup_piece_sets.then_some(&probe),
                                             dedup_piece_sets,
                                             diverse_moves_only,
+                                            sort_by,
                                             &global_min_rank,
                                         ) {
                                             dirty_solutions = true;
@@ -1229,6 +1240,7 @@ pub struct GeneratorRunner {
     agg_stats: GeneratorStats,
     agg_solutions: Vec<PuzzleSolution>,
     cap: usize,
+    sort_by: GeneratorSortBy,
     running: bool,
     pending_error: Option<String>,
     cancelled: bool,
@@ -1417,7 +1429,7 @@ impl GeneratorRunner {
 
                 if agg_solutions.len() >= cap {
                     if let Some(last) = agg_solutions.last() {
-                        g.raise_min_retain_rank(solution_rank_u64(last));
+                        g.raise_min_retain_rank(solution_rank_u64_by(last, options.sort_by));
                     }
                 }
                 let finished = g.is_finished()
@@ -1435,6 +1447,7 @@ impl GeneratorRunner {
                     agg_stats,
                     agg_solutions,
                     cap,
+                    sort_by: options.sort_by,
                     running: !finished,
                     pending_error: None,
                     cancelled: false,
@@ -1449,6 +1462,7 @@ impl GeneratorRunner {
                 agg_stats: GeneratorStats::default(),
                 agg_solutions: Vec::new(),
                 cap,
+                sort_by: options.sort_by,
                 running: true,
                 pending_error: Some(err),
                 cancelled: false,
@@ -1496,10 +1510,11 @@ impl GeneratorRunner {
             self.agg_stats.hole_counts[i] += delta.hole_counts[i];
         }
         if !sols.is_empty() {
+            let sort_by = self.sort_by;
             for s in sols {
-                let rank = solution_rank_u64(&s);
+                let rank = solution_rank_u64_by(&s, sort_by);
                 let pos = self.agg_solutions.partition_point(|e| {
-                    let er = solution_rank_u64(e);
+                    let er = solution_rank_u64_by(e, sort_by);
                     er > rank || (er == rank && e.grid.data < s.grid.data)
                 });
                 self.agg_solutions.insert(pos, s);
@@ -1509,7 +1524,7 @@ impl GeneratorRunner {
             }
             if self.agg_solutions.len() >= self.cap {
                 if let (Some(g), Some(last)) = (self.gen.as_mut(), self.agg_solutions.last()) {
-                    g.raise_min_retain_rank(solution_rank_u64(last));
+                    g.raise_min_retain_rank(solution_rank_u64_by(last, sort_by));
                 }
             }
         }
@@ -2643,7 +2658,8 @@ mod tests {
         // Verify saved top-50 are sorted cleanly by (level, moves, fewest faces).
         for w in final_sols.windows(2) {
             assert!(
-                solution_rank_u64(&w[0]) >= solution_rank_u64(&w[1]),
+                puzzlesolver_core::solution_rank_u64(&w[0])
+                    >= puzzlesolver_core::solution_rank_u64(&w[1]),
                 "retained solutions must stay sorted by rank (level, moves, fewest faces)"
             );
         }

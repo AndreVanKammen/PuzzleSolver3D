@@ -812,8 +812,10 @@ pub fn build_piece_export_mesh(
     mesh
 }
 
-/// Rotate a piece grid to lie as flat as possible on the Z=0 print bed
-/// (minimizing Z height, breaking ties by maximizing bottom-layer contact voxels).
+/// Rotate a piece grid for 3D printing on the Z=0 build plate:
+/// 1. Minimizes overhanging voxels (guarantees 0 overhangs whenever a no-overhang orientation exists).
+/// 2. Minimizes Z print height.
+/// 3. Maximizes bottom-layer contact voxels on Z=0 for bed adhesion.
 pub fn orient_grid_flat_for_printing(grid: &VoxelGrid) -> VoxelGrid {
     let mut voxels: Vec<Int3D> = Vec::new();
     for z in 0..grid.max.z {
@@ -830,14 +832,16 @@ pub fn orient_grid_flat_for_printing(grid: &VoxelGrid) -> VoxelGrid {
     }
 
     let max = grid.max;
-    let mut best_key = (i32::MAX, i32::MIN);
+    let mut best_key = (i32::MAX, i32::MAX, i32::MIN);
     let mut best_rot = 0u8;
     let mut best_min = Int3D::new(0, 0, 0);
     let mut best_max = Int3D::new(0, 0, 0);
+    let mut rot_voxels: Vec<Int3D> = Vec::with_capacity(voxels.len());
 
     for rot in 0u8..24 {
         let mut mn = Int3D::new(i16::MAX, i16::MAX, i16::MAX);
         let mut mx = Int3D::new(i16::MIN, i16::MIN, i16::MIN);
+        rot_voxels.clear();
         for &p in &voxels {
             let (rp, _) = do_rot(rot, p, max);
             mn.x = mn.x.min(rp.x);
@@ -846,16 +850,40 @@ pub fn orient_grid_flat_for_printing(grid: &VoxelGrid) -> VoxelGrid {
             mx.x = mx.x.max(rp.x);
             mx.y = mx.y.max(rp.y);
             mx.z = mx.z.max(rp.z);
+            rot_voxels.push(rp);
         }
         // In Z-up STL space (wx, -wz, wy), PuzzleSolver's grid Y maps to world Z height!
         // Specifically: world_y = -(y - half_y) -> larger grid y is LOWER in print Z!
-        let height = (mx.y - mn.y + 1) as i32;
-        let bottom_count = voxels
-            .iter()
-            .filter(|&&p| do_rot(rot, p, max).0.y == mx.y)
-            .count() as i32;
-        // Prefer shortest height, then largest bottom-layer contact area.
-        let key = (height, -bottom_count);
+        // So `ry == mx.y` is the build plate (Z=0), and `(rx, ry + 1, rz)` is directly below `(rx, ry, rz)`.
+        let dx = (mx.x - mn.x + 1) as usize;
+        let dy = (mx.y - mn.y + 1) as usize;
+        let dz = (mx.z - mn.z + 1) as usize;
+        let mut occ = vec![false; dx * dy * dz];
+        let stride_y = dx;
+        let stride_z = dx * dy;
+        for &rp in &rot_voxels {
+            let ox = (rp.x - mn.x) as usize;
+            let oy = (rp.y - mn.y) as usize;
+            let oz = (rp.z - mn.z) as usize;
+            occ[oz * stride_z + oy * stride_y + ox] = true;
+        }
+        let mut overhang_count = 0i32;
+        let mut bottom_count = 0i32;
+        for &rp in &rot_voxels {
+            if rp.y == mx.y {
+                bottom_count += 1;
+            } else {
+                let ox = (rp.x - mn.x) as usize;
+                let oy = (rp.y - mn.y) as usize;
+                let oz = (rp.z - mn.z) as usize;
+                if !occ[oz * stride_z + (oy + 1) * stride_y + ox] {
+                    overhang_count += 1;
+                }
+            }
+        }
+        let height = dy as i32;
+        // Prefer fewest overhangs (0 whenever possible), then shortest height, then largest bed contact.
+        let key = (overhang_count, height, -bottom_count);
         if key < best_key {
             best_key = key;
             best_rot = rot;
@@ -1276,6 +1304,65 @@ mod tests {
         // 15.0 - 2 * 0.25 = 14.5 mm on every axis
         for d in stats.size_mm {
             assert!((d - 14.5).abs() < 1e-3, "expected 14.5 mm, got {d}");
+        }
+    }
+
+    #[test]
+    fn orient_grid_flat_picks_zero_overhang_stl_orientation() {
+        // Build a piece that is shorter (height 2) along Z with overhangs, but overhang-free
+        // when oriented along another axis:
+        // Base bar along X at y=0, z=0..2, plus a bridge on y=1 at z=1 only (missing z=0 under it).
+        // Actually, even clearer: a 4x3x2 U-arch in XY plane extruded 2 along Z, with one extra
+        // voxel at (0,0,1) removed so lying on Z has an overhang, OR a 3x3x2 piece where:
+        // - z=0 has a bridge (overhangs if -Y or +Y is down? No, let's test the exact STL Z-up triangles!).
+        // Piece: 4x3x2 grid where:
+        //   At y=0 (solid base in XZ? No):
+        //   Let's build a classic stepped/notched piece that ONLY has zero overhangs when -X is down:
+        //   x=0: full 3x2 base (y in 0..3, z in 0..2)
+        //   x=1: y=1, z=0..2 (center pillar of height 2 in Z, width 1 in Y)
+        //   x=2: y=1, z=1 (single tooth at top-middle)
+        //   Let's check orientations:
+        //   - -X down (x=0 on plate): x=0 is full 3x2, x=1 sits on x=0, x=2 sits on x=1 -> 0 overhangs! Height = 3.
+        //   - +Z or -Z down (height = 2!):
+        //     - -Z down (z=0 on plate): (2,1,1) has empty (2,1,0) below -> 1 overhang!
+        //     - +Z down (z=1 on plate): all voxels at z=0 have z=1 above? Wait: (0,0,0) has (0,0,1), (0,1,0) has (0,1,1), etc.
+        //       Let's remove (0,0,1) so +Z down ALSO has an overhang at (0,0,0)!
+        //     - Check -X down still has 0 overhangs: (0,0,0) is at x=0 (on plate!). Still 0 overhangs!
+        //   - -Y / +Y down (height = 3): (1,1,0) has empty (1,0,0) and (1,2,0) -> overhangs!
+        // So the ONLY overhang-free orientation is -X down (height = 3), even though Z has height = 2!
+        let mut g = VoxelGrid::new(Int3D::new(3, 3, 2));
+        for y in 0..3 {
+            for z in 0..2 {
+                g.set(0, y, z, 1);
+            }
+        }
+        g.set(0, 0, 1, 0); // breaks +Z down
+        g.set(1, 1, 0, 1);
+        g.set(1, 1, 1, 1);
+        g.set(2, 1, 1, 1); // breaks -Z down (height 2) and +X down
+
+        let oriented = orient_grid_flat_for_printing(&g);
+        let params = MeshBuildParams {
+            voxel_size: 10.0,
+            margin: 0.0,
+            chamfer: 0.0,
+            solid_pieces: true,
+            z_up: true,
+        };
+        let mesh = build_piece_export_mesh(&oriented, 0, "test".into(), oriented.max, &params);
+        let (mn, _mx) = mesh.bbox().expect("non-empty mesh");
+        // Every downward-facing horizontal triangle (normal_z < -0.5) must lie on the build plate (z == mn[2]).
+        for (tri, nrm) in mesh.positions.chunks_exact(3).zip(mesh.normals.chunks_exact(3)) {
+            if nrm[0][2] < -0.5 {
+                for v in tri {
+                    assert!(
+                        (v[2] - mn[2]).abs() < 1e-3,
+                        "Found overhanging downward face at z={} (build plate min_z={})",
+                        v[2],
+                        mn[2]
+                    );
+                }
+            }
         }
     }
 }

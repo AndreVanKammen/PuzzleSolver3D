@@ -408,7 +408,8 @@ struct CachedPieceMeshes {
     solid_normals: Vec<Vec3>,
     solid_uvs: Vec<TdVec2>,
     solid_colors: Vec<Srgba>,
-    tri_centroids: Vec<Vec3>,
+    /// World-space center of the owning voxel for each solid triangle (exact L1 back-to-front sorting).
+    tri_voxel_centers: Vec<Vec3>,
     edge_mesh: Option<Mesh>,
     /// Outside-only wireframe raster shown when the piece is toggled off.
     ghost_raster_mesh: Option<Mesh>,
@@ -1724,29 +1725,33 @@ impl ThreeDRenderer {
 
                 let mut total_tris = 0usize;
                 for &(ci, _, _) in &fading_indices {
-                    total_tris += cached_pieces[ci].tri_centroids.len();
+                    total_tris += cached_pieces[ci].tri_voxel_centers.len();
                 }
                 if include_translucent_cage {
                     if let Some(ref c) = self.cage_cache {
-                        total_tris += c.mesh.tri_centroids.len();
+                        total_tris += c.mesh.tri_voxel_centers.len();
                     }
                 }
 
-                // `(dist_sq, source_is_cage, cache_piece_idx, tri_idx)`
+                // Exact grid-voxel back-to-front painter's order using L1 (Manhattan) distance
+                // from the camera to each triangle's owning voxel center. This guarantees that
+                // if voxel A occludes voxel B along any ray, A strictly sorts after B, preventing
+                // per-triangle sawtooth inversions across adjacent piece seams.
+                // `(l1_dist, source_is_cage, cache_piece_idx, tri_idx)`
                 let mut order: Vec<(f32, bool, usize, usize)> = Vec::with_capacity(total_tris);
                 for &(ci, _, _) in &fading_indices {
                     let cp = &cached_pieces[ci];
                     let t = piece_translations[cp.piece_idx];
-                    for (ti, &tc) in cp.tri_centroids.iter().enumerate() {
-                        let d2 = (tc + t - cam_pos).magnitude2();
-                        order.push((d2, false, ci, ti));
+                    for (ti, &vc) in cp.tri_voxel_centers.iter().enumerate() {
+                        let d1 = voxel_l1_dist(vc + t, cam_pos);
+                        order.push((d1, false, ci, ti));
                     }
                 }
                 if include_translucent_cage {
                     if let Some(ref c) = self.cage_cache {
-                        for (ti, &tc) in c.mesh.tri_centroids.iter().enumerate() {
-                            let d2 = (tc - cam_pos).magnitude2();
-                            order.push((d2, true, 0, ti));
+                        for (ti, &vc) in c.mesh.tri_voxel_centers.iter().enumerate() {
+                            let d1 = voxel_l1_dist(vc, cam_pos);
+                            order.push((d1, true, 0, ti));
                         }
                     }
                 }
@@ -2669,6 +2674,12 @@ fn map_tri_uvs_to_atlas(uvs: [TdVec2; 3], slot: usize, num_slots: usize, tile_w:
     ]
 }
 
+#[inline]
+fn voxel_l1_dist(voxel_world_center: Vec3, cam_pos: Vec3) -> f32 {
+    let d = voxel_world_center - cam_pos;
+    d.x.abs() + d.y.abs() + d.z.abs()
+}
+
 fn build_sorted_single_piece_mesh(
     context: &Context,
     cp: &CachedPieceMeshes,
@@ -2676,10 +2687,10 @@ fn build_sorted_single_piece_mesh(
     alpha: u8,
 ) -> Mesh {
     let mut order: Vec<(f32, usize)> = cp
-        .tri_centroids
+        .tri_voxel_centers
         .iter()
         .enumerate()
-        .map(|(ti, &tc)| ((tc - cam_pos).magnitude2(), ti))
+        .map(|(ti, &vc)| (voxel_l1_dist(vc, cam_pos), ti))
         .collect();
     order.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
 
@@ -2997,6 +3008,7 @@ fn build_all_piece_meshes(
             let mut normals = Vec::new();
             let mut uvs = Vec::new();
             let mut colors = Vec::new();
+            let mut tri_voxel_centers = Vec::new();
 
             let mut edge_positions = Vec::new();
             let mut edge_normals = Vec::new();
@@ -3390,12 +3402,9 @@ fn build_all_piece_meshes(
                     }
                 }
             }
+            tri_voxel_centers.resize(positions.len() / 3, wp);
         }
 
-        let tri_centroids: Vec<Vec3> = positions
-            .chunks_exact(3)
-            .map(|tri| (tri[0] + tri[1] + tri[2]) * (1.0 / 3.0))
-            .collect();
         let solid_cpu = CpuMesh {
             positions: three_d::Positions::F32(positions.clone()),
             normals: Some(normals.clone()),
@@ -3436,7 +3445,7 @@ fn build_all_piece_meshes(
             solid_normals: normals,
             solid_uvs: uvs,
             solid_colors: colors,
-            tri_centroids,
+            tri_voxel_centers,
             edge_mesh,
             ghost_raster_mesh,
             centroid,

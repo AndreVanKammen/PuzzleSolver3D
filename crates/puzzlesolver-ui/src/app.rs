@@ -3610,84 +3610,93 @@ impl PuzzleSolverApp {
                     if exp.is_background() {
                         ui.weak("Rendering in background threads — safe to switch desktops or minimize.");
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .button("Cancel export")
-                            .on_hover_text("Stop rendering and abort the movie export")
-                            .clicked()
-                        {
-                            if let Some(ex) = self.active_export.take() {
-                                ex.cancel();
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(ui.available_width(), 28.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            if ui
+                                .button("Cancel export")
+                                .on_hover_text("Stop rendering and abort the movie export")
+                                .clicked()
+                            {
+                                if let Some(ex) = self.active_export.take() {
+                                    ex.cancel();
+                                }
+                                self.movie_export_status =
+                                    Some(("Export cancelled".to_string(), false));
                             }
-                            self.movie_export_status = Some(("Export cancelled".to_string(), false));
-                        }
-                    });
+                        },
+                    );
                 } else {
                     ui.add_space(6.0);
                     let can_export = self.active_movie_solution().is_some()
                         && (!self.movie_export_settings.format.uses_ffmpeg() || has_ffmpeg);
                     let pal = UiPalette::from_ui(ui);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let start_btn = egui::Button::new(
-                            RichText::new("Start Export…").color(pal.accent_fg),
-                        )
-                        .fill(pal.accent_bg)
-                        .min_size(Vec2::new(104.0, 28.0));
-                        if ui
-                            .add_enabled(can_export, start_btn)
-                            .on_hover_text("Choose a destination and render the movie")
-                            .on_disabled_hover_text(
-                                "Requires a solved puzzle and ffmpeg (for MP4/WebM/GIF)",
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(ui.available_width(), 28.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let start_btn = egui::Button::new(
+                                RichText::new("Start Export…").color(pal.accent_fg),
                             )
-                            .clicked()
-                        {
-                            let stem = self
-                                .puzzle_name
-                                .trim_end_matches(".puz")
-                                .trim_end_matches(".puzzle")
-                                .to_string();
-                            let ext = self.movie_export_settings.format.extension();
-                            let default_file = format!("{stem}.{ext}");
-                            if let Some(path) = rfd::FileDialog::new()
-                                .set_file_name(&default_file)
-                                .add_filter(self.movie_export_settings.format.label(), &[ext])
-                                .save_file()
+                            .fill(pal.accent_bg)
+                            .min_size(Vec2::new(104.0, 28.0));
+                            if ui
+                                .add_enabled(can_export, start_btn)
+                                .on_hover_text("Choose a destination and render the movie")
+                                .on_disabled_hover_text(
+                                    "Requires a solved puzzle and ffmpeg (for MP4/WebM/GIF)",
+                                )
+                                .clicked()
                             {
-                                let snapshot = crate::movie_export::ExportJobSnapshot {
-                                    movie: self.movie.clone(),
-                                    puzzle: self.puzzle.clone(),
-                                    base_camera: self.camera.clone(),
-                                    base_render_options: self.render_options.clone(),
-                                    selected_solution: self.selected_solution,
-                                    dark_mode: self.last_dark_mode,
-                                    egui_ctx: ctx.clone(),
-                                };
-                                match ActiveMovieExport::start(
-                                    self.movie_export_settings.clone(),
-                                    path,
-                                    self.movie.duration,
-                                    snapshot,
-                                ) {
-                                    Ok(exp) => {
-                                        self.movie.is_playing = false;
-                                        self.movie_export_status = None;
-                                        self.active_export = Some(exp);
-                                    }
-                                    Err(err) => {
-                                        self.movie_export_status = Some((err, false));
+                                let stem = self
+                                    .puzzle_name
+                                    .trim_end_matches(".puz")
+                                    .trim_end_matches(".puzzle")
+                                    .to_string();
+                                let ext = self.movie_export_settings.format.extension();
+                                let default_file = format!("{stem}.{ext}");
+                                if let Some(path) = rfd::FileDialog::new()
+                                    .set_file_name(&default_file)
+                                    .add_filter(self.movie_export_settings.format.label(), &[ext])
+                                    .save_file()
+                                {
+                                    let snapshot = crate::movie_export::ExportJobSnapshot {
+                                        movie: self.movie.clone(),
+                                        puzzle: self.puzzle.clone(),
+                                        base_camera: self.camera.clone(),
+                                        base_render_options: self.render_options.clone(),
+                                        selected_solution: self.selected_solution,
+                                        dark_mode: self.last_dark_mode,
+                                        egui_ctx: ctx.clone(),
+                                    };
+                                    match ActiveMovieExport::start(
+                                        self.movie_export_settings.clone(),
+                                        path,
+                                        self.movie.duration,
+                                        snapshot,
+                                    ) {
+                                        Ok(exp) => {
+                                            self.movie.is_playing = false;
+                                            self.movie_export_status = None;
+                                            self.active_export = Some(exp);
+                                        }
+                                        Err(err) => {
+                                            self.movie_export_status = Some((err, false));
+                                        }
                                     }
                                 }
                             }
-                        }
-                        if ui
-                            .add(egui::Button::new("Close").min_size(Vec2::new(72.0, 28.0)))
-                            .on_hover_text("Close the export dialog")
-                            .clicked()
-                        {
-                            close_clicked = true;
-                        }
-                    });
+                            if ui
+                                .add(egui::Button::new("Close").min_size(Vec2::new(72.0, 28.0)))
+                                .on_hover_text("Close the export dialog")
+                                .clicked()
+                            {
+                                close_clicked = true;
+                            }
+                        },
+                    );
                 }
 
                 if let Some((ref msg, ok)) = self.movie_export_status {

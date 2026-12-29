@@ -21,7 +21,8 @@ On-demand reference for building and deploying the website, PWA offline caching,
   - When making a breaking cache layout change, bump `CACHE_NAME` in `sw.js` so old caches are purged on `activate`.
 
 ## Download Page & Web-Only UI
-- `crates/puzzlesolver-ui/download.html` — auto-detects OS/architecture (`navigator.userAgentData` + fallback), highlights the matching platform card, and fetches `./downloads/manifest.json` (`cache: "no-store"`) for version, date, and file sizes.
+- `crates/puzzlesolver-ui/download.html` — auto-detects OS/architecture (`navigator.userAgentData` + fallback), highlights the matching platform card, fetches `./downloads/manifest.json` (`cache: "no-store"`) for version, date, and file sizes, and fetches `./downloads/release-notes.md` (`cache: "no-store"`) to render the latest release notes automatically.
+- **Automatic release notes**: place release notes in `docs/RELEASE_vX.Y.Z.md`; `package-downloads` in `.github/workflows/build-releases.yml` (and `./scripts/deploy-downloads.sh` as a fallback) automatically copies the matching `docs/RELEASE_<ver>.md` (or latest `docs/RELEASE_*.md`) into `downloads/release-notes.md` so `download.html` updates on every release.
 - Web-only Download triggers in `crates/puzzlesolver-ui/src/app.rs` are gated with `#[cfg(target_arch = "wasm32")]` (toolbar next to `Info` using `ToolbarIcon::Download`, `File` menu, `Help` menu, and mobile hamburger menu) and open `./download.html` via `ctx.open_url(egui::OpenUrl::new_tab("./download.html"))`.
 - Includes collapsible unsigned-app first-run notes (Windows SmartScreen, macOS Gatekeeper `xattr -cr` expanded by default, Linux `tar -xzf`).
 

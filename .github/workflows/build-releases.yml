@@ -173,6 +173,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: [build-windows, build-macos, build-linux]
     steps:
+      - uses: actions/checkout@v6
       - uses: actions/download-artifact@v8
         with:
           path: downloads-raw
@@ -185,16 +186,35 @@ jobs:
           find downloads-raw -type f \( -name "*.zip" -o -name "*.tar.gz" \) -exec cp {} downloads/ \;
           ls -lh downloads/
           python3 - <<'PY'
-          import datetime, json, os
+          import datetime, glob, json, os, shutil
 
           ver = os.environ.get("INPUT_VERSION", "").strip()
           if not ver:
               ref = os.environ.get("REF_NAME", "")
               ver = ref if ref.startswith("v") else datetime.date.today().isoformat()
 
+          # Bundle matching release notes (docs/RELEASE_<ver>.md, or latest docs/RELEASE_*.md).
+          notes_file = None
+          v_norm = ver if ver.startswith("v") else f"v{ver}"
+          candidates = [
+              f"docs/RELEASE_{v_norm}.md",
+              f"docs/RELEASE_{ver}.md",
+          ]
+          for c in candidates:
+              if os.path.isfile(c):
+                  notes_file = c
+                  break
+          if notes_file is None:
+              all_notes = sorted(glob.glob("docs/RELEASE_*.md"))
+              if all_notes:
+                  notes_file = all_notes[-1]
+          if notes_file is not None:
+              shutil.copyfile(notes_file, "downloads/release-notes.md")
+              print(f"Included release notes from {notes_file}")
+
           files = {}
           for name in sorted(os.listdir("downloads")):
-              if name == "manifest.json":
+              if name in ("manifest.json", "release-notes.md"):
                   continue
               p = os.path.join("downloads", name)
               if os.path.isfile(p):
@@ -205,6 +225,8 @@ jobs:
               "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "files": files,
           }
+          if notes_file is not None:
+              manifest["release_notes"] = "release-notes.md"
           with open("downloads/manifest.json", "w", encoding="utf-8") as f:
               json.dump(manifest, f, indent=2)
           print(json.dumps(manifest, indent=2))

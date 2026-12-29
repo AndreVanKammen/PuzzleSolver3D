@@ -256,6 +256,54 @@
       color: var(--text);
       margin-bottom: 18px;
     }
+    .release-notes {
+      display: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 22px;
+      margin-bottom: 22px;
+    }
+    .release-notes.visible { display: block; }
+    .release-notes h1, .release-notes h2 {
+      margin: 0 0 10px;
+      font-size: 1.15rem;
+      letter-spacing: -0.01em;
+    }
+    .release-notes h2 {
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      font-size: 1.02rem;
+    }
+    .release-notes h3 {
+      margin: 12px 0 6px;
+      font-size: 0.94rem;
+      color: var(--rec-text);
+    }
+    .release-notes p {
+      margin: 6px 0;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .release-notes ul {
+      margin: 6px 0 10px;
+      padding-left: 20px;
+      font-size: 0.89rem;
+      color: var(--muted);
+    }
+    .release-notes li { margin-bottom: 5px; }
+    .release-notes strong { color: var(--text); }
+    .release-notes hr {
+      border: 0;
+      border-top: 1px solid var(--border);
+      margin: 14px 0;
+    }
+    .release-notes a {
+      color: var(--accent-border);
+      text-decoration: none;
+    }
+    .release-notes a:hover { text-decoration: underline; }
     footer {
       margin-top: 26px;
       text-align: center;
@@ -360,6 +408,8 @@
       <strong>On Android or iOS?</strong> Open the <a href="./" style="color:inherit;font-weight:600;">Web App</a> and tap <strong>Install app</strong> (Chrome/Android) or <strong>Share &rarr; Add to Home Screen</strong> (Safari/iOS) to install PuzzleSolver 3D as an offline fullscreen app.
     </div>
 
+    <section class="release-notes" id="release-notes" aria-label="Release Notes"></section>
+
     <div class="note">
       <strong>First-run notice:</strong> These portable builds are not code-signed. Your operating system may show a warning the first time you launch the app — see the quick steps below.
     </div>
@@ -463,6 +513,69 @@
               }
             }
           });
+        })
+        .catch(function () {});
+
+      function escapeHtml(s) {
+        return s
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function renderInlineMd(text) {
+        let out = escapeHtml(text);
+        out = out.replace(/`([^`]+)`/g, "<code>$1</code>");
+        out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+        out = out.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+        out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+        return out;
+      }
+
+      function renderMarkdown(md) {
+        const lines = md.replace(/\r\n/g, "\n").split("\n");
+        let html = "";
+        let inList = false;
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i].trim();
+          if (!line) {
+            if (inList) { html += "</ul>"; inList = false; }
+            continue;
+          }
+          if (/^---+$/.test(line)) {
+            if (inList) { html += "</ul>"; inList = false; }
+            html += "<hr />";
+          } else if (line.startsWith("### ")) {
+            if (inList) { html += "</ul>"; inList = false; }
+            html += "<h3>" + renderInlineMd(line.slice(4)) + "</h3>";
+          } else if (line.startsWith("## ")) {
+            if (inList) { html += "</ul>"; inList = false; }
+            html += "<h2>" + renderInlineMd(line.slice(3)) + "</h2>";
+          } else if (line.startsWith("# ")) {
+            if (inList) { html += "</ul>"; inList = false; }
+            html += "<h1>" + renderInlineMd(line.slice(2)) + "</h1>";
+          } else if (line.startsWith("- ")) {
+            if (!inList) { html += "<ul>"; inList = true; }
+            html += "<li>" + renderInlineMd(line.slice(2)) + "</li>";
+          } else {
+            if (inList) { html += "</ul>"; inList = false; }
+            html += "<p>" + renderInlineMd(line) + "</p>";
+          }
+        }
+        if (inList) html += "</ul>";
+        return html;
+      }
+
+      fetch("./downloads/release-notes.md", { cache: "no-store" })
+        .then(function (res) { return res.ok ? res.text() : null; })
+        .then(function (md) {
+          if (!md || !md.trim()) return;
+          const el = document.getElementById("release-notes");
+          if (el) {
+            el.innerHTML = renderMarkdown(md);
+            el.classList.add("visible");
+          }
         })
         .catch(function () {});
     })();

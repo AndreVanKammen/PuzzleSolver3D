@@ -33,5 +33,5 @@ pub use puz::{
 pub use url_share::{
     bits_per_cell, decode_solution_payload, decode_solution_url, encode_solution_payload,
     encode_solution_url, extract_puzzle_query_param, UrlShareError, SHARE_BASE_URL,
-    URL_SHARE_FORMAT_VERSION,
+    URL_SHARE_FLAG_LAST_PIECE_IS_CAGE, URL_SHARE_FORMAT_VERSION,
 };

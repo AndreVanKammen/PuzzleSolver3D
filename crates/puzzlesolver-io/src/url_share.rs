@@ -19,7 +19,11 @@ pub const URL_SHARE_FORMAT_VERSION: u16 = 1;
 /// `version_nr (u16) + num_pieces (u16) + dim_x (u16) + dim_y (u16) + dim_z (u16)`.
 const HEADER_LEN: usize = 10;
 
-/// Upper bound on decompressed payload size (24^3 * 6 bits/cell + header = 10,378 bytes).
+/// Trailing 16-bit flags bitmask (present after the cell stream when non-zero):
+/// bit 0 (LSB / last bit): the last piece (`num_pieces`) is the immovable cage.
+pub const URL_SHARE_FLAG_LAST_PIECE_IS_CAGE: u16 = 1 << 0;
+
+/// Upper bound on decompressed payload size (24^3 * 6 bits/cell + header + flags = 10,380 bytes).
 const MAX_DECOMPRESSED_BYTES: usize = 16_384;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,7 +102,7 @@ pub fn encode_solution_payload(
         return Err(UrlShareError::InvalidDimensions(max.x, max.y, max.z));
     }
 
-    // Collect distinct piece IDs present in the solution and map them densely to 1..=N.
+    // Collect distinct movable piece IDs present in the solution and map them densely to 1..=P.
     let mut present = [false; 256];
     for &v in &sol.grid.data {
         if v != 0 {
@@ -106,21 +110,41 @@ pub fn encode_solution_payload(
         }
     }
     let mut remap = [0u16; 256];
-    let mut num_pieces: u16 = 0;
+    let mut movable_pieces: u16 = 0;
     for id in 1..=255usize {
         if present[id] {
-            num_pieces += 1;
-            if (num_pieces as usize) > MAX_PIECES {
-                return Err(UrlShareError::InvalidPieceCount(num_pieces as usize));
+            movable_pieces += 1;
+            if (movable_pieces as usize) > MAX_PIECES {
+                return Err(UrlShareError::InvalidPieceCount(movable_pieces as usize));
             }
-            remap[id] = num_pieces;
+            remap[id] = movable_pieces;
         }
     }
-    if num_pieces == 0 {
+    if movable_pieces == 0 {
         return Err(UrlShareError::EmptySolution);
     }
 
     let total_cells = sol.grid.data.len();
+
+    // If the puzzle has an immovable cage, encode it as the last piece (`movable_pieces + 1`)
+    // and set `URL_SHARE_FLAG_LAST_PIECE_IS_CAGE` in the trailing flags word.
+    let cage_grid = puzzle.aligned_cage(max);
+    let has_cage = cage_grid.as_ref().is_some_and(|cg| {
+        cg.data
+            .iter()
+            .zip(sol.grid.data.iter())
+            .any(|(&c, &s)| c != 0 && s == 0)
+    });
+    let num_pieces = if has_cage {
+        movable_pieces + 1
+    } else {
+        movable_pieces
+    };
+    let flags: u16 = if has_cage {
+        URL_SHARE_FLAG_LAST_PIECE_IS_CAGE
+    } else {
+        0
+    };
 
     // Determine effective Result mask matching `max`.
     let result_mask: Vec<bool> = if puzzle.result.max == max && puzzle.result.count_nonzero() > 0 {
@@ -150,7 +174,8 @@ pub fn encode_solution_payload(
 
     let bpc = bits_per_cell(num_pieces) as usize;
     let payload_bytes = (total_cells * bpc).div_ceil(8);
-    let mut bytes = Vec::with_capacity(HEADER_LEN + payload_bytes);
+    let flags_bytes = if flags != 0 { 2 } else { 0 };
+    let mut bytes = Vec::with_capacity(HEADER_LEN + payload_bytes + flags_bytes);
 
     // 10-byte little-endian header.
     bytes.extend_from_slice(&URL_SHARE_FORMAT_VERSION.to_le_bytes());
@@ -160,6 +185,7 @@ pub fn encode_solution_payload(
     bytes.extend_from_slice(&(max.z as u16).to_le_bytes());
 
     // LSB-first bit-packed voxel stream.
+    let cage_val = num_pieces as u32;
     let result_only_val = (num_pieces as u32) + 1;
     let mut bit_buf: u64 = 0;
     let mut bit_cnt: usize = 0;
@@ -167,6 +193,8 @@ pub fn encode_solution_payload(
         let raw = sol.grid.data[i];
         let val: u32 = if raw != 0 {
             remap[raw as usize] as u32
+        } else if has_cage && cage_grid.as_ref().is_some_and(|cg| cg.data[i] != 0) {
+            cage_val
         } else if result_mask[i] {
             result_only_val
         } else {
@@ -182,6 +210,9 @@ pub fn encode_solution_payload(
     }
     if bit_cnt > 0 {
         bytes.push((bit_buf & 0xFF) as u8);
+    }
+    if flags != 0 {
+        bytes.extend_from_slice(&flags.to_le_bytes());
     }
 
     // Headerless raw DEFLATE compression (RFC 1951, zero wrapper overhead).
@@ -279,7 +310,7 @@ pub fn decode_solution_payload(payload: &str) -> Result<Puzzle, UrlShareError> {
     }
 
     let num_pieces = u16::from_le_bytes([bytes[2], bytes[3]]);
-    if num_pieces == 0 || (num_pieces as usize) > MAX_PIECES {
+    if num_pieces == 0 || (num_pieces as usize) > MAX_PIECES + 1 {
         return Err(UrlShareError::InvalidPieceCount(num_pieces as usize));
     }
 
@@ -302,14 +333,37 @@ pub fn decode_solution_payload(payload: &str) -> Result<Puzzle, UrlShareError> {
     let total_cells = (dx as usize) * (dy as usize) * (dz as usize);
     let bpc = bits_per_cell(num_pieces) as usize;
     let needed_payload = (total_cells * bpc).div_ceil(8);
-    if bytes.len() < HEADER_LEN + needed_payload {
+    let flags_offset = HEADER_LEN + needed_payload;
+    if bytes.len() < flags_offset {
         return Err(UrlShareError::TruncatedData);
     }
+
+    // Optional trailing flags behind the cell stream (u16 little-endian, or 0 if absent).
+    let flags: u16 = if bytes.len() >= flags_offset + 2 {
+        u16::from_le_bytes([bytes[flags_offset], bytes[flags_offset + 1]])
+    } else if bytes.len() == flags_offset + 1 {
+        bytes[flags_offset] as u16
+    } else {
+        0
+    };
+    let last_piece_is_cage = (flags & URL_SHARE_FLAG_LAST_PIECE_IS_CAGE) != 0;
+    let movable_pieces = if last_piece_is_cage {
+        if num_pieces < 2 {
+            return Err(UrlShareError::InvalidPieceCount(0));
+        }
+        num_pieces - 1
+    } else {
+        if (num_pieces as usize) > MAX_PIECES {
+            return Err(UrlShareError::InvalidPieceCount(num_pieces as usize));
+        }
+        num_pieces
+    };
 
     let mask: u64 = (1u64 << bpc) - 1;
     let max_val = (num_pieces as u32) + 1;
     let mut sol_grid = VoxelGrid::new(max);
     let mut result_grid = VoxelGrid::new(max);
+    let mut cage_grid = last_piece_is_cage.then(|| VoxelGrid::new(max));
     let mut piece_counts = vec![0usize; num_pieces as usize];
 
     let mut byte_idx = HEADER_LEN;
@@ -332,9 +386,14 @@ pub fn decode_solution_payload(payload: &str) -> Result<Puzzle, UrlShareError> {
                 max_allowed: max_val,
             });
         }
-        if val >= 1 && val <= num_pieces as u32 {
+        if val >= 1 && val <= movable_pieces as u32 {
             sol_grid.data[i] = val as u8;
             result_grid.data[i] = 1;
+            piece_counts[(val - 1) as usize] += 1;
+        } else if last_piece_is_cage && val == num_pieces as u32 {
+            if let Some(ref mut cg) = cage_grid {
+                cg.data[i] = 1;
+            }
             piece_counts[(val - 1) as usize] += 1;
         } else if val == max_val {
             // Internal empty voxel inside Result.
@@ -348,13 +407,19 @@ pub fn decode_solution_payload(payload: &str) -> Result<Puzzle, UrlShareError> {
         }
     }
 
-    // Disassemble the exact assembled grid so the recipient gets a playable animation immediately.
-    let shifts = disassemble_assembled_grid(&sol_grid, num_pieces as usize).unwrap_or_default();
+    // Disassemble the exact assembled grid (against the cage if present) so the recipient gets
+    // a playable animation immediately.
+    let shifts =
+        disassemble_assembled_grid(&sol_grid, movable_pieces as usize, cage_grid.as_ref())
+            .unwrap_or_default();
     let sol = PuzzleSolution::new(sol_grid, Vec::new(), shifts);
     let pieces = extract_pieces_from_solution(&sol);
 
     let mut puzzle = Puzzle::new();
     puzzle.result = result_grid;
+    if let Some(cg) = cage_grid {
+        puzzle.cage = cg;
+    }
     puzzle.pieces = pieces;
     puzzle.piece_groups = vec![0; puzzle.pieces.len()];
     puzzle.piece_weights = vec![1; puzzle.pieces.len()];
@@ -367,10 +432,11 @@ pub fn decode_solution_payload(payload: &str) -> Result<Puzzle, UrlShareError> {
 }
 
 /// Run the rectilinear BFS disassembler directly on an already-assembled `VoxelGrid`
-/// (`1..=piece_count` piece IDs, no placement search required).
+/// (`1..=piece_count` piece IDs, optional immovable cage, no placement search required).
 fn disassemble_assembled_grid(
     sol_grid: &VoxelGrid,
     piece_count: usize,
+    cage_grid: Option<&VoxelGrid>,
 ) -> Option<Vec<puzzlesolver_core::ShiftEntry>> {
     let max = sol_grid.max;
     let mut analyzed_pieces = Vec::with_capacity(piece_count);
@@ -406,12 +472,14 @@ fn disassemble_assembled_grid(
         .filter_map(|(i, &v)| (v != 0).then_some(i as u16))
         .collect();
 
+    let cage_ro = cage_grid.map(|cg| RotationOffsets::new(cg, max, 0, 0));
+
     let analysis = AnalysisResult {
         result_max: max,
         result_offsets,
         edge_offsets: Vec::new(),
         empty_room: 0,
-        cage_ro: None,
+        cage_ro,
         result_colors: None,
         pieces: analyzed_pieces,
         sorted_indices: (0..piece_count).collect(),
@@ -646,6 +714,50 @@ mod tests {
         assert_eq!(
             decode_solution_url("").unwrap_err(),
             UrlShareError::EmptyInput
+        );
+    }
+
+    #[test]
+    fn roundtrip_preserves_cage_as_last_piece_with_trailing_flag() {
+        // 3x3x3 box with a U-shaped cage around a single movable piece + 1 internal Result hole.
+        let max = Int3D::new(3, 3, 3);
+        let mut cage = VoxelGrid::new(max);
+        // Cage walls on x=0 and x=2, floor on y=0.
+        for y in 0..3 {
+            for z in 0..3 {
+                cage.set(0, y, z, 1);
+                cage.set(2, y, z, 1);
+            }
+        }
+        for z in 0..3 {
+            cage.set(1, 0, z, 1);
+        }
+
+        let mut sol_grid = VoxelGrid::new(max);
+        sol_grid.set(1, 1, 1, 1);
+        sol_grid.set(1, 2, 1, 1);
+
+        let mut res = VoxelGrid::new(max);
+        res.set(1, 1, 1, 1);
+        res.set(1, 2, 1, 1);
+        res.set(1, 1, 2, 1); // internal empty Result voxel
+
+        let mut puzzle = Puzzle::new();
+        puzzle.result = res.clone();
+        puzzle.cage = cage.clone();
+        let sol = PuzzleSolution::new(sol_grid.clone(), Vec::new(), Vec::new());
+
+        let url = encode_solution_url(&puzzle, &sol).expect("encode cage url");
+        let decoded = decode_solution_url(&url).expect("decode cage url");
+        assert!(decoded.has_cage(), "decoded puzzle must restore cage");
+        assert_eq!(decoded.cage, cage);
+        assert_eq!(decoded.pieces.len(), 1, "cage must not be in movable pieces");
+        assert_eq!(decoded.result, res, "result must preserve pieces + internal hole without cage");
+        assert_eq!(decoded.solutions.len(), 1);
+        assert_eq!(decoded.solutions[0].grid, sol_grid);
+        assert!(
+            !decoded.solutions[0].shifts.is_empty(),
+            "piece should slide out of the open-top U-cage"
         );
     }
 }

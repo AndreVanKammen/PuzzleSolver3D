@@ -11591,17 +11591,18 @@ fn format_bytes(bytes: usize) -> String {
 
 fn format_shared_puzzle_status(puz: &Puzzle) -> String {
     let n = puz.pieces.len();
+    let cage_suffix = if puz.has_cage() { " + cage" } else { "" };
     let max = puz.result.max;
     if let Some(sol) = puz.solutions.first() {
         if sol.shifts.is_empty() {
             format!(
-                "Loaded shared puzzle ({n} pieces, {}x{}x{}, locked)",
+                "Loaded shared puzzle ({n} pieces{cage_suffix}, {}x{}x{}, locked)",
                 max.x, max.y, max.z
             )
         } else {
             let dl = disassembly_level(sol);
             format!(
-                "Loaded shared puzzle ({n} pieces, {}x{}x{}, {}, {}m)",
+                "Loaded shared puzzle ({n} pieces{cage_suffix}, {}x{}x{}, {}, {}m)",
                 max.x,
                 max.y,
                 max.z,
@@ -11610,7 +11611,10 @@ fn format_shared_puzzle_status(puz: &Puzzle) -> String {
             )
         }
     } else {
-        format!("Loaded shared puzzle ({n} pieces, {}x{}x{})", max.x, max.y, max.z)
+        format!(
+            "Loaded shared puzzle ({n} pieces{cage_suffix}, {}x{}x{})",
+            max.x, max.y, max.z
+        )
     }
 }
 

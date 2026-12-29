@@ -6,6 +6,19 @@ On-demand reference for BurrTools `.xmpuzzle` interoperability, woodworking cut 
 - `crates/puzzlesolver-io/src/burrtools.rs` — parser/exporter, rotation bijection tables (`BT_ROT_MATRICES`, `BT_TO_PS_ROT`, `PS_TO_BT_ROT`), cage slot auto-detection (`cage_candidate_slots`, `detect_cage_slot`), full color constraint (`<colors>`, `<bitmap>`, per-voxel color indices) import/export, and `ConversionReport` / `CompatibilityNote` for omitted features.
 - `crates/puzzlesolver-ui/src/burrtools_dialog.rs` — import/export dialogs displaying compatibility notes.
 
+## Shareable Solution URL Import / Export (`crates/puzzlesolver-io/src/url_share.rs`)
+- Encodes the active solution into `https://puzzle.kmn.info?puzzle={base64-solution-data}` and decodes full URLs, `?puzzle=...` query strings, or raw Base64 payloads back into a playable `Puzzle` (with `result`, canonically trimmed `pieces`, optional `cage`, and BFS disassembly `shifts`).
+- **Binary stream (Version 1, little-endian):**
+  1. **10-byte header:** `version_nr: u16` (`1`), `num_pieces: u16` (`N`), `dim_x: u16`, `dim_y: u16`, `dim_z: u16`.
+  2. **Bit-packed voxel stream:** `dim_x * dim_y * dim_z` entries in `VoxelGrid` row-major X-fastest order, LSB-first, using `bits_per_cell(N) = ceil(log2(N + 2))` bits/cell:
+     - `0`: empty (outside `Result`).
+     - `1..=N`: occupied by piece `1..=N` (when `last_piece_is_cage` is set, piece `N` is the immovable `cage` and `1..=(N - 1)` are movable pieces).
+     - `N + 1`: internal empty voxel inside `Result`.
+  3. **Optional trailing `flags: u16` (2 bytes LE after the byte-aligned cell stream):** omitted when `0`; read on import whenever extra bytes follow the cell stream.
+     - Bit `0` (`URL_SHARE_FLAG_LAST_PIECE_IS_CAGE = 1 << 0`): the last piece (`N`) is `puzzle.cage`.
+- **Compression & encoding:** compressed with headerless raw DEFLATE (`flate2::write::DeflateEncoder`, `Compression::best()`, bounded to `16 KiB` on decode), then URL-safe Base64 (no `=` padding).
+- **UI & web entrypoints:** **File → Share Solution URL…** and **File → Open Solution URL…** in `crates/puzzlesolver-ui/src/app.rs` (desktop & mobile menus), plus automatic `window.location.search` `?puzzle=...` loading on `wasm32` startup (takes precedence over web autosave).
+
 ## Maker Section (`AppMode::Maker`)
 - UI panel: `crates/puzzlesolver-ui/src/maker_panel.rs` (3 collapsible groups following `docs/ui-style.md`: **Woodworking**, **3D Printing (STL)**, **3D Export (Blender & Unreal Engine)**).
 - Generic save helper: `crates/puzzlesolver-ui/src/file_dialog.rs` → `FileDialogBridge::save_exported_file` (spawns `rfd::FileDialog` on native, `rfd::AsyncFileDialog` via `spawn_local` on `wasm32`; emits `FileEvent::Exported`).

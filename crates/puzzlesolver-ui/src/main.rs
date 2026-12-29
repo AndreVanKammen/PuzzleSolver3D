@@ -10,8 +10,11 @@ mod movie;
 mod movie_export;
 mod palette;
 mod preferences;
+#[cfg(not(target_arch = "wasm32"))]
+mod pwbp_browser;
 mod renderer_3d;
 mod samples;
+mod shape_gallery;
 mod solver_runner;
 mod theme;
 

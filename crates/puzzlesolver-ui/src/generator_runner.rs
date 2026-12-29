@@ -262,7 +262,7 @@ fn merge_saved_elites(
 impl GeneratorRunner {
     #[cfg(test)]
     pub fn start(puzzle: Puzzle, options: GeneratorOptions, max_threads: usize) -> Self {
-        Self::start_inner(puzzle, options, max_threads, None, None)
+        Self::start_inner(puzzle, options, max_threads, None, Vec::new(), None)
     }
 
     pub fn start_with_seed(
@@ -270,8 +270,16 @@ impl GeneratorRunner {
         options: GeneratorOptions,
         max_threads: usize,
         seed_solution: Option<VoxelGrid>,
+        existing_solutions: Vec<PuzzleSolution>,
     ) -> Self {
-        Self::start_inner(puzzle, options, max_threads, seed_solution, None)
+        Self::start_inner(
+            puzzle,
+            options,
+            max_threads,
+            seed_solution,
+            existing_solutions,
+            None,
+        )
     }
 
     #[cfg(test)]
@@ -288,6 +296,7 @@ impl GeneratorRunner {
             options,
             max_threads,
             None,
+            Vec::new(),
             Some((prev_stats, prev_solutions, checkpoint)),
         )
     }
@@ -306,6 +315,7 @@ impl GeneratorRunner {
             options,
             max_threads,
             seed_solution,
+            Vec::new(),
             Some((prev_stats, prev_solutions, checkpoint)),
         )
     }
@@ -315,6 +325,7 @@ impl GeneratorRunner {
         options: GeneratorOptions,
         max_threads: usize,
         seed_solution: Option<VoxelGrid>,
+        existing_solutions: Vec<PuzzleSolution>,
         resume_state: Option<(GeneratorStats, Vec<PuzzleSolution>, GeneratorCheckpoint)>,
     ) -> Self {
         use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -384,6 +395,18 @@ impl GeneratorRunner {
                         );
                         resume_cp = Some(cp);
                     }
+                }
+                if resume_cp.is_none() && !existing_solutions.is_empty() {
+                    let _ = merge_worker_solutions(
+                        &mut agg_solutions,
+                        existing_solutions,
+                        cap,
+                        dedup_piece_sets.then_some(&probe),
+                        dedup_piece_sets,
+                        diverse_moves_only,
+                        sort_by,
+                        &global_min_rank,
+                    );
                 }
 
                 let thread_cap = max_threads.clamp(1, 256);
@@ -1265,8 +1288,9 @@ impl GeneratorRunner {
         options: GeneratorOptions,
         _max_threads: usize,
         seed_solution: Option<VoxelGrid>,
+        existing_solutions: Vec<PuzzleSolution>,
     ) -> Self {
-        Self::start_inner(puzzle, options, seed_solution, None)
+        Self::start_inner(puzzle, options, seed_solution, existing_solutions, None)
     }
 
     pub fn resume_with_seed(
@@ -1282,6 +1306,7 @@ impl GeneratorRunner {
             puzzle,
             options,
             seed_solution,
+            Vec::new(),
             Some((prev_stats, prev_solutions, checkpoint)),
         )
     }
@@ -1290,6 +1315,7 @@ impl GeneratorRunner {
         puzzle: Puzzle,
         options: GeneratorOptions,
         seed_solution: Option<VoxelGrid>,
+        existing_solutions: Vec<PuzzleSolution>,
         resume_state: Option<(GeneratorStats, Vec<PuzzleSolution>, GeneratorCheckpoint)>,
     ) -> Self {
         let fp = checkpoint_fingerprint(&puzzle, &options);
@@ -1417,6 +1443,15 @@ impl GeneratorRunner {
                     };
                 }
 
+                if agg_solutions.is_empty() && !existing_solutions.is_empty() {
+                    agg_solutions = existing_solutions;
+                    agg_solutions.sort_by(|a, b| {
+                        let ra = solution_rank_u64_by(a, options.sort_by);
+                        let rb = solution_rank_u64_by(b, options.sort_by);
+                        rb.cmp(&ra).then_with(|| a.grid.data.cmp(&b.grid.data))
+                    });
+                    agg_solutions.truncate(cap);
+                }
                 if agg_solutions.len() >= cap {
                     if let Some(last) = agg_solutions.last() {
                         g.raise_min_retain_rank(solution_rank_u64_by(last, options.sort_by));

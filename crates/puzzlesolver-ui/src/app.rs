@@ -3,17 +3,19 @@ use std::path::PathBuf;
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use puzzlesolver_core::{
     canonical_move_signature, check_generator_workload, checkpoint_fingerprint, disassembly_level,
-    disassembly_stage_levels, extract_pieces_from_solution, generate_placements_from_pieces,
-    max_variable_empty_voxels, solution_difficulty_key, solution_piece_faces, solution_rank_u64_by,
-    xyz_from_offset, ConstraintColor, DisassemblyLevel, GeneratorCheckpointKind, GeneratorOptions,
-    GeneratorSearchMode, GeneratorSortBy, GeneratorStats, GeneratorWorkloadWarning, Int3D, Puzzle,
-    PuzzleSolution, RefineOptions, SavedCameraPose, VoxelGrid, MAX_PIECES, OUT_OF_PUZ_POS,
+    disassembly_stage_levels, effective_edge_grid, extract_pieces_from_solution,
+    generate_placements_from_pieces, max_variable_empty_voxels, solution_difficulty_key,
+    solution_piece_faces, solution_rank_u64_by, xyz_from_offset, ConstraintColor,
+    DisassemblyLevel, GeneratorCheckpointKind, GeneratorOptions, GeneratorSearchMode,
+    GeneratorSortBy, GeneratorStats, GeneratorWorkloadWarning, Int3D, Puzzle, PuzzleSolution,
+    RefineOptions, SavedCameraPose, VoxelGrid, MAX_PIECES, OUT_OF_PUZ_POS,
 };
 use puzzlesolver_io::{
-    decode_solution_url, encode_solution_url, export_puzzle_glb, export_puzzle_stl,
-    generate_cut_sheet_html, is_burrtools_bytes, parse_puz_bytes, GltfAnimationSpec,
-    GltfCameraSample, GltfExportOptions, GltfMaterialSpec, GltfTimelineSample, StlExportOptions,
-    StlLayout,
+    build_pwbp_mailto_url, decode_solution_url, encode_solution_url, export_burrtools_with_report,
+    export_puzzle_glb, export_puzzle_stl, format_pwbp_submission_email, generate_cut_sheet_html,
+    is_burrtools_bytes, parse_puz_bytes, BurrToolsExportOptions, GltfAnimationSpec,
+    GltfCameraSample, GltfExportOptions, GltfMaterialSpec, GltfTimelineSample, PwbpSubmissionInfo,
+    StlExportOptions, StlLayout, PWBP_MAINTAINER_EMAIL,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use puzzlesolver_io::serialize_puz_bytes;
@@ -56,6 +58,9 @@ use crate::movie_export::{
 #[cfg(not(target_arch = "wasm32"))]
 use crate::movie_export::ActiveMovieExport;
 use crate::palette::{contrast_text, piece_color, CAGE_COLOR, CAGE_COLOR_ID};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::pwbp_browser::{PwbpAction, PwbpBrowser};
+use crate::shape_gallery::ShapeGalleryState;
 use crate::preferences::{
     AppPreferences, AppearancePreferences, GeneratingPreferences, SolvingPreferences, ThemeMode,
     ViewPreferences, MAX_EMPTY_VOXELS_LIMIT, MAX_EXPLODED_LIMIT, MAX_GEN_SAVED_LIMIT,
@@ -372,6 +377,10 @@ pub struct PuzzleSolverApp {
     show_library: bool,
     #[cfg(not(target_arch = "wasm32"))]
     batch_import: BatchImportDialog,
+    #[cfg(not(target_arch = "wasm32"))]
+    pwbp: PwbpBrowser,
+    shape_gallery: ShapeGalleryState,
+    show_shape_gallery: bool,
 
     // Movie editor timeline & export
     movie: MovieTimeline,
@@ -433,6 +442,15 @@ pub struct PuzzleSolverApp {
     show_open_url_dialog: bool,
     open_url_input: String,
     open_url_error: Option<String>,
+    show_pwbp_submit_dialog: bool,
+    pwbp_submit_name: String,
+    pwbp_submit_designer: String,
+    pwbp_submit_year: String,
+    pwbp_submit_notes: String,
+    pwbp_submit_include_url: bool,
+    pwbp_submit_saved_xmpuzzle: Option<String>,
+    pwbp_submit_copied: bool,
+    pwbp_submit_error: Option<String>,
 
     // Mobile navigation state
     mobile_design_submode: bool,
@@ -534,6 +552,10 @@ impl PuzzleSolverApp {
             show_library: false,
             #[cfg(not(target_arch = "wasm32"))]
             batch_import: BatchImportDialog::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            pwbp: PwbpBrowser::default(),
+            shape_gallery: ShapeGalleryState::default(),
+            show_shape_gallery: false,
             movie: MovieTimeline::default(),
             movie_undo_stack: Vec::new(),
             movie_redo_stack: Vec::new(),
@@ -595,6 +617,15 @@ impl PuzzleSolverApp {
             show_open_url_dialog: false,
             open_url_input: String::new(),
             open_url_error: None,
+            show_pwbp_submit_dialog: false,
+            pwbp_submit_name: String::new(),
+            pwbp_submit_designer: String::new(),
+            pwbp_submit_year: "2026".to_string(),
+            pwbp_submit_notes: String::new(),
+            pwbp_submit_include_url: true,
+            pwbp_submit_saved_xmpuzzle: None,
+            pwbp_submit_copied: false,
+            pwbp_submit_error: None,
             last_mode_for_cam: AppMode::Pieces,
             last_cam_grid_max: Int3D::ZERO,
             last_dark_mode,
@@ -1352,6 +1383,21 @@ impl PuzzleSolverApp {
         self.open_url_input.clear();
         self.open_url_error = None;
         self.show_open_url_dialog = true;
+    }
+
+    fn open_pwbp_submit_dialog(&mut self) {
+        let stem = self
+            .puzzle_name
+            .strip_suffix(".puz")
+            .or_else(|| self.puzzle_name.strip_suffix(".PUZ"))
+            .or_else(|| self.puzzle_name.strip_suffix(".xmpuzzle"))
+            .unwrap_or(&self.puzzle_name)
+            .to_string();
+        self.pwbp_submit_name = stem;
+        self.pwbp_submit_saved_xmpuzzle = None;
+        self.pwbp_submit_copied = false;
+        self.pwbp_submit_error = None;
+        self.show_pwbp_submit_dialog = true;
     }
 
     fn stop_background_runners(&mut self) {
@@ -4793,6 +4839,14 @@ impl PuzzleSolverApp {
                         self.open_share_url_dialog();
                         ui.close();
                     }
+                    if ui
+                        .button("Submit to Puzzle Will Be Played…")
+                        .on_hover_text("Export a BurrTools .xmpuzzle and pre-filled submission email for puzzlewillbeplayed.com")
+                        .clicked()
+                    {
+                        self.open_pwbp_submit_dialog();
+                        ui.close();
+                    }
                     ui.separator();
                     ui.menu_button("Samples", |ui| {
                         for sample in SAMPLE_PUZZLES {
@@ -5531,6 +5585,96 @@ impl PuzzleSolverApp {
         });
 
         ui.add_space(4.0);
+        let eff_res = self.puzzle.effective_result_without_cage();
+        let has_result = eff_res.count_nonzero() > 0;
+        let has_placements = !self.puzzle.placement_volumes.is_empty();
+        let ext_w = ((avail_w - gap) / 2.0).floor().max(80.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            if ui
+                .add_enabled(
+                    editable && has_result && has_placements,
+                    egui::Button::new("Extend inside").min_size(Vec2::new(ext_w, gen_h)),
+                )
+                .on_hover_text(
+                    "Add all interior Result voxels ('Can contain' and not 'Must contain', excluding cage) to the selected placement volume to allow irregular interlocking pieces",
+                )
+                .on_disabled_hover_text("Define a Result shape and at least one placement volume first")
+                .clicked()
+            {
+                let edge = effective_edge_grid(&self.puzzle, &eff_res);
+                let sel = self
+                    .selected_placement
+                    .min(self.puzzle.placement_volumes.len() - 1);
+                let color = (sel + 1) as u8;
+                let mut added = 0usize;
+                let mut updated = if self.puzzle.placement_volumes[sel].max == eff_res.max {
+                    self.puzzle.placement_volumes[sel].clone()
+                } else {
+                    self.puzzle.placement_volumes[sel].resized(eff_res.max)
+                };
+                for (i, (&rv, &ev)) in eff_res.data.iter().zip(edge.data.iter()).enumerate() {
+                    if rv != 0 && ev == 0 && updated.data[i] == 0 {
+                        updated.data[i] = color;
+                        added += 1;
+                    }
+                }
+                if added > 0 {
+                    self.push_snapshot(self.capture_snapshot());
+                    self.puzzle.placement_volumes[sel] = updated;
+                    self.status_message = format!(
+                        "Extended placement {} with {added} interior voxel(s)",
+                        self.puzzle.piece_display_label(sel)
+                    );
+                } else {
+                    self.status_message =
+                        "Selected placement already covers all interior voxels".to_string();
+                }
+            }
+            if ui
+                .add_enabled(
+                    editable && has_result && has_placements,
+                    egui::Button::new("Extend all inside").min_size(Vec2::new(ext_w, gen_h)),
+                )
+                .on_hover_text(
+                    "Add all interior Result voxels ('Can contain' and not 'Must contain', excluding cage) to every placement volume",
+                )
+                .on_disabled_hover_text("Define a Result shape and at least one placement volume first")
+                .clicked()
+            {
+                let edge = effective_edge_grid(&self.puzzle, &eff_res);
+                let mut total_added = 0usize;
+                let mut next_pvs = Vec::with_capacity(self.puzzle.placement_volumes.len());
+                for (pi, pv) in self.puzzle.placement_volumes.iter().enumerate() {
+                    let color = (pi + 1) as u8;
+                    let mut updated = if pv.max == eff_res.max {
+                        pv.clone()
+                    } else {
+                        pv.resized(eff_res.max)
+                    };
+                    for (i, (&rv, &ev)) in eff_res.data.iter().zip(edge.data.iter()).enumerate() {
+                        if rv != 0 && ev == 0 && updated.data[i] == 0 {
+                            updated.data[i] = color;
+                            total_added += 1;
+                        }
+                    }
+                    next_pvs.push(updated);
+                }
+                if total_added > 0 {
+                    self.push_snapshot(self.capture_snapshot());
+                    self.puzzle.placement_volumes = next_pvs;
+                    self.status_message = format!(
+                        "Extended all {} placements with interior voxels ({total_added} voxels added)",
+                        self.puzzle.placement_volumes.len()
+                    );
+                } else {
+                    self.status_message =
+                        "All placements already cover all interior voxels".to_string();
+                }
+            }
+        });
+
+        ui.add_space(4.0);
 
         let cols = 3usize;
         let cell_h = if is_mobile { 36.0 } else { 26.0 };
@@ -5739,6 +5883,24 @@ impl PuzzleSolverApp {
 
         match self.result_target {
             ResultEditTarget::Result => {
+                if editable {
+                    let bh = if is_mobile { 34.0 } else { 24.0 };
+                    if ui
+                        .add_sized(
+                            [ui.available_width(), bh],
+                            egui::Button::new("Shape Gallery (Burrs / Cubes / Boxes)…"),
+                        )
+                        .on_hover_text(
+                            "Browse standard burr, cube, and box Result shapes (with automatic matching for your current pieces)",
+                        )
+                        .clicked()
+                    {
+                        self.shape_gallery
+                            .prepare_for_pieces(&self.puzzle.pieces, None, None);
+                        self.show_shape_gallery = true;
+                    }
+                    ui.add_space(4.0);
+                }
                 let prev_max = self.puzzle.result.max;
                 let cage_hint = self.puzzle.aligned_cage(prev_max);
                 self.editor.show_with_hint(
@@ -6253,6 +6415,251 @@ impl PuzzleSolverApp {
             open = false;
         }
         self.show_open_url_dialog = open;
+    }
+
+    /// Centered modal dialog to prepare a BurrTools `.xmpuzzle` export + pre-filled email
+    /// for submitting a puzzle to Keiichiro Ishino (`k16@chiba.email.ne.jp`).
+    fn show_pwbp_submit_modal(&mut self, ctx: &egui::Context) {
+        if !self.show_pwbp_submit_dialog {
+            return;
+        }
+        let mut open = self.show_pwbp_submit_dialog;
+        let mut save_xmpuzzle_clicked = false;
+        let mut copy_email_clicked = false;
+        let mut open_mail_clicked = false;
+        let mut close_clicked = false;
+
+        let avail = ctx.content_rect();
+        let dlg_w = (avail.width() - 32.0).clamp(320.0, 540.0);
+        let row_h = if avail.width() < crate::icons::MOBILE_BREAKPOINT {
+            36.0
+        } else {
+            26.0
+        };
+
+        let active_sol = self.active_shareable_solution().map(|(s, _)| s.clone());
+        let has_sol = active_sol.is_some();
+        let info = PwbpSubmissionInfo {
+            name: self.pwbp_submit_name.clone(),
+            designer: self.pwbp_submit_designer.clone(),
+            year: self.pwbp_submit_year.clone(),
+            favorite_point: self.pwbp_submit_notes.clone(),
+            include_share_url: self.pwbp_submit_include_url && has_sol,
+            attached_xmpuzzle_name: self.pwbp_submit_saved_xmpuzzle.clone(),
+        };
+        let (email_subject, email_body) =
+            format_pwbp_submission_email(&self.puzzle, active_sol.as_ref(), &info);
+
+        egui::Window::new("Submit to Puzzle Will Be Played")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_min_width(dlg_w);
+                ui.set_max_width(dlg_w);
+                let pal = UiPalette::from_ui(ui);
+
+                ui.weak(format!(
+                    "Prepares a BurrTools (.xmpuzzle) file and submission email for Keiichiro Ishino ({PWBP_MAINTAINER_EMAIL})."
+                ));
+                ui.add_space(6.0);
+
+                egui::Grid::new("pwbp_submit_form")
+                    .num_columns(2)
+                    .spacing([8.0, 5.0])
+                    .show(ui, |ui| {
+                        ui.label("Puzzle name:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.pwbp_submit_name)
+                                .desired_width(dlg_w - 135.0),
+                        );
+                        ui.end_row();
+
+                        ui.label("Designer / Copyright:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.pwbp_submit_designer)
+                                .hint_text("Your name")
+                                .desired_width(dlg_w - 135.0),
+                        );
+                        ui.end_row();
+
+                        ui.label("Year:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.pwbp_submit_year)
+                                .desired_width(80.0),
+                        );
+                        ui.end_row();
+                    });
+
+                ui.add_space(4.0);
+                ui.label("Favorite point / notes (helps with selection on puzzlewillbeplayed.com):");
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.pwbp_submit_notes)
+                        .desired_width(dlg_w)
+                        .desired_rows(2)
+                        .hint_text("What makes this puzzle special? (e.g. clever rotation, high level, clean notchable pieces)"),
+                );
+
+                ui.add_space(4.0);
+                ui.add_enabled(
+                    has_sol,
+                    egui::Checkbox::new(
+                        &mut self.pwbp_submit_include_url,
+                        "Include interactive puzzle.kmn.info 3D link in email",
+                    ),
+                )
+                .on_disabled_hover_text("Solve or generate a solution first to include a 3D link");
+
+                ui.add_space(6.0);
+                ui.label(RichText::new("Email preview:").strong());
+                let mut preview = format!(
+                    "To: {PWBP_MAINTAINER_EMAIL}\nSubject: {email_subject}\n\n{email_body}"
+                );
+                egui::ScrollArea::vertical()
+                    .id_salt("pwbp_submit_preview_scroll")
+                    .max_height(140.0)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut preview)
+                                .desired_width(dlg_w)
+                                .desired_rows(7)
+                                .font(egui::TextStyle::Monospace),
+                        );
+                    });
+
+                if let Some(ref saved) = self.pwbp_submit_saved_xmpuzzle {
+                    ui.add_space(5.0);
+                    egui::Frame::NONE
+                        .fill(pal.banner_success.fill)
+                        .stroke(Stroke::new(1.0, pal.banner_success.stroke))
+                        .corner_radius(4.0)
+                        .inner_margin(egui::Margin::same(6))
+                        .show(ui, |ui| {
+                            ui.colored_label(
+                                pal.banner_success.text,
+                                format!("Step 1 ready: saved {saved} — remember to attach it to your email."),
+                            );
+                        });
+                }
+                if let Some(ref err) = self.pwbp_submit_error {
+                    ui.add_space(5.0);
+                    egui::Frame::NONE
+                        .fill(pal.banner_error.fill)
+                        .stroke(Stroke::new(1.0, pal.banner_error.stroke))
+                        .corner_radius(4.0)
+                        .inner_margin(egui::Margin::same(6))
+                        .show(ui, |ui| {
+                            ui.colored_label(pal.banner_error.text, err);
+                        });
+                }
+
+                ui.add_space(8.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(dlg_w, row_h),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new("1. Save .xmpuzzle…")
+                                    .min_size(Vec2::new(124.0, row_h)),
+                            )
+                            .on_hover_text("Export the current puzzle in BurrTools (.xmpuzzle) format to attach to your email")
+                            .clicked()
+                        {
+                            save_xmpuzzle_clicked = true;
+                        }
+                        if self.pwbp_submit_copied {
+                            ui.colored_label(pal.banner_success.text, "Copied!");
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("2. Open Email").color(Color32::WHITE),
+                                    )
+                                    .fill(Color32::from_rgb(24, 108, 152))
+                                    .min_size(Vec2::new(108.0, row_h)),
+                                )
+                                .on_hover_text(
+                                    "Open your default email app pre-filled with recipient, subject, and body (then attach the .xmpuzzle file)",
+                                )
+                                .clicked()
+                            {
+                                open_mail_clicked = true;
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new("Copy Email")
+                                        .min_size(Vec2::new(82.0, row_h)),
+                                )
+                                .on_hover_text("Copy the formatted email text to clipboard")
+                                .clicked()
+                            {
+                                copy_email_clicked = true;
+                            }
+                            if ui
+                                .add(egui::Button::new("Close").min_size(Vec2::new(64.0, row_h)))
+                                .clicked()
+                            {
+                                close_clicked = true;
+                            }
+                        });
+                    },
+                );
+            });
+
+        if save_xmpuzzle_clicked {
+            self.pwbp_submit_error = None;
+            let safe_stem: String = if self.pwbp_submit_name.trim().is_empty() {
+                "puzzle".to_string()
+            } else {
+                self.pwbp_submit_name
+                    .trim()
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect()
+            };
+            let default_name = format!("{safe_stem}.xmpuzzle");
+            let opts = BurrToolsExportOptions {
+                problem_name: self.pwbp_submit_name.trim().to_string(),
+                ..Default::default()
+            };
+            match export_burrtools_with_report(&self.puzzle, &opts) {
+                Ok((bytes, _report)) => {
+                    self.pwbp_submit_saved_xmpuzzle = Some(default_name.clone());
+                    self.files.save_burrtools(ctx, default_name, bytes);
+                }
+                Err(err) => {
+                    self.pwbp_submit_error = Some(format!("BurrTools export failed: {err}"));
+                }
+            }
+        }
+        if copy_email_clicked {
+            let full_txt = format!(
+                "To: {PWBP_MAINTAINER_EMAIL}\nSubject: {email_subject}\n\n{email_body}"
+            );
+            ctx.copy_text(full_txt);
+            self.pwbp_submit_copied = true;
+            self.status_message = "Copied Puzzle Will Be Played submission email to clipboard".to_string();
+        }
+        if open_mail_clicked {
+            let mailto = build_pwbp_mailto_url(&email_subject, &email_body);
+            ctx.open_url(egui::OpenUrl::new_tab(mailto));
+            self.status_message = format!(
+                "Opened email draft to {PWBP_MAINTAINER_EMAIL} — remember to attach the .xmpuzzle file"
+            );
+        }
+        if close_clicked {
+            open = false;
+        }
+        self.show_pwbp_submit_dialog = open;
     }
 
     /// Centered modal dialog for editing constraint colors and the Piece × Result placement matrix.
@@ -7964,9 +8371,7 @@ impl PuzzleSolverApp {
         self.pending_gen_warning = None;
         self.gen_stats = GeneratorStats::default();
         self.gen_active_threads = 0;
-        self.puzzle.generated_solutions.clear();
         self.puzzle.generator_state = None;
-        self.selected_generated = 0;
         self.gen_error = None;
         self.gen_finished_empty = false;
         if let Some(ref mut rr) = self.refine_runner {
@@ -7979,6 +8384,7 @@ impl PuzzleSolverApp {
             self.gen_options.clone(),
             self.prefs.generating.max_threads,
             seed_grid,
+            self.puzzle.generated_solutions.clone(),
         ));
         self.status_message = if self.gen_options.start_from_solution {
             "Evolving from solution…".to_string()
@@ -8986,6 +9392,10 @@ impl PuzzleSolverApp {
                                     .clicked()
                                 {
                                     self.open_share_url_dialog();
+                                    ui.close();
+                                }
+                                if ui.button("Submit to Puzzle Will Be Played…").clicked() {
+                                    self.open_pwbp_submit_dialog();
                                     ui.close();
                                 }
                                 ui.separator();
@@ -10442,30 +10852,89 @@ impl PuzzleSolverApp {
         self.show_color_rules_modal(ctx);
         self.show_share_url_modal(ctx);
         self.show_open_url_modal(ctx);
+        self.show_pwbp_submit_modal(ctx);
 
         if self.show_about_window {
             let mut open = self.show_about_window;
+            let avail = ctx.content_rect();
+            let dlg_w = (avail.width() - 32.0).clamp(300.0, 480.0);
+            let max_h = (avail.height() - 96.0).clamp(260.0, 540.0);
             egui::Window::new("About PuzzleSolver 3D")
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        if let Some(tex) = self.icons.app.as_ref() {
-                            ui.image((tex.id(), egui::vec2(48.0, 48.0)));
-                        }
-                        ui.vertical(|ui| {
-                            ui.heading("PuzzleSolver 3D (Rust Edition)");
+                    ui.set_min_width(dlg_w);
+                    ui.set_max_width(dlg_w);
+                    egui::ScrollArea::vertical()
+                        .max_height(max_h)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                if let Some(tex) = self.icons.app.as_ref() {
+                                    ui.image((tex.id(), egui::vec2(48.0, 48.0)));
+                                }
+                                ui.vertical(|ui| {
+                                    ui.heading(format!(
+                                        "PuzzleSolver 3D  v{}",
+                                        env!("CARGO_PKG_VERSION")
+                                    ));
+                                    ui.label(
+                                        "Cross-platform Rust rewrite of the original Delphi 5 v0.97 solver.",
+                                    );
+                                    ui.hyperlink_to("puzzle.kmn.info", "https://puzzle.kmn.info");
+                                });
+                            });
+
+                            ui.add_space(6.0);
+                            ui.separator();
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("Acknowledgments & Inspiration").strong());
+                            ui.add_space(3.0);
+
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                ui.label(RichText::new("Bill Cutler").strong());
+                                ui.label("— pioneering computer analysis of 6-piece burr puzzles, symmetry classification, and exact enumeration benchmarks.");
+                            });
+                            ui.add_space(2.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                ui.label(RichText::new("Andreas Röver").strong());
+                                ui.label("— creator of");
+                                ui.hyperlink_to(
+                                    "BurrTools",
+                                    "https://burrtools.sourceforge.net/",
+                                );
+                                ui.label("(.xmpuzzle format, multi-stage disassembly levels, and open-source puzzle research).");
+                            });
+                            ui.add_space(2.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                ui.label(RichText::new("Keiichiro Ishino").strong());
+                                ui.label("— creator and maintainer of");
+                                ui.hyperlink_to(
+                                    "Puzzle Will Be Played",
+                                    "https://www.puzzlewillbeplayed.com/",
+                                );
+                                ui.label("(hosted by Cubicdissection), powering the online puzzle catalog.");
+                            });
+                            ui.add_space(2.0);
+                            ui.weak("Thanks to all mechanical puzzle designers whose work inspires this community.");
+
+                            ui.add_space(6.0);
+                            ui.separator();
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("Open-Source Technology").strong());
+                            ui.add_space(3.0);
                             ui.label(
-                                "Cross-platform rewrite of the original Delphi 5 v0.97 solver.",
+                                "Built with Rust, eframe / egui, three-d (OpenGL / WebGL2), rfd, flate2, quick-xml, png, image, ureq, Trunk (WebAssembly), and optional FFmpeg for video export.",
                             );
+
+                            ui.add_space(6.0);
+                            ui.separator();
+                            ui.weak("Original © 2000–2026 KMN software / A. van Kammen");
                         });
-                    });
-                    ui.add_space(4.0);
-                    ui.label("Built with eframe/egui, three-d (OpenGL / WebGL2), and rfd.");
-                    ui.separator();
-                    ui.weak("Original © 2000 KMN software / A. van Kammen");
                 });
             self.show_about_window = open;
         }
@@ -11001,7 +11470,21 @@ impl eframe::App for PuzzleSolverApp {
         #[cfg(not(target_arch = "wasm32"))]
         self.show_autosave_recovery_dialog(&ctx);
         self.show_unsaved_changes_dialog(&ctx);
-        match self.library.show_window(&ctx, &mut self.show_library) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let current_moves_str = self
+            .active_shareable_solution()
+            .map(|(s, _)| s.shift_level_string())
+            .filter(|s| !s.is_empty());
+        #[cfg(not(target_arch = "wasm32"))]
+        let lib_action = self.library.show_window(
+            &ctx,
+            &mut self.show_library,
+            &mut self.pwbp,
+            current_moves_str.as_deref(),
+        );
+        #[cfg(target_arch = "wasm32")]
+        let lib_action = self.library.show_window(&ctx, &mut self.show_library);
+        match lib_action {
             LibraryAction::None => {}
             LibraryAction::Open(src) => {
                 self.request_open_action(PendingOpenAction::Library(src));
@@ -11012,7 +11495,46 @@ impl eframe::App for PuzzleSolverApp {
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        self.batch_import.show(&ctx, &mut self.library);
+        {
+            self.batch_import.show(&ctx, &mut self.library);
+            if let PwbpAction::ImportPuzzle { name, puzzle } = self.pwbp.show_import_modal(&ctx) {
+                let p_cnt = puzzle.pieces.len();
+                let r_max = puzzle.result.max;
+                let status_message = format!(
+                    "Imported {name} from Puzzle Will Be Played ({p_cnt} pieces, {}×{}×{} result)",
+                    r_max.x, r_max.y, r_max.z
+                );
+                self.show_library = false;
+                self.request_open_action(PendingOpenAction::LoadedPuzzle {
+                    name,
+                    path: None,
+                    puzzle,
+                    status_message,
+                });
+            }
+        }
+        if let Some((shape_name, grid)) =
+            self.shape_gallery
+                .show_modal(&ctx, &mut self.show_shape_gallery, &self.puzzle.pieces)
+        {
+            self.push_snapshot(self.capture_snapshot());
+            let dims = grid.max;
+            let vox = grid.count_nonzero();
+            self.puzzle.result = grid;
+            self.puzzle.edge_edited = false;
+            self.puzzle.edge = self
+                .puzzle
+                .effective_result_without_cage()
+                .default_edge_grid(false);
+            self.puzzle.sync_placement_dims();
+            self.puzzle.solutions.clear();
+            self.puzzle.stats = Default::default();
+            self.selected_solution = 0;
+            self.status_message = format!(
+                "Loaded Result shape: {shape_name} ({}×{}×{}, {vox} voxels)",
+                dims.x, dims.y, dims.z
+            );
+        }
         self.show_movie_note_dialog(&ctx);
         self.show_movie_rebuild_dialog(&ctx);
         self.show_movie_export_dialog(&ctx);

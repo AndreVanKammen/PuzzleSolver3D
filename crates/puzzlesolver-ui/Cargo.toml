@@ -25,6 +25,8 @@ png = "0.18.1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 glutin = "0.32.3"
+ureq = "3"
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = "0.4"

@@ -1,5 +1,6 @@
 pub mod analysis;
 pub mod generator;
+pub mod shapes;
 pub mod solver;
 pub mod types;
 pub mod uniqueness;
@@ -18,6 +19,10 @@ pub use generator::{
     GeneratorSortBy, GeneratorStats, GeneratorWorkloadWarning, IncrementalGenerator,
     CHECKPOINT_TOTAL_WEIGHT, DEFAULT_MAX_NON_NOTCHABLE_VOXELS, DEFAULT_MAX_NOTCHABLE_COMBINATIONS,
     DEFAULT_MAX_SAMPLE_ATTEMPTS,
+};
+pub use shapes::{
+    match_result_shapes_for_pieces, standard_result_shapes, ResultShapeCategory, ResultShapeMatch,
+    ResultShapePreset,
 };
 pub use solver::{
     disassemble_solution, solution_difficulty_key, solve_puzzle, AssemblyCandidate,

@@ -4,6 +4,7 @@ pub mod gltf;
 pub mod maker;
 pub mod mesh_export;
 pub mod puz;
+pub mod pwbp;
 pub mod url_share;
 
 pub use burrtools::{
@@ -29,6 +30,13 @@ pub use mesh_export::{
 pub use puz::{
     parse_puz_bytes, parse_puz_file, parse_puz_str, serialize_puz, serialize_puz_bytes,
     write_puz_file, ParseError,
+};
+pub use pwbp::{
+    build_puzzle_from_pwbp, build_pwbp_mailto_url, decode_ascii_piece_pre, decode_board_hex_gif,
+    decode_whd_hex_gif, format_pwbp_submission_email, parse_pwbp_categories_xml,
+    parse_pwbp_designers_xml, parse_pwbp_index_xml, parse_pwbp_puzzle_html, PwbpDesigner,
+    PwbpEntry, PwbpParsedDesign, PwbpParsedPiece, PwbpSubmissionInfo, PWBP_BASE_URL,
+    PWBP_CATEGORY_XML_URL, PWBP_DESIGNER_XML_URL, PWBP_INDEX_XML_URL, PWBP_MAINTAINER_EMAIL,
 };
 pub use url_share::{
     bits_per_cell, decode_solution_payload, decode_solution_url, encode_solution_payload,

@@ -884,20 +884,14 @@ impl PuzzleSolution {
         }
     }
 
-    /// Shift-level summary string matching `TPuzzleSolution.GetOplInfoStr`.
+    /// BurrTools-style per-stage disassembly move summary (e.g. `"17.2.2.5.2"`),
+    /// counting both single-piece exits and multi-piece sub-assembly splits.
     pub fn shift_level_string(&self) -> String {
-        let mut out = String::new();
-        let mut last = 0usize;
-        for (i, sh) in self.shifts.iter().enumerate().skip(1) {
-            if sh.delta.x.abs() > 32 || sh.delta.y.abs() > 32 || sh.delta.z.abs() > 32 {
-                if !out.is_empty() {
-                    out.push('-');
-                }
-                out.push_str(&(i - last).to_string());
-                last = i;
-            }
-        }
-        out
+        disassembly_stage_levels(&self.shifts, self.grid.max)
+            .into_iter()
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(".")
     }
 }
 
@@ -1807,6 +1801,8 @@ mod tests {
         assert_eq!(dl.total_moves, 11);
         assert_eq!(dl.format_label(), "L8.3");
         assert_eq!(disassembly_stage_levels(&shifts, max), vec![8, 3]);
+        let sol = PuzzleSolution::new(VoxelGrid::new(max), Vec::new(), shifts);
+        assert_eq!(sol.shift_level_string(), "8.3");
 
         // Single-piece exit on move 4 -> L4 (no dot suffix).
         let single_shifts = vec![

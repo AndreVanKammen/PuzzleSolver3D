@@ -770,6 +770,13 @@ pub enum LibraryAction {
     OpenBatchImport,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LibraryTab {
+    Local,
+    Pwbp,
+}
+
 pub struct PuzzleLibrary {
     pub records: Vec<PuzzleRecord>,
     pub filter: LibraryFilter,
@@ -780,6 +787,8 @@ pub struct PuzzleLibrary {
     pub status_msg: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
     rescan_state: Option<(usize, usize, usize)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    active_tab: LibraryTab,
 }
 
 impl Default for PuzzleLibrary {
@@ -794,6 +803,8 @@ impl Default for PuzzleLibrary {
             status_msg: None,
             #[cfg(not(target_arch = "wasm32"))]
             rescan_state: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            active_tab: LibraryTab::Local,
         }
     }
 }
@@ -1019,7 +1030,13 @@ impl PuzzleLibrary {
         idxs
     }
 
-    pub fn show_window(&mut self, ctx: &egui::Context, open: &mut bool) -> LibraryAction {
+    pub fn show_window(
+        &mut self,
+        ctx: &egui::Context,
+        open: &mut bool,
+        #[cfg(not(target_arch = "wasm32"))] pwbp: &mut crate::pwbp_browser::PwbpBrowser,
+        #[cfg(not(target_arch = "wasm32"))] current_puzzle_moves: Option<&str>,
+    ) -> LibraryAction {
         if !*open {
             return LibraryAction::None;
         }
@@ -1030,17 +1047,54 @@ impl PuzzleLibrary {
         self.tick_rescan(ctx);
 
         let max_win_size = (ctx.content_rect().size() - Vec2::splat(24.0))
-            .max(Vec2::new(560.0, 360.0));
+            .max(Vec2::new(640.0, 520.0));
+        let min_win_size = Vec2::new(
+            640.0_f32.min(max_win_size.x),
+            520.0_f32.min(max_win_size.y),
+        );
 
         egui::Window::new("Puzzle Library")
             .open(&mut win_open)
             .collapsible(false)
             .resizable(true)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .default_size([960.0, 600.0])
-            .min_size([560.0, 360.0])
+            .default_size([1020.0, 660.0])
+            .min_size(min_win_size)
             .max_size(max_win_size)
             .show(ctx, |ui| {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if ui
+                            .selectable_label(
+                                self.active_tab == LibraryTab::Local,
+                                RichText::new("Local Library").strong(),
+                            )
+                            .clicked()
+                        {
+                            self.active_tab = LibraryTab::Local;
+                        }
+                        if ui
+                            .selectable_label(
+                                self.active_tab == LibraryTab::Pwbp,
+                                RichText::new("Puzzle Will Be Played").strong(),
+                            )
+                            .on_hover_text(
+                                "Browse & search 7,400+ puzzles from puzzlewillbeplayed.com and import pieces",
+                            )
+                            .clicked()
+                        {
+                            self.active_tab = LibraryTab::Pwbp;
+                        }
+                    });
+                    ui.separator();
+                    if self.active_tab == LibraryTab::Pwbp {
+                        pwbp.show_tab_ui(ui, ctx, current_puzzle_moves, &mut close_clicked);
+                        return;
+                    }
+                }
+
                 let pal = UiPalette::from_ui(ui);
 
                 // Top search & action bar
@@ -1253,6 +1307,45 @@ impl PuzzleLibrary {
                 let list_h = (ui.available_height() - footer_reserve).max(120.0);
                 let mut open_source: Option<PuzzleSource> = None;
                 let mut select_key: Option<String> = None;
+                let mut scroll_to_sel = false;
+
+                // Keyboard Up/Down/PageUp/PageDown/Home/End navigation for the table.
+                if !indices.is_empty() {
+                    let nav_delta: Option<isize> = ctx.input(|i| {
+                        if i.key_pressed(egui::Key::ArrowDown) {
+                            Some(1)
+                        } else if i.key_pressed(egui::Key::ArrowUp) {
+                            Some(-1)
+                        } else if i.key_pressed(egui::Key::PageDown) {
+                            Some(10)
+                        } else if i.key_pressed(egui::Key::PageUp) {
+                            Some(-10)
+                        } else if i.key_pressed(egui::Key::Home) && !ctx.egui_wants_keyboard_input() {
+                            Some(isize::MIN)
+                        } else if i.key_pressed(egui::Key::End) && !ctx.egui_wants_keyboard_input() {
+                            Some(isize::MAX)
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some(delta) = nav_delta {
+                        let cur_pos = self.selected_key.as_deref().and_then(|k| {
+                            indices
+                                .iter()
+                                .position(|&ri| self.records[ri].source.key() == k)
+                        });
+                        let last = indices.len() - 1;
+                        let next_pos = match (cur_pos, delta) {
+                            (_, isize::MIN) => 0,
+                            (_, isize::MAX) => last,
+                            (None, d) if d > 0 => 0,
+                            (None, _) => last,
+                            (Some(p), d) => (p as isize + d).clamp(0, last as isize) as usize,
+                        };
+                        self.selected_key = Some(self.records[indices[next_pos]].source.key());
+                        scroll_to_sel = true;
+                    }
+                }
 
                 egui::ScrollArea::vertical()
                     .id_salt("library_rows_scroll")
@@ -1327,6 +1420,9 @@ impl PuzzleLibrary {
                             }
                             if resp.double_clicked() {
                                 open_source = Some(r.source.clone());
+                            }
+                            if is_sel && scroll_to_sel {
+                                resp.scroll_to_me(Some(egui::Align::Center));
                             }
                         }
                     });
@@ -1505,7 +1601,7 @@ fn shade_rgb(c: Color32, factor: f32) -> Color32 {
 
 /// Render a crisp orthographic isometric 3D voxel thumbnail directly via `egui::Painter`
 /// in exact back-to-front painter's order (no GPU context or stored image needed).
-fn draw_voxel_thumbnail(painter: &egui::Painter, rect: Rect, grid: &VoxelGrid) {
+pub(crate) fn draw_voxel_thumbnail(painter: &egui::Painter, rect: Rect, grid: &VoxelGrid) {
     if grid.max.x <= 0 || grid.max.y <= 0 || grid.max.z <= 0 {
         return;
     }

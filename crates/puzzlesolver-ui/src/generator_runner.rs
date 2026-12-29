@@ -239,6 +239,7 @@ fn merge_worker_solutions(
 fn merge_saved_elites(
     dst: &mut Vec<(usize, usize, usize, Vec<usize>)>,
     incoming: Vec<(usize, usize, usize, Vec<usize>)>,
+    sort_by: GeneratorSortBy,
 ) {
     for cand in incoming {
         if dst.iter().any(|e| e.3 == cand.3) {
@@ -246,14 +247,20 @@ fn merge_saved_elites(
         }
         dst.push(cand);
     }
-    dst.sort_by(|a, b| {
-        (b.0, b.1, std::cmp::Reverse(b.2)).cmp(&(a.0, a.1, std::cmp::Reverse(a.2)))
+    dst.sort_by(|a, b| match sort_by {
+        GeneratorSortBy::HighestLevel => {
+            (b.0, b.1, std::cmp::Reverse(b.2)).cmp(&(a.0, a.1, std::cmp::Reverse(a.2)))
+        }
+        GeneratorSortBy::HighestTotalMoves => {
+            (b.1, b.0, std::cmp::Reverse(b.2)).cmp(&(a.1, a.0, std::cmp::Reverse(a.2)))
+        }
     });
     dst.truncate(24);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl GeneratorRunner {
+    #[cfg(test)]
     pub fn start(puzzle: Puzzle, options: GeneratorOptions, max_threads: usize) -> Self {
         Self::start_inner(puzzle, options, max_threads, None, None)
     }
@@ -267,6 +274,7 @@ impl GeneratorRunner {
         Self::start_inner(puzzle, options, max_threads, seed_solution, None)
     }
 
+    #[cfg(test)]
     pub fn resume(
         puzzle: Puzzle,
         options: GeneratorOptions,
@@ -816,7 +824,11 @@ impl GeneratorRunner {
                                 }
                                 if is_pattern_hc {
                                     let mut eg = elites_w.lock().unwrap();
-                                    merge_saved_elites(&mut eg, gen.export_hill_climb_elites());
+                                    merge_saved_elites(
+                                        &mut eg,
+                                        gen.export_hill_climb_elites(),
+                                        sort_by,
+                                    );
                                 }
                                 active_w.fetch_sub(1, Ordering::Relaxed);
                             }));
@@ -1248,11 +1260,6 @@ pub struct GeneratorRunner {
 
 #[cfg(target_arch = "wasm32")]
 impl GeneratorRunner {
-    #[allow(dead_code)]
-    pub fn start(puzzle: Puzzle, options: GeneratorOptions, _max_threads: usize) -> Self {
-        Self::start_inner(puzzle, options, None, None)
-    }
-
     pub fn start_with_seed(
         puzzle: Puzzle,
         options: GeneratorOptions,
@@ -1260,23 +1267,6 @@ impl GeneratorRunner {
         seed_solution: Option<VoxelGrid>,
     ) -> Self {
         Self::start_inner(puzzle, options, seed_solution, None)
-    }
-
-    #[allow(dead_code)]
-    pub fn resume(
-        puzzle: Puzzle,
-        options: GeneratorOptions,
-        _max_threads: usize,
-        prev_stats: GeneratorStats,
-        prev_solutions: Vec<PuzzleSolution>,
-        checkpoint: GeneratorCheckpoint,
-    ) -> Self {
-        Self::start_inner(
-            puzzle,
-            options,
-            None,
-            Some((prev_stats, prev_solutions, checkpoint)),
-        )
     }
 
     pub fn resume_with_seed(

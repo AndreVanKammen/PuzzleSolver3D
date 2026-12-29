@@ -829,3 +829,51 @@ fn burr_l12_1_and_2_solve_at_level_10_with_collision_free_simultaneous_moves() {
         verify_collision_free_trajectory(sol, puzzle.pieces.len());
     }
 }
+
+#[test]
+fn generator_highest_total_moves_adds_results_on_666_245_6_piece() {
+    use puzzlesolver_core::{
+        disassembly_level, GeneratorSortBy, IncrementalGenerator, StepStatus,
+    };
+
+    let path = test_data_path("666_245_6_piece.puz");
+    if !path.exists() {
+        return;
+    }
+    let puzzle = parse_puz_file(path).expect("parse 666_245_6_piece.puz");
+    let mut opts = puzzle
+        .generator_options
+        .clone()
+        .expect("666_245_6_piece.puz has GENOPTIONS");
+    assert!(opts.verify_unique);
+    assert_eq!(opts.verify_unique_min_level, 18);
+    opts.sort_by = GeneratorSortBy::HighestTotalMoves;
+    opts.max_sample_attempts = 20_000;
+
+    let mut gen = IncrementalGenerator::new(&puzzle, opts).expect("init generator");
+    while gen.step_budget(256) == StepStatus::Running {}
+
+    assert!(
+        !gen.solutions.is_empty(),
+        "HighestTotalMoves should add high-move results even when verify_unique_min_level=18 \
+         (checked={}, valid_dis={}, best_level={}, best_moves={})",
+        gen.stats.checked,
+        gen.stats.valid_disassemblable,
+        gen.stats.best_level,
+        gen.stats.best_moves
+    );
+    for sol in &gen.solutions {
+        let dl = disassembly_level(sol);
+        assert!(
+            dl.total_moves >= 18,
+            "every retained solution must meet verify_unique_min_level=18 in total moves, got L{}/{}m",
+            dl.first_separation,
+            dl.total_moves
+        );
+        assert!(
+            dl.first_separation >= 2,
+            "every retained solution must still respect min_move_level=2, got L{}",
+            dl.first_separation
+        );
+    }
+}

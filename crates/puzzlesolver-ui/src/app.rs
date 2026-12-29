@@ -10,14 +10,18 @@ use puzzlesolver_core::{
     PuzzleSolution, RefineOptions, SavedCameraPose, VoxelGrid, MAX_PIECES, OUT_OF_PUZ_POS,
 };
 use puzzlesolver_io::{
-    export_puzzle_glb, export_puzzle_stl, generate_cut_sheet_html, is_burrtools_bytes,
-    parse_puz_bytes, GltfAnimationSpec, GltfCameraSample, GltfExportOptions, GltfMaterialSpec,
-    GltfTimelineSample, StlExportOptions, StlLayout,
+    decode_solution_url, encode_solution_url, export_puzzle_glb, export_puzzle_stl,
+    generate_cut_sheet_html, is_burrtools_bytes, parse_puz_bytes, GltfAnimationSpec,
+    GltfCameraSample, GltfExportOptions, GltfMaterialSpec, GltfTimelineSample, StlExportOptions,
+    StlLayout,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use puzzlesolver_io::serialize_puz_bytes;
 #[cfg(target_arch = "wasm32")]
-use puzzlesolver_io::{encode_cp1252, parse_puz_str, serialize_puz};
+use puzzlesolver_io::{
+    decode_solution_payload, encode_cp1252, extract_puzzle_query_param, parse_puz_str,
+    serialize_puz,
+};
 use three_d::{vec3, InnerSpace};
 
 use crate::burrtools_dialog::{
@@ -123,7 +127,9 @@ const INFO_GEN_MAX_SAMPLE_ATTEMPTS: &str =
 const INFO_GEN_VERIFY_UNIQUE: &str =
     "Run the unrestricted assembly solver on high-level discoveries (at or above 'Check from level') to check whether the assembly is unique or has easier alternative solutions.";
 const INFO_GEN_VERIFY_MIN_LEVEL: &str =
-    "Minimum separation level at which the full assembly solver checks uniqueness (click the number box to type up to 500). Puzzles below this level skip the solver and are ignored for saving, while Hill-climb still uses them to climb toward higher levels.";
+    "Minimum separation level at which the full assembly solver checks uniqueness (click the number box to type up to 500). Puzzles below this threshold skip the solver and are ignored for saving, while Hill-climb still uses them to climb higher.";
+const INFO_GEN_VERIFY_MIN_MOVES: &str =
+    "Minimum total disassembly moves at which the full assembly solver checks uniqueness when sorting by highest total moves (click the number box to type up to 500). Puzzles below this threshold skip the solver and are ignored for saving, while Hill-climb still uses them to climb higher.";
 const INFO_GEN_REJECT_EASIER: &str =
     "Skip saving puzzles that have an easier alternative assembly. Turn off to keep them tagged with their lowest level so you can inspect or refine them with 'Make unique'.";
 const INFO_GEN_AUTO_REFINE: &str =
@@ -420,6 +426,13 @@ pub struct PuzzleSolverApp {
     info_draft: String,
     burrtools_import_dialog: Option<BurrToolsImportDialog>,
     burrtools_export_dialog: Option<BurrToolsExportDialog>,
+    show_share_url_dialog: bool,
+    share_url_text: String,
+    share_url_source_label: String,
+    share_url_copied: bool,
+    show_open_url_dialog: bool,
+    open_url_input: String,
+    open_url_error: Option<String>,
 
     // Mobile navigation state
     mobile_design_submode: bool,
@@ -575,6 +588,13 @@ impl PuzzleSolverApp {
             files: FileDialogBridge::default(),
             burrtools_import_dialog: None,
             burrtools_export_dialog: None,
+            show_share_url_dialog: false,
+            share_url_text: String::new(),
+            share_url_source_label: String::new(),
+            share_url_copied: false,
+            show_open_url_dialog: false,
+            open_url_input: String::new(),
+            open_url_error: None,
             last_mode_for_cam: AppMode::Pieces,
             last_cam_grid_max: Int3D::ZERO,
             last_dark_mode,
@@ -655,7 +675,24 @@ impl PuzzleSolverApp {
         }
 
         #[cfg(target_arch = "wasm32")]
-        if app.prefs.appearance.load_last_puzzle && app.prefs.appearance.web_autosave {
+        if let Some(url_res) = load_web_url_query_puzzle() {
+            match url_res {
+                Ok(puz) => {
+                    let msg = format_shared_puzzle_status(&puz);
+                    app.apply_loaded_puzzle("shared_url.puz".to_string(), None, puz);
+                    app.status_message = msg;
+                    restored = true;
+                }
+                Err(err) => {
+                    fallback_note = Some(format!(
+                        "Could not load shared puzzle URL ({err}); loaded default example"
+                    ));
+                }
+            }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        if !restored && app.prefs.appearance.load_last_puzzle && app.prefs.appearance.web_autosave {
             if let Some((name, puz_text)) = load_web_autosave() {
                 match parse_puz_str(&puz_text) {
                     Ok(puz) => {
@@ -1260,6 +1297,61 @@ impl PuzzleSolverApp {
             &self.puzzle_name,
             self.puzzle.clone(),
         ));
+    }
+
+    fn active_shareable_solution(&self) -> Option<(&PuzzleSolution, String)> {
+        if self.mode == AppMode::Generate && !self.puzzle.generated_solutions.is_empty() {
+            let idx = self
+                .selected_generated
+                .min(self.puzzle.generated_solutions.len() - 1);
+            return Some((
+                &self.puzzle.generated_solutions[idx],
+                format!("Generated puzzle #{}", idx + 1),
+            ));
+        }
+        if !self.puzzle.solutions.is_empty() {
+            let idx = self
+                .selected_solution
+                .min(self.puzzle.solutions.len() - 1);
+            return Some((
+                &self.puzzle.solutions[idx],
+                format!("Solution #{}", idx + 1),
+            ));
+        }
+        if !self.puzzle.generated_solutions.is_empty() {
+            let idx = self
+                .selected_generated
+                .min(self.puzzle.generated_solutions.len() - 1);
+            return Some((
+                &self.puzzle.generated_solutions[idx],
+                format!("Generated puzzle #{}", idx + 1),
+            ));
+        }
+        None
+    }
+
+    fn open_share_url_dialog(&mut self) {
+        let Some((sol, label)) = self.active_shareable_solution() else {
+            self.status_message = "No solution available to share".to_string();
+            return;
+        };
+        match encode_solution_url(&self.puzzle, sol) {
+            Ok(url) => {
+                self.share_url_text = url;
+                self.share_url_source_label = label;
+                self.share_url_copied = false;
+                self.show_share_url_dialog = true;
+            }
+            Err(err) => {
+                self.status_message = format!("Could not export solution URL: {err}");
+            }
+        }
+    }
+
+    fn open_solution_url_dialog(&mut self) {
+        self.open_url_input.clear();
+        self.open_url_error = None;
+        self.show_open_url_dialog = true;
     }
 
     fn stop_background_runners(&mut self) {
@@ -4683,6 +4775,25 @@ impl PuzzleSolverApp {
                         ui.close();
                     }
                     ui.separator();
+                    if ui
+                        .button("Open Solution URL…")
+                        .on_hover_text("Load a puzzle from a shared puzzle.kmn.info?puzzle=... link")
+                        .clicked()
+                    {
+                        self.open_solution_url_dialog();
+                        ui.close();
+                    }
+                    let can_share_url = self.active_shareable_solution().is_some();
+                    if ui
+                        .add_enabled(can_share_url, egui::Button::new("Share Solution URL…"))
+                        .on_hover_text("Export the current solution as a compact shareable URL")
+                        .on_disabled_hover_text("Solve or generate a puzzle first to share its solution URL")
+                        .clicked()
+                    {
+                        self.open_share_url_dialog();
+                        ui.close();
+                    }
+                    ui.separator();
                     ui.menu_button("Samples", |ui| {
                         for sample in SAMPLE_PUZZLES {
                             if ui.button(sample.name).clicked() {
@@ -5946,6 +6057,204 @@ impl PuzzleSolverApp {
         });
     }
 
+    /// Centered modal dialog displaying the compact shareable URL for the current solution.
+    fn show_share_url_modal(&mut self, ctx: &egui::Context) {
+        if !self.show_share_url_dialog {
+            return;
+        }
+        let mut open = self.show_share_url_dialog;
+        let mut close_clicked = false;
+        let mut copy_clicked = false;
+        let avail_w = ctx.content_rect().width();
+        let dlg_w = (avail_w - 32.0).clamp(280.0, 480.0);
+        let row_h = if avail_w < crate::icons::MOBILE_BREAKPOINT {
+            36.0
+        } else {
+            28.0
+        };
+
+        egui::Window::new("Share Solution URL")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_min_width(dlg_w);
+                ui.set_max_width(dlg_w);
+                let pal = UiPalette::from_ui(ui);
+
+                ui.label(format!(
+                    "{} — {} characters",
+                    self.share_url_source_label,
+                    self.share_url_text.len()
+                ));
+                ui.add_space(4.0);
+                ui.weak("Anyone opening this link on puzzle.kmn.info (or via File → Open Solution URL) can view and play the puzzle.");
+                ui.add_space(6.0);
+
+                let mut url_view = self.share_url_text.clone();
+                egui::ScrollArea::vertical()
+                    .max_height(110.0)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut url_view)
+                                .desired_width(dlg_w)
+                                .desired_rows(3)
+                                .font(egui::TextStyle::Monospace),
+                        );
+                    });
+
+                ui.add_space(8.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(dlg_w, row_h),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        if self.share_url_copied {
+                            ui.colored_label(pal.banner_success.text, "Copied to clipboard!");
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Copy URL").color(Color32::WHITE),
+                                    )
+                                    .fill(Color32::from_rgb(24, 108, 152))
+                                    .min_size(Vec2::new(92.0, row_h)),
+                                )
+                                .on_hover_text("Copy the shareable solution URL to the clipboard")
+                                .clicked()
+                            {
+                                copy_clicked = true;
+                            }
+                            if ui
+                                .add(egui::Button::new("Close").min_size(Vec2::new(72.0, row_h)))
+                                .on_hover_text("Close this dialog")
+                                .clicked()
+                            {
+                                close_clicked = true;
+                            }
+                        });
+                    },
+                );
+            });
+
+        if copy_clicked {
+            ctx.copy_text(self.share_url_text.clone());
+            self.share_url_copied = true;
+            self.status_message = "Copied shareable solution URL to clipboard".to_string();
+        }
+        if close_clicked {
+            open = false;
+        }
+        self.show_share_url_dialog = open;
+    }
+
+    /// Centered modal dialog for pasting and opening a shared solution URL (or raw code).
+    fn show_open_url_modal(&mut self, ctx: &egui::Context) {
+        if !self.show_open_url_dialog {
+            return;
+        }
+        let mut open = self.show_open_url_dialog;
+        let mut cancel_clicked = false;
+        let mut submit_clicked = false;
+        let avail_w = ctx.content_rect().width();
+        let dlg_w = (avail_w - 32.0).clamp(280.0, 480.0);
+        let row_h = if avail_w < crate::icons::MOBILE_BREAKPOINT {
+            36.0
+        } else {
+            28.0
+        };
+
+        egui::Window::new("Open Solution URL")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_min_width(dlg_w);
+                ui.set_max_width(dlg_w);
+                let pal = UiPalette::from_ui(ui);
+
+                ui.label("Paste a shared PuzzleSolver 3D link (https://puzzle.kmn.info?puzzle=...) or puzzle code:");
+                ui.add_space(6.0);
+
+                let resp = ui.add(
+                    egui::TextEdit::multiline(&mut self.open_url_input)
+                        .desired_width(dlg_w)
+                        .desired_rows(3)
+                        .hint_text("https://puzzle.kmn.info?puzzle=...")
+                        .font(egui::TextStyle::Monospace),
+                );
+                if resp.changed() {
+                    self.open_url_error = None;
+                }
+
+                if let Some(ref err) = self.open_url_error {
+                    ui.add_space(6.0);
+                    egui::Frame::NONE
+                        .fill(pal.banner_error.fill)
+                        .stroke(Stroke::new(1.0, pal.banner_error.stroke))
+                        .corner_radius(4.0)
+                        .inner_margin(egui::Margin::same(6))
+                        .show(ui, |ui| {
+                            ui.colored_label(pal.banner_error.text, err);
+                        });
+                }
+
+                ui.add_space(8.0);
+                let can_open = !self.open_url_input.trim().is_empty();
+                ui.allocate_ui_with_layout(
+                    Vec2::new(dlg_w, row_h),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        if ui
+                            .add_enabled(
+                                can_open,
+                                egui::Button::new(RichText::new("Open").color(Color32::WHITE))
+                                    .fill(Color32::from_rgb(24, 108, 152))
+                                    .min_size(Vec2::new(80.0, row_h)),
+                            )
+                            .on_hover_text("Decode and open the shared puzzle")
+                            .on_disabled_hover_text("Paste a shareable puzzle URL or code first")
+                            .clicked()
+                        {
+                            submit_clicked = true;
+                        }
+                        if ui
+                            .add(egui::Button::new("Cancel").min_size(Vec2::new(72.0, row_h)))
+                            .on_hover_text("Close without opening")
+                            .clicked()
+                        {
+                            cancel_clicked = true;
+                        }
+                    },
+                );
+            });
+
+        if submit_clicked {
+            match decode_solution_url(&self.open_url_input) {
+                Ok(puz) => {
+                    let status_message = format_shared_puzzle_status(&puz);
+                    open = false;
+                    self.open_url_error = None;
+                    self.request_open_action(PendingOpenAction::LoadedPuzzle {
+                        name: "shared_url.puz".to_string(),
+                        path: None,
+                        puzzle: Box::new(puz),
+                        status_message,
+                    });
+                }
+                Err(err) => {
+                    self.open_url_error = Some(err.to_string());
+                }
+            }
+        }
+        if cancel_clicked {
+            open = false;
+        }
+        self.show_open_url_dialog = open;
+    }
+
     /// Centered modal dialog for editing constraint colors and the Piece × Result placement matrix.
     fn show_color_rules_modal(&mut self, ctx: &egui::Context) {
         if !self.show_color_rules_dialog {
@@ -6748,6 +7057,31 @@ impl PuzzleSolverApp {
                     self.gen_stats.best_level,
                     self.gen_options.min_move_level
                 )
+            } else if self.gen_options.disassemble_only
+                && self.gen_options.verify_unique
+                && match self.gen_options.sort_by {
+                    GeneratorSortBy::HighestLevel => {
+                        self.gen_stats.best_level < self.gen_options.verify_unique_min_level
+                    }
+                    GeneratorSortBy::HighestTotalMoves => {
+                        self.gen_stats.best_moves < self.gen_options.verify_unique_min_level
+                    }
+                }
+            {
+                match self.gen_options.sort_by {
+                    GeneratorSortBy::HighestLevel => format!(
+                        "Found {} disassemblable assemblies, but highest level was L{} (below 'Check from level' L{}).",
+                        self.gen_stats.valid_disassemblable,
+                        self.gen_stats.best_level,
+                        self.gen_options.verify_unique_min_level
+                    ),
+                    GeneratorSortBy::HighestTotalMoves => format!(
+                        "Found {} disassemblable assemblies, but highest total moves was {}m (below 'Check from moves' {}m).",
+                        self.gen_stats.valid_disassemblable,
+                        self.gen_stats.best_moves,
+                        self.gen_options.verify_unique_min_level
+                    ),
+                }
             } else {
                 "Finished with 0 matching puzzles.".to_string()
             };
@@ -7009,10 +7343,18 @@ impl PuzzleSolverApp {
                         compact,
                     );
                     if self.gen_options.verify_unique {
+                        let (verify_label, verify_info) = match self.gen_options.sort_by {
+                            GeneratorSortBy::HighestLevel => {
+                                ("Check from level", INFO_GEN_VERIFY_MIN_LEVEL)
+                            }
+                            GeneratorSortBy::HighestTotalMoves => {
+                                ("Check from moves", INFO_GEN_VERIFY_MIN_MOVES)
+                            }
+                        };
                         Self::show_pref_limit_control(
                             ui,
-                            "Check from level",
-                            Some(INFO_GEN_VERIFY_MIN_LEVEL),
+                            verify_label,
+                            Some(verify_info),
                             &mut self.gen_options.verify_unique_min_level,
                             1..=MAX_VERIFY_MIN_LEVEL_LIMIT,
                             20,
@@ -8631,6 +8973,22 @@ impl PuzzleSolverApp {
                                     ui.close();
                                 }
                                 ui.separator();
+                                if ui.button("Open Solution URL…").clicked() {
+                                    self.open_solution_url_dialog();
+                                    ui.close();
+                                }
+                                let can_share_url = self.active_shareable_solution().is_some();
+                                if ui
+                                    .add_enabled(
+                                        can_share_url,
+                                        egui::Button::new("Share Solution URL…"),
+                                    )
+                                    .clicked()
+                                {
+                                    self.open_share_url_dialog();
+                                    ui.close();
+                                }
+                                ui.separator();
                                 ui.menu_button("Samples", |ui| {
                                     ui.set_min_width(180.0);
                                     ui.spacing_mut().interact_size.y = 38.0;
@@ -9738,10 +10096,19 @@ impl PuzzleSolverApp {
                             compact,
                         );
                         if self.prefs_draft.generating.verify_unique {
+                            let (verify_label, verify_info) =
+                                match self.prefs_draft.generating.sort_by {
+                                    GeneratorSortBy::HighestLevel => {
+                                        ("Check from level", INFO_GEN_VERIFY_MIN_LEVEL)
+                                    }
+                                    GeneratorSortBy::HighestTotalMoves => {
+                                        ("Check from moves", INFO_GEN_VERIFY_MIN_MOVES)
+                                    }
+                                };
                             Self::show_pref_limit_control(
                                 ui,
-                                "Check from level",
-                                Some(INFO_GEN_VERIFY_MIN_LEVEL),
+                                verify_label,
+                                Some(verify_info),
                                 &mut self.prefs_draft.generating.verify_unique_min_level,
                                 1..=MAX_VERIFY_MIN_LEVEL_LIMIT,
                                 20,
@@ -10073,6 +10440,8 @@ impl PuzzleSolverApp {
         }
 
         self.show_color_rules_modal(ctx);
+        self.show_share_url_modal(ctx);
+        self.show_open_url_modal(ctx);
 
         if self.show_about_window {
             let mut open = self.show_about_window;
@@ -11218,6 +11587,46 @@ fn format_bytes(bytes: usize) -> String {
     } else {
         format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
     }
+}
+
+fn format_shared_puzzle_status(puz: &Puzzle) -> String {
+    let n = puz.pieces.len();
+    let max = puz.result.max;
+    if let Some(sol) = puz.solutions.first() {
+        if sol.shifts.is_empty() {
+            format!(
+                "Loaded shared puzzle ({n} pieces, {}x{}x{}, locked)",
+                max.x, max.y, max.z
+            )
+        } else {
+            let dl = disassembly_level(sol);
+            format!(
+                "Loaded shared puzzle ({n} pieces, {}x{}x{}, {}, {}m)",
+                max.x,
+                max.y,
+                max.z,
+                dl.format_label(),
+                dl.total_moves
+            )
+        }
+    } else {
+        format!("Loaded shared puzzle ({n} pieces, {}x{}x{})", max.x, max.y, max.z)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn load_web_url_query_puzzle() -> Option<Result<Puzzle, String>> {
+    let search = web_sys::window()
+        .and_then(|w| w.location().search().ok())
+        .unwrap_or_default();
+    if search.is_empty() {
+        return None;
+    }
+    let payload = extract_puzzle_query_param(&search);
+    if payload.is_empty() {
+        return None;
+    }
+    Some(decode_solution_payload(&payload).map_err(|e| e.to_string()))
 }
 
 #[cfg(test)]

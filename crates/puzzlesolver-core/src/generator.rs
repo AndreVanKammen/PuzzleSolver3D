@@ -650,6 +650,14 @@ fn elite_score_key(
     }
 }
 
+#[inline]
+fn primary_sort_metric(sort_by: GeneratorSortBy, level: usize, total_moves: usize) -> usize {
+    match sort_by {
+        GeneratorSortBy::HighestLevel => level,
+        GeneratorSortBy::HighestTotalMoves => total_moves,
+    }
+}
+
 /// Return the official first-separation level (number of moves until the puzzle first comes apart)
 /// for a solution.
 pub fn first_piece_shift_level(sol: &PuzzleSolution) -> usize {
@@ -3051,7 +3059,7 @@ impl IncrementalGenerator {
             }
             hc.attempts += 1;
 
-            let mut parent_lvl = 0usize;
+            let mut parent_metric = 0usize;
             let mut built = false;
 
             if !hc.seed_evaluated {
@@ -3061,7 +3069,7 @@ impl IncrementalGenerator {
                     self.used0 = se.used0;
                     self.used[0] = se.used0;
                     self.used_ov_count = se.used_ov_count;
-                    parent_lvl = se.level;
+                    parent_metric = primary_sort_metric(self.options.sort_by, se.level, se.moves);
                     built = true;
                 }
             }
@@ -3076,12 +3084,9 @@ impl IncrementalGenerator {
                 if true_stagnation {
                     if let Some(ref se) = hc.seed_elite {
                         // Keep the seed + top 3 discovered elites instead of wiping back to random.
+                        let sort_by = self.options.sort_by;
                         hc.elite.sort_by_key(|e| {
-                            (
-                                std::cmp::Reverse(e.level),
-                                std::cmp::Reverse(e.moves),
-                                e.faces,
-                            )
+                            std::cmp::Reverse(elite_score_key(sort_by, e.level, e.moves, e.faces))
                         });
                         hc.elite.truncate(3);
                         if !hc.elite.iter().any(|e| e.chosen == se.chosen) {
@@ -3166,7 +3171,11 @@ impl IncrementalGenerator {
                 }
                 let parent_used0 = hc.elite[best_ei].used0;
                 let parent_used_cnt = hc.elite[best_ei].used_ov_count;
-                parent_lvl = hc.elite[best_ei].level;
+                parent_metric = primary_sort_metric(
+                    self.options.sort_by,
+                    hc.elite[best_ei].level,
+                    hc.elite[best_ei].moves,
+                );
                 self.chosen.copy_from_slice(&hc.elite[best_ei].chosen);
 
                 // Mutation mix:
@@ -3358,7 +3367,9 @@ impl IncrementalGenerator {
                                 elite_score_key(sort_by, worst.level, worst.moves, worst.faces);
                             if new_key >= worst_key {
                                 hc.elite[wi] = new_e;
-                            } else if lvl + 1 >= parent_lvl && hc.rng.next_u64() % 10 == 0 {
+                            } else if primary_sort_metric(sort_by, lvl, moves) + 1 >= parent_metric
+                                && hc.rng.next_u64() % 10 == 0
+                            {
                                 // Occasional sideways/mild downhill move to escape local plateaus.
                                 hc.elite[wi] = new_e;
                             }
@@ -3394,7 +3405,7 @@ impl IncrementalGenerator {
             {
                 return StepStatus::Running;
             }
-            let (done, use_guided_fill, built, parent_lvl) = {
+            let (done, use_guided_fill, built, parent_metric) = {
                 let state = self.constructive.as_mut().unwrap();
                 if state.attempts >= state.max_attempts {
                     (true, false, false, 0)
@@ -3414,7 +3425,12 @@ impl IncrementalGenerator {
                                     state.piece_voxels[(c - 1) as usize].push(off);
                                 }
                             }
-                            (false, false, true, se.level)
+                            (
+                                false,
+                                false,
+                                true,
+                                primary_sort_metric(self.options.sort_by, se.level, se.moves),
+                            )
                         } else {
                             (false, false, false, 0)
                         }
@@ -3422,12 +3438,11 @@ impl IncrementalGenerator {
                         let has_seed = state.seed_elite.is_some();
                         if has_seed && state.stagnation >= 256 {
                             if let Some(ref se) = state.seed_elite {
+                                let sort_by = self.options.sort_by;
                                 state.elite.sort_by_key(|e| {
-                                    (
-                                        std::cmp::Reverse(e.level),
-                                        std::cmp::Reverse(e.moves),
-                                        e.faces,
-                                    )
+                                    std::cmp::Reverse(elite_score_key(
+                                        sort_by, e.level, e.moves, e.faces,
+                                    ))
                                 });
                                 state.elite.truncate(4);
                                 if !state.elite.iter().any(|e| e.occ == se.occ) {
@@ -3547,7 +3562,8 @@ impl IncrementalGenerator {
                                         worst.faces,
                                     );
                                     if new_key >= worst_key
-                                        || (lvl + 1 >= parent_lvl
+                                        || (primary_sort_metric(sort_by, lvl, moves) + 1
+                                            >= parent_metric
                                             && state.rng.next_u64() % 10 == 0)
                                     {
                                         state.elite[wi] = new_e;
@@ -3791,15 +3807,16 @@ impl IncrementalGenerator {
             let state = self.constructive.as_ref().unwrap();
             count_grid_slice_faces(self.max, &state.occ)
         };
-        let min_keep_level = if self.options.verify_unique {
-            self.options
-                .min_move_level
-                .max(self.options.verify_unique_min_level)
-        } else {
-            self.options.min_move_level
-        };
-        if self.options.disassemble_only && level < min_keep_level {
-            return Some((level, move_count, occ_faces));
+        if self.options.disassemble_only {
+            if level < self.options.min_move_level {
+                return Some((level, move_count, occ_faces));
+            }
+            if self.options.verify_unique
+                && primary_sort_metric(self.options.sort_by, level, move_count)
+                    < self.options.verify_unique_min_level
+            {
+                return Some((level, move_count, occ_faces));
+            }
         }
         let cap = self.options.max_saved.max(1);
         let filled: usize = self
@@ -3848,7 +3865,7 @@ impl IncrementalGenerator {
         }
 
         let mut sol = PuzzleSolution::new(sol_grid, Vec::new(), shifts);
-        if !self.maybe_verify_uniqueness(&mut sol, level) {
+        if !self.maybe_verify_uniqueness(&mut sol, level, move_count) {
             return Some((level, move_count, occ_faces));
         }
         let final_dl = disassembly_level(&sol);
@@ -3859,13 +3876,20 @@ impl IncrementalGenerator {
         Some((final_level, final_moves, final_faces))
     }
 
-    /// Optional full-solver uniqueness check on top-N high-level candidates.
+    /// Optional full-solver uniqueness check on top-N high-level/high-move candidates.
     /// Returns `true` if `sol` should be retained, or `false` if rejected for having an easier assembly.
-    fn maybe_verify_uniqueness(&mut self, sol: &mut PuzzleSolution, level: usize) -> bool {
+    fn maybe_verify_uniqueness(
+        &mut self,
+        sol: &mut PuzzleSolution,
+        level: usize,
+        total_moves: usize,
+    ) -> bool {
         if !self.options.verify_unique || !self.options.disassemble_only {
             return true;
         }
-        if level < self.options.verify_unique_min_level {
+        if primary_sort_metric(self.options.sort_by, level, total_moves)
+            < self.options.verify_unique_min_level
+        {
             return false;
         }
         let Some(ref res_grid) = self.verify_result_grid else {
@@ -4557,15 +4581,16 @@ impl IncrementalGenerator {
             total_faces += pat.face_count as usize;
             total_filled += self.slot_fixed[si].len() + pat.bit_count;
         }
-        let min_keep_level = if self.options.verify_unique {
-            self.options
-                .min_move_level
-                .max(self.options.verify_unique_min_level)
-        } else {
-            self.options.min_move_level
-        };
-        if self.options.disassemble_only && level < min_keep_level {
-            return Some((level, move_count, total_faces));
+        if self.options.disassemble_only {
+            if level < self.options.min_move_level {
+                return Some((level, move_count, total_faces));
+            }
+            if self.options.verify_unique
+                && primary_sort_metric(self.options.sort_by, level, move_count)
+                    < self.options.verify_unique_min_level
+            {
+                return Some((level, move_count, total_faces));
+            }
         }
         let rank = pack_solution_rank_by(
             self.options.sort_by,
@@ -4620,7 +4645,7 @@ impl IncrementalGenerator {
             })
             .collect();
         let mut sol = PuzzleSolution::new(sol_grid, placements, shifts);
-        if !self.maybe_verify_uniqueness(&mut sol, level) {
+        if !self.maybe_verify_uniqueness(&mut sol, level, move_count) {
             return Some((level, move_count, total_faces));
         }
         let final_dl = disassembly_level(&sol);
@@ -6853,7 +6878,11 @@ fn try_mutate_constructive(
             best_ei = cand;
         }
     }
-    let parent_lvl = state.elite[best_ei].level;
+    let parent_lvl = primary_sort_metric(
+        options.sort_by,
+        state.elite[best_ei].level,
+        state.elite[best_ei].moves,
+    );
     state.occ.copy_from_slice(&state.elite[best_ei].occ);
 
     if options.notchable_only {
@@ -8315,5 +8344,64 @@ mod tests {
         let tie_hi = pack_solution_rank_by(GeneratorSortBy::HighestTotalMoves, 6, 18, 40, 20);
         let tie_lo = pack_solution_rank_by(GeneratorSortBy::HighestTotalMoves, 4, 18, 40, 20);
         assert!(tie_hi > tie_lo);
+    }
+
+    #[test]
+    fn verify_unique_threshold_uses_total_moves_when_sorting_by_highest_moves() {
+        // Build a 6x6x6 6-piece burr frame (6 rods of 6x4x2 with 4x4x4 overlap).
+        let max = Int3D::new(6, 6, 6);
+        let mut puzzle = Puzzle::new();
+        let mut res = VoxelGrid::new(max);
+        let mut placements = Vec::new();
+        let boxes = [
+            (1..3, 0..6, 1..5),
+            (3..5, 0..6, 1..5),
+            (0..6, 1..3, 1..5),
+            (0..6, 3..5, 1..5),
+            (1..5, 1..3, 0..6),
+            (1..5, 3..5, 0..6),
+        ];
+        for (i, (xr, yr, zr)) in boxes.into_iter().enumerate() {
+            let mut pv = VoxelGrid::new(max);
+            for x in xr {
+                for y in yr.clone() {
+                    for z in zr.clone() {
+                        pv.set(x, y, z, (i + 1) as u8);
+                        res.set(x, y, z, 1);
+                    }
+                }
+            }
+            placements.push(pv);
+        }
+        puzzle.result = res;
+        puzzle.placement_volumes = placements;
+
+        // With verify_unique_min_level = 10 and HighestTotalMoves, puzzles whose total moves >= 10
+        // (even if first-separation level < 10) must be verified and retained.
+        let opts = GeneratorOptions {
+            search_mode: GeneratorSearchMode::HillClimb,
+            allow_empty: true,
+            max_empty_voxels: 64,
+            min_move_level: 2,
+            max_saved: 20,
+            max_sample_attempts: 4_000,
+            verify_unique: true,
+            verify_unique_min_level: 10,
+            reject_easier_solutions: false,
+            sort_by: GeneratorSortBy::HighestTotalMoves,
+            seed: 42,
+            ..Default::default()
+        };
+        let mut gen = IncrementalGenerator::new(&puzzle, opts).expect("init generator");
+        while gen.step_budget(256) == StepStatus::Running {}
+        assert!(
+            !gen.solutions.is_empty(),
+            "HighestTotalMoves should retain puzzles reaching >=10 total moves even if level < 10"
+        );
+        for sol in &gen.solutions {
+            let dl = disassembly_level(sol);
+            assert!(dl.total_moves >= 10);
+            assert!(dl.first_separation >= 2);
+        }
     }
 }

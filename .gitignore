@@ -4,6 +4,9 @@
 # Trunk lock file
 .trunk-lock
 
+# Local-only puzzle corpus (not tracked in git)
+/test-data/local/
+
 # OS / editor metadata
 .DS_Store
 Thumbs.db

@@ -3338,7 +3338,10 @@ mod tests {
     #[test]
     fn draculas_dental_desaster_import_solve_and_roundtrip() {
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let path = manifest_dir.join("../../test-data/bur-tools/DraculasDentalDesaster.xmpuzzle");
+        let path = manifest_dir.join("../../test-data/local/bur-tools/DraculasDentalDesaster.xmpuzzle");
+        if !path.exists() {
+            return;
+        }
         let doc = parse_burrtools_file(&path).expect("parse DraculasDentalDesaster.xmpuzzle");
         let (puzzle, report) =
             import_burrtools_problem(&doc, &BurrToolsImportOptions::default())

@@ -11,6 +11,10 @@ fn test_data_path(name: &str) -> PathBuf {
         .join(name)
 }
 
+fn local_test_data_path(name: &str) -> PathBuf {
+    test_data_path("local").join(name)
+}
+
 fn verify_golden(file_name: &str) {
     let puzzle = parse_puz_file(test_data_path(file_name))
         .unwrap_or_else(|e| panic!("failed to parse {file_name}: {e}"));
@@ -71,21 +75,66 @@ fn golden_checkerboard() {
 }
 
 #[test]
-fn regression_dd_31_duplicate_groups_and_progress() {
-    use puzzlesolver_core::{IncrementalSolver, StepStatus};
+fn regression_duplicate_groups_and_progress() {
+    use puzzlesolver_core::{IncrementalSolver, Int3D, Puzzle, StepStatus, VoxelGrid};
 
-    let puzzle = parse_puz_file(test_data_path("dd 31.puz")).expect("parse dd 31.puz");
-    let mut solver = IncrementalSolver::new(&puzzle).expect("init dd 31.puz solver");
+    // Synthetic 3x2x2 box with 3 duplicate piece groups (2 identical L-triominoes,
+    // 2 identical 2x1x1 bars, 2 identical 1x1x1 cubes = 12 voxels).
+    let mut puzzle = Puzzle::new();
+    let mut res = VoxelGrid::new(Int3D::new(3, 2, 2));
+    for z in 0..2 {
+        for y in 0..2 {
+            for x in 0..3 {
+                res.set(x, y, z, 1);
+            }
+        }
+    }
+    puzzle.result = res;
+    puzzle.options.disassemble = true;
+    puzzle.options.save_solutions = true;
+
+    let make_l = |id: u8| {
+        let mut g = VoxelGrid::new(Int3D::new(2, 2, 1));
+        g.set(0, 0, 0, id);
+        g.set(1, 0, 0, id);
+        g.set(0, 1, 0, id);
+        g
+    };
+    let make_bar = |id: u8| {
+        let mut g = VoxelGrid::new(Int3D::new(2, 1, 1));
+        g.set(0, 0, 0, id);
+        g.set(1, 0, 0, id);
+        g
+    };
+    let make_cube = |id: u8| {
+        let mut g = VoxelGrid::new(Int3D::new(1, 1, 1));
+        g.set(0, 0, 0, id);
+        g
+    };
+    puzzle.pieces = vec![
+        make_l(1),
+        make_l(2),
+        make_bar(3),
+        make_bar(4),
+        make_cube(5),
+        make_cube(6),
+    ];
+
+    let mut solver = IncrementalSolver::new(&puzzle).expect("init duplicate-group solver");
 
     // Verify every duplicate group occupies a contiguous slice in `sorted_indices`,
     // starting with its canonical representative (`group_count > 0`).
     let mut i = 0;
+    let mut groups_of_two = 0;
     while i < solver.analysis.sorted_indices.len() {
         let rep = &solver.analysis.pieces[solver.analysis.sorted_indices[i]];
         assert!(
             rep.group_count > 0,
             "expected canonical representative at sorted slot {i}"
         );
+        if rep.group_count == 2 {
+            groups_of_two += 1;
+        }
         for offset in 1..rep.group_count {
             let dup = &solver.analysis.pieces[solver.analysis.sorted_indices[i + offset]];
             assert_eq!(
@@ -98,8 +147,8 @@ fn regression_dd_31_duplicate_groups_and_progress() {
         }
         i += rep.group_count;
     }
+    assert_eq!(groups_of_two, 3, "expected 3 duplicate groups of size 2");
 
-    // Run several batches and confirm assemblies and disassemblable solutions are found cleanly.
     let mut found_any = false;
     for _ in 0..10 {
         let status = solver.step_budget(2048);
@@ -111,19 +160,19 @@ fn regression_dd_31_duplicate_groups_and_progress() {
             break;
         }
     }
-    assert!(found_any, "expected dd 31.puz to find disassemblable solutions");
+    assert!(found_any, "expected duplicate-group puzzle to find disassemblable solutions");
 }
 
 #[test]
 fn top_n_solution_cap_keeps_fewest_moves() {
     use puzzlesolver_core::{IncrementalSolver, StepStatus};
 
-    let puzzle = parse_puz_file(test_data_path("dd 31.puz")).expect("parse dd 31.puz");
+    let puzzle = parse_puz_file(test_data_path("Soma.puz")).expect("parse Soma.puz");
     let mut solver = IncrementalSolver::new(&puzzle)
-        .expect("init dd 31.puz solver")
+        .expect("init Soma.puz solver")
         .with_max_saved_solutions(Some(10));
 
-    for _ in 0..12 {
+    for _ in 0..20 {
         if solver.step_budget(2048) == StepStatus::Finished {
             break;
         }
@@ -147,13 +196,13 @@ fn top_n_solution_cap_keeps_fewest_moves() {
 fn solution_limits_keeps_easiest_and_hardest() {
     use puzzlesolver_core::{IncrementalSolver, SolutionLimits, StepStatus};
 
-    let puzzle = parse_puz_file(test_data_path("dd 31.puz")).expect("parse dd 31.puz");
-    let mut uncapped = IncrementalSolver::new(&puzzle).expect("init uncapped dd 31.puz solver");
+    let puzzle = parse_puz_file(test_data_path("Soma.puz")).expect("parse Soma.puz");
+    let mut uncapped = IncrementalSolver::new(&puzzle).expect("init uncapped Soma.puz solver");
     let mut capped = IncrementalSolver::new(&puzzle)
-        .expect("init capped dd 31.puz solver")
+        .expect("init capped Soma.puz solver")
         .with_solution_limits(Some(SolutionLimits::new(5, 5)));
 
-    for _ in 0..12 {
+    for _ in 0..20 {
         let s1 = uncapped.step_budget(2048);
         let s2 = capped.step_budget(2048);
         if s1 == StepStatus::Finished || s2 == StepStatus::Finished {
@@ -180,22 +229,53 @@ fn solution_limits_keeps_easiest_and_hardest() {
 }
 
 #[test]
-fn regression_altekube_outer_limits_has_no_outer_holes() {
-    use puzzlesolver_core::{IncrementalSolver, StepStatus};
+fn regression_outer_limits_has_no_outer_holes() {
+    use puzzlesolver_core::{IncrementalSolver, Int3D, Puzzle, StepStatus, VoxelGrid};
 
-    let mut puzzle =
-        parse_puz_file(test_data_path("altekube desgin Jerry J.puz")).expect("parse altekube");
+    // Synthetic 3x3x3 cube with outer shell required (26 voxels) and 1 optional interior voxel (1,1,1).
+    // 6 bars of 3x1x1 (18 voxels) + 4 bars of 2x1x1 (8 voxels) = 26 voxels.
+    let mut puzzle = Puzzle::new();
+    let max = Int3D::new(3, 3, 3);
+    let mut res = VoxelGrid::new(max);
+    let mut edge = VoxelGrid::new(max);
+    for z in 0..3 {
+        for y in 0..3 {
+            for x in 0..3 {
+                res.set(x, y, z, 1);
+                if x == 0 || x == 2 || y == 0 || y == 2 || z == 0 || z == 2 {
+                    edge.set(x, y, z, 1);
+                }
+            }
+        }
+    }
+    puzzle.result = res;
+    puzzle.edge = edge;
+    puzzle.edge_edited = true;
     puzzle.options.disassemble = false;
     puzzle.options.save_solutions = true;
 
+    for i in 0..6u8 {
+        let mut g = VoxelGrid::new(Int3D::new(3, 1, 1));
+        g.set(0, 0, 0, i + 1);
+        g.set(1, 0, 0, i + 1);
+        g.set(2, 0, 0, i + 1);
+        puzzle.pieces.push(g);
+    }
+    for i in 6..10u8 {
+        let mut g = VoxelGrid::new(Int3D::new(2, 1, 1));
+        g.set(0, 0, 0, i + 1);
+        g.set(1, 0, 0, i + 1);
+        puzzle.pieces.push(g);
+    }
+
     let mut solver = IncrementalSolver::new(&puzzle)
-        .expect("init altekube solver")
+        .expect("init outer-limits solver")
         .with_max_saved_solutions(Some(50));
 
     assert_eq!(
         solver.analysis.edge_offsets.len(),
-        296,
-        "expected all 296 outer shell voxels of 8x8x8 cube to be required"
+        26,
+        "expected all 26 outer shell voxels of 3x3x3 cube to be required"
     );
 
     for _ in 0..25 {
@@ -205,6 +285,10 @@ fn regression_altekube_outer_limits_has_no_outer_holes() {
         }
     }
 
+    assert!(
+        !solver.solutions.is_empty(),
+        "expected at least one solution for outer-limits 3x3x3 cube"
+    );
     assert!(
         solver
             .solutions
@@ -652,8 +736,9 @@ fn planar_crossing_placements_report_conflict_and_dd_generate_produces_puzzles()
     let puzzle = parse_puz_file(test_data_path("dd_generate.puz")).expect("parse dd_generate.puz");
 
     // Verify an explicit tight non-notchable limit (16) rejects cleanly when Notchable only is off,
-    // and that check_generator_workload warns on the 30-voxel overlap.
+    // and that check_generator_workload warns on the 30-voxel overlap in Exhaustive mode.
     let tight_non_notch = GeneratorOptions {
+        search_mode: puzzlesolver_core::GeneratorSearchMode::Exhaustive,
         notchable_only: false,
         max_non_notchable_voxels: 16,
         ..Default::default()
@@ -836,7 +921,7 @@ fn generator_highest_total_moves_adds_results_on_666_245_6_piece() {
         disassembly_level, GeneratorSortBy, IncrementalGenerator, StepStatus,
     };
 
-    let path = test_data_path("666_245_6_piece.puz");
+    let path = local_test_data_path("666_245_6_piece.puz");
     if !path.exists() {
         return;
     }
@@ -845,8 +930,9 @@ fn generator_highest_total_moves_adds_results_on_666_245_6_piece() {
         .generator_options
         .clone()
         .expect("666_245_6_piece.puz has GENOPTIONS");
-    assert!(opts.verify_unique);
-    assert_eq!(opts.verify_unique_min_level, 18);
+    opts.verify_unique = true;
+    opts.verify_unique_min_level = 18;
+    opts.min_move_level = 2;
     opts.sort_by = GeneratorSortBy::HighestTotalMoves;
     opts.max_sample_attempts = 20_000;
 

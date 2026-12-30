@@ -2128,7 +2128,7 @@ mod tests {
 
     #[test]
     fn parallel_generator_runner_streams_bounded_memory_on_ak_design() {
-        let path = std::path::Path::new("../../test-data/AK_design_test_from_scratch.puz");
+        let path = std::path::Path::new("../../test-data/local/AK_design_test_from_scratch.puz");
         if !path.exists() {
             return;
         }
@@ -2388,7 +2388,7 @@ mod tests {
 
     #[test]
     fn hill_climb_reaches_high_levels_fast_and_seed_is_reproducible_on_loves_dozen() {
-        let path = std::path::Path::new("../../test-data/LovesDozen.puz");
+        let path = std::path::Path::new("../../test-data/local/LovesDozen.puz");
         if !path.exists() {
             return;
         }
@@ -2487,7 +2487,7 @@ mod tests {
 
     #[test]
     fn simple_burr_deduplicates_rotations_in_exhaustive_and_sampled_modes() {
-        let path = std::path::Path::new("../../test-data/simple_burr.puz");
+        let path = std::path::Path::new("../../test-data/local/simple_burr.puz");
         if !path.exists() {
             return;
         }
@@ -2692,7 +2692,7 @@ mod tests {
 
     #[test]
     fn constructive_adaptive_fill_finds_high_level_puzzles_on_ak_2026_12_24_888428_2() {
-        let path = std::path::Path::new("../../test-data/AK_2026_12_24_888428_2.puz");
+        let path = std::path::Path::new("../../test-data/local/AK_2026_12_24_888428_2.puz");
         if !path.exists() {
             return;
         }
@@ -2739,7 +2739,7 @@ mod tests {
     #[test]
     fn excaliburr_test_stops_promptly_under_heavy_uniqueness_and_refine() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../test-data/excaliburr_test.puz");
+            .join("../../test-data/local/excaliburr_test.puz");
         if !path.exists() {
             return;
         }

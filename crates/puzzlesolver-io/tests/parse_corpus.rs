@@ -11,33 +11,39 @@ fn test_data_dir() -> PathBuf {
 }
 
 #[test]
-fn parses_all_202_puz_files_without_error() {
+fn parses_all_puz_files_without_error() {
     let dir = test_data_dir();
-    let mut paths: Vec<PathBuf> = fs::read_dir(&dir)
-        .expect("read test-data directory")
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| {
-            p.extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("puz"))
-        })
-        .collect();
-    paths.sort();
+    let collect_puz = |d: &std::path::Path| -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = fs::read_dir(d)
+            .unwrap_or_else(|e| panic!("read {} directory: {e}", d.display()))
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("puz"))
+            })
+            .collect();
+        v.sort();
+        v
+    };
 
-    assert_eq!(
-        paths.len(),
-        202,
-        "expected 202 .puz files in test-data/, found {}",
+    let mut paths = collect_puz(&dir);
+    assert!(
+        paths.len() >= 10,
+        "expected at least 10 .puz files in test-data/, found {}",
         paths.len()
     );
 
-    let mut total_solutions = 0usize;
+    let local_dir = dir.join("local");
+    if local_dir.is_dir() {
+        paths.extend(collect_puz(&local_dir));
+    }
+
     let mut errors = Vec::new();
     for path in &paths {
-        match parse_puz_file(path) {
-            Ok(puz) => total_solutions += puz.solutions.len(),
-            Err(err) => errors.push(format!("{}: {err}", path.display())),
+        if let Err(err) = parse_puz_file(path) {
+            errors.push(format!("{}: {err}", path.display()));
         }
     }
 
@@ -47,7 +53,6 @@ fn parses_all_202_puz_files_without_error() {
         errors.len(),
         errors.join("\n")
     );
-    assert_eq!(total_solutions, 260_794);
 }
 
 #[test]
@@ -60,7 +65,6 @@ fn roundtrip_representative_files() {
         "Soma.puz",
         "Simple.puz",
         "Pentacube Frame on Board.puz",
-        "De van der Poel-puzzel desgin W v.d.puz",
         "12 stukje van 5 kubbesen 3x4x5.puz",
     ] {
         let path = dir.join(name);

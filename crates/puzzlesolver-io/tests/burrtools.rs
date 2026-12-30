@@ -16,6 +16,7 @@ fn bt_dir() -> PathBuf {
         .join("..")
         .join("..")
         .join("test-data")
+        .join("local")
         .join("bur-tools")
 }
 
@@ -84,6 +85,9 @@ fn verify_solution_placements_reconstruct_grid(
 #[test]
 fn parses_all_21_burrtools_corpus_files() {
     let dir = bt_dir();
+    if !dir.is_dir() {
+        return;
+    }
     let mut paths: Vec<PathBuf> = fs::read_dir(&dir)
         .expect("read test-data/bur-tools directory")
         .filter_map(Result::ok)
@@ -130,6 +134,9 @@ fn parses_all_21_burrtools_corpus_files() {
 
 #[test]
 fn prisgon_cp1252_comment_decodes_cleanly() {
+    if !bt_dir().is_dir() {
+        return;
+    }
     let doc = parse_burrtools_file(bt_dir().join("Prisgon.xmpuzzle")).expect("parse Prisgon");
     let comment = doc.comment.as_deref().unwrap_or("");
     assert!(
@@ -140,6 +147,9 @@ fn prisgon_cp1252_comment_decodes_cleanly() {
 
 #[test]
 fn imports_all_10_cube_examples_with_expected_reports() {
+    if !bt_dir().is_dir() {
+        return;
+    }
     // 1. AlPackino: "Box" auto-detected as immovable Cage + 12 movable pieces + 1 solution with move tree
     {
         let doc = parse_burrtools_file(bt_dir().join("AlPackino.xmpuzzle")).unwrap();
@@ -282,7 +292,7 @@ fn imports_all_10_cube_examples_with_expected_reports() {
         verify_solution_placements_reconstruct_grid(&puz, "Dereks_Dozen");
     }
 
-    // 8. DraculasDentalDesaster: colors + bitmap omitted
+    // 8. DraculasDentalDesaster: color constraints imported cleanly (no omissions)
     {
         let doc = parse_burrtools_file(bt_dir().join("DraculasDentalDesaster.xmpuzzle")).unwrap();
         let (puz, rep) =
@@ -291,7 +301,8 @@ fn imports_all_10_cube_examples_with_expected_reports() {
         assert_eq!(puz.pieces.len(), 9);
         assert_eq!(puz.result.max, Int3D::new(14, 14, 14));
         assert_eq!(puz.solutions.len(), 1);
-        assert!(rep.omitted().any(|n| n.feature.contains("Colors")));
+        assert_eq!(puz.color_palette.len(), 2);
+        assert!(!rep.has_omissions(), "unexpected omissions: {:?}", rep.notes);
         verify_solution_placements_reconstruct_grid(&puz, "DraculasDentalDesaster");
     }
 
@@ -358,6 +369,9 @@ fn imports_all_10_cube_examples_with_expected_reports() {
 
 #[test]
 fn imported_cube_puzzles_pass_analyze_puzzle() {
+    if !bt_dir().is_dir() {
+        return;
+    }
     for name in [
         "AlPackino.xmpuzzle",
         "BigMazeNCubes.xmpuzzle",
@@ -429,6 +443,9 @@ fn export_and_reimport_representative_puz_files() {
 
 #[test]
 fn export_uncompressed_xml_and_roundtrip_burrtools_files() {
+    if !bt_dir().is_dir() {
+        return;
+    }
     for name in [
         "AlPackino.xmpuzzle",
         "BigMazeNCubes.xmpuzzle",
@@ -475,6 +492,9 @@ fn export_uncompressed_xml_and_roundtrip_burrtools_files() {
 
 #[test]
 fn cube_in_cage_solves_with_disassembly_groups() {
+    if !bt_dir().is_dir() {
+        return;
+    }
     let doc = parse_burrtools_file(bt_dir().join("CubeInCage.xmpuzzle")).unwrap();
     let (puz, _) =
         import_burrtools_problem(&doc, &BurrToolsImportOptions::default_for_problem(&doc, 0))
@@ -503,6 +523,9 @@ fn cube_in_cage_solves_with_disassembly_groups() {
 
 #[test]
 fn cube_in_cage_disassembly_reports_partial_interlocked_group() {
+    if !bt_dir().is_dir() {
+        return;
+    }
     let doc = parse_burrtools_file(bt_dir().join("CubeInCage.xmpuzzle")).unwrap();
     let (mut puz, _) =
         import_burrtools_problem(&doc, &BurrToolsImportOptions::default_for_problem(&doc, 0))

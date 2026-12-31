@@ -34,7 +34,12 @@ pub struct RefineOptions {
     pub require_connected: bool,
     pub notchable_only: bool,
     pub no_overhang_only: bool,
+    pub balanced_pieces: bool,
+    pub max_piece_diff: usize,
+    pub piece_fills_dimension: bool,
+    pub equal_per_dimension: bool,
     pub allow_empty: bool,
+    pub min_empty_voxels: usize,
     pub max_empty_voxels: usize,
     /// Maximum number of 1-voxel edits chained via beam search (`1..=3`, default `2`).
     pub max_edits: usize,
@@ -53,7 +58,12 @@ impl Default for RefineOptions {
             require_connected: true,
             notchable_only: false,
             no_overhang_only: false,
+            balanced_pieces: false,
+            max_piece_diff: 1,
+            piece_fills_dimension: false,
+            equal_per_dimension: false,
             allow_empty: true,
+            min_empty_voxels: 0,
             max_empty_voxels: 32,
             max_edits: 2,
             require_strictly_unique: true,
@@ -990,6 +1000,37 @@ pub fn refine_to_unique(
     let edge_grid = edge_shape
         .cloned()
         .unwrap_or_else(|| result_shape.default_edge_grid(false));
+    let puzzle_bounds = if options.piece_fills_dimension || options.equal_per_dimension {
+        let mut owner_mask = vec![0u8; result_shape.data.len()];
+        let mut any = false;
+        if !placement_volumes.is_empty()
+            && placement_volumes
+                .iter()
+                .all(|pv| pv.max == solution.grid.max)
+        {
+            for pv in placement_volumes {
+                for (off, &v) in pv.data.iter().enumerate() {
+                    if v != 0 && active_cage.is_none_or(|cg| cg.data[off] == 0) {
+                        owner_mask[off] = 1;
+                        any = true;
+                    }
+                }
+            }
+        }
+        if !any {
+            for (off, &v) in result_shape.data.iter().enumerate() {
+                if v != 0 && active_cage.is_none_or(|cg| cg.data[off] == 0) {
+                    owner_mask[off] = 1;
+                }
+            }
+        }
+        Some(crate::generator::PuzzleBounds::from_owner_counts(
+            solution.grid.max,
+            &owner_mask,
+        ))
+    } else {
+        None
+    };
     let max_depth = options.max_edits.clamp(1, 3);
     let max_cands = options.max_candidates_per_depth.max(16);
     let beam_width = 5usize;
@@ -1111,12 +1152,81 @@ pub fn refine_to_unique(
                     }
                 }
 
+                // Enforce min_empty_voxels when filling an empty voxel (`old_val == 0 && new_val != 0`).
+                if options.allow_empty
+                    && old_val == 0
+                    && new_val != 0
+                    && cur_empty <= options.min_empty_voxels
+                {
+                    continue;
+                }
                 // 3D-print no-overhang check on modified piece(s) when requested.
                 if options.no_overhang_only {
                     if old_val != 0 && !piece_has_no_overhang(&cand_grid, old_val) {
                         continue;
                     }
                     if new_val != 0 && !piece_has_no_overhang(&cand_grid, new_val) {
+                        continue;
+                    }
+                }
+
+                // Piece-fills-dimension check on modified piece(s) when requested.
+                if let Some(bounds) = puzzle_bounds {
+                    let check_fills = |pid: u8| -> bool {
+                        let voxels: Vec<usize> = cand_grid
+                            .data
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, &v)| (v == pid).then_some(i))
+                            .collect();
+                        crate::generator::fills_dimension_offsets(
+                            cand_grid.max,
+                            bounds,
+                            &voxels,
+                            &[],
+                        )
+                    };
+                    if old_val != 0 && !check_fills(old_val) {
+                        continue;
+                    }
+                    if new_val != 0 && !check_fills(new_val) {
+                        continue;
+                    }
+                    if options.equal_per_dimension && piece_count > 1 {
+                        let dmasks: Vec<u8> = (1..=piece_count as u8)
+                            .map(|pid| {
+                                let vs: Vec<usize> = cand_grid
+                                    .data
+                                    .iter()
+                                    .enumerate()
+                                    .filter_map(|(i, &v)| (v == pid).then_some(i))
+                                    .collect();
+                                crate::generator::bridged_dims_mask(
+                                    cand_grid.max,
+                                    bounds,
+                                    &vs,
+                                    &[],
+                                )
+                            })
+                            .collect();
+                        if !crate::generator::dim_masks_can_be_equal(
+                            &dmasks,
+                            bounds.active_dims_mask(),
+                        ) {
+                            continue;
+                        }
+                    }
+                }
+
+                // Balanced piece block-count check when requested.
+                if options.balanced_pieces && piece_count > 1 {
+                    let mut counts = vec![0usize; piece_count];
+                    for &v in &cand_grid.data {
+                        if v >= 1 && (v as usize) <= piece_count {
+                            counts[(v - 1) as usize] += 1;
+                        }
+                    }
+                    if !crate::generator::counts_are_balanced(&counts, options.max_piece_diff) {
                         continue;
                     }
                 }

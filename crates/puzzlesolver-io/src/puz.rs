@@ -1264,6 +1264,16 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
                             "no_overhang_only" => {
                                 opts.no_overhang_only = parse_u8(line_no, v)? != 0
                             }
+                            "balanced_pieces" => {
+                                opts.balanced_pieces = parse_u8(line_no, v)? != 0
+                            }
+                            "max_piece_diff" => opts.max_piece_diff = parse_usize(line_no, v)?,
+                            "piece_fills_dimension" => {
+                                opts.piece_fills_dimension = parse_u8(line_no, v)? != 0
+                            }
+                            "equal_per_dimension" => {
+                                opts.equal_per_dimension = parse_u8(line_no, v)? != 0
+                            }
                             "max_notchable_combinations" => {
                                 opts.max_notchable_combinations = parse_usize(line_no, v)?
                             }
@@ -1271,6 +1281,7 @@ pub fn parse_puz_str(text: &str) -> Result<Puzzle, ParseError> {
                                 opts.max_non_notchable_voxels = parse_usize(line_no, v)?
                             }
                             "allow_empty" => opts.allow_empty = parse_u8(line_no, v)? != 0,
+                            "min_empty_voxels" => opts.min_empty_voxels = parse_usize(line_no, v)?,
                             "max_empty_voxels" => opts.max_empty_voxels = parse_usize(line_no, v)?,
                             "min_piece_voxels" => opts.min_piece_voxels = parse_usize(line_no, v)?,
                             "min_move_level" => opts.min_move_level = parse_usize(line_no, v)?,
@@ -1852,16 +1863,21 @@ pub fn serialize_puz(puzzle: &Puzzle) -> String {
 
     if let Some(opts) = &puzzle.generator_options {
         out.push_str(&format!(
-            "GENOPTIONS search_mode={},start_from_solution={},require_connected={},disassemble_only={},notchable_only={},no_overhang_only={},max_notchable_combinations={},max_non_notchable_voxels={},allow_empty={},max_empty_voxels={},min_piece_voxels={},min_move_level={},max_saved={},max_sample_attempts={},verify_unique={},verify_unique_min_level={},reject_easier_solutions={},auto_refine_unique={},deduplicate={},diverse_moves_only={},sort_by={},randomized={},seed={}\r\n",
+            "GENOPTIONS search_mode={},start_from_solution={},require_connected={},disassemble_only={},notchable_only={},no_overhang_only={},balanced_pieces={},max_piece_diff={},piece_fills_dimension={},equal_per_dimension={},max_notchable_combinations={},max_non_notchable_voxels={},allow_empty={},min_empty_voxels={},max_empty_voxels={},min_piece_voxels={},min_move_level={},max_saved={},max_sample_attempts={},verify_unique={},verify_unique_min_level={},reject_easier_solutions={},auto_refine_unique={},deduplicate={},diverse_moves_only={},sort_by={},randomized={},seed={}\r\n",
             opts.search_mode.as_str(),
             u8::from(opts.start_from_solution),
             u8::from(opts.require_connected),
             u8::from(opts.disassemble_only),
             u8::from(opts.notchable_only),
             u8::from(opts.no_overhang_only),
+            u8::from(opts.balanced_pieces),
+            opts.max_piece_diff,
+            u8::from(opts.piece_fills_dimension),
+            u8::from(opts.equal_per_dimension),
             opts.max_notchable_combinations,
             opts.max_non_notchable_voxels,
             u8::from(opts.allow_empty),
+            opts.min_empty_voxels,
             opts.max_empty_voxels,
             opts.min_piece_voxels,
             opts.min_move_level,
@@ -2109,9 +2125,14 @@ mod tests {
             disassemble_only: true,
             notchable_only: false,
             no_overhang_only: true,
+            balanced_pieces: true,
+            max_piece_diff: 3,
+            piece_fills_dimension: true,
+            equal_per_dimension: true,
             max_notchable_combinations: 42,
             max_non_notchable_voxels: 18,
             allow_empty: true,
+            min_empty_voxels: 2,
             max_empty_voxels: 5,
             min_piece_voxels: 7,
             min_move_level: 3,
@@ -2126,6 +2147,8 @@ mod tests {
             sort_by: puzzlesolver_core::GeneratorSortBy::HighestTotalMoves,
             randomized: true,
             seed: 0xdead_beef_cafe_babe,
+            use_gpu: true,
+            collapse_mirrors: false,
         };
         let mut stats = GeneratorStats {
             checked: 12345,
@@ -2147,6 +2170,7 @@ mod tests {
             elapsed_ms: 88_123,
             is_sampled: true,
             is_hill_climb: true,
+            using_gpu: false,
         };
         stats.level_counts[11] = 3;
         stats.level_counts[5] = 12;

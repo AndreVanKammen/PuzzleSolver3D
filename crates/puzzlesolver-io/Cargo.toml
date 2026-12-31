@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+gpu = ["puzzlesolver-core/gpu"]
+
 [dependencies]
 puzzlesolver-core = { path = "../puzzlesolver-core" }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }

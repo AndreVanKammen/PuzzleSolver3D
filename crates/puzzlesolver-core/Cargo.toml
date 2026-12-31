@@ -4,4 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
+
 [dependencies]
+wgpu = { version = "30.0.2", optional = true, default-features = false, features = ["vulkan", "metal", "dx12", "wgsl"] }
+pollster = { version = "1.0.3", optional = true }
+bytemuck = { version = "1.25.2", optional = true, features = ["derive"] }

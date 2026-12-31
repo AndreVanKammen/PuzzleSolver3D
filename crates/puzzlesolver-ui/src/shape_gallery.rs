@@ -173,6 +173,47 @@ impl ShapeGalleryState {
             .max(118.0);
         let card_h = 148.0;
 
+        let mut scroll_to_sel = false;
+        if !visible.is_empty() && !ui.ctx().egui_wants_keyboard_input() {
+            let nav_delta: Option<isize> = ui.ctx().input(|i| {
+                if i.key_pressed(egui::Key::ArrowRight) {
+                    Some(1)
+                } else if i.key_pressed(egui::Key::ArrowLeft) {
+                    Some(-1)
+                } else if i.key_pressed(egui::Key::ArrowDown) {
+                    Some(cols as isize)
+                } else if i.key_pressed(egui::Key::ArrowUp) {
+                    Some(-(cols as isize))
+                } else if i.key_pressed(egui::Key::PageDown) {
+                    Some((cols * 3) as isize)
+                } else if i.key_pressed(egui::Key::PageUp) {
+                    Some(-((cols * 3) as isize))
+                } else if i.key_pressed(egui::Key::Home) {
+                    Some(isize::MIN)
+                } else if i.key_pressed(egui::Key::End) {
+                    Some(isize::MAX)
+                } else {
+                    None
+                }
+            });
+            if let Some(delta) = nav_delta {
+                let cur_pos = self.selected_idx.and_then(|sel| {
+                    visible.iter().position(|m| m.preset_index == sel)
+                });
+                let last = visible.len() - 1;
+                let next_pos = match (cur_pos, delta) {
+                    (_, isize::MIN) => 0,
+                    (_, isize::MAX) => last,
+                    (None, d) if d > 0 => 0,
+                    (None, _) => last,
+                    (Some(p), d) => (p as isize + d).clamp(0, last as isize) as usize,
+                };
+                self.selected_idx = Some(visible[next_pos].preset_index);
+                self.use_custom_box = false;
+                scroll_to_sel = true;
+            }
+        }
+
         egui::ScrollArea::vertical()
             .id_salt("shape_gallery_scroll")
             .max_height(max_height)
@@ -302,6 +343,9 @@ impl ShapeGalleryState {
                                 p.grid.max.z,
                                 p.voxel_count
                             ));
+                            if selected && scroll_to_sel {
+                                resp.scroll_to_me(Some(egui::Align::Center));
+                            }
                             if resp.clicked() {
                                 self.selected_idx = Some(m.preset_index);
                                 self.use_custom_box = false;

@@ -1,9 +1,25 @@
 pub mod analysis;
 pub mod generator;
+#[cfg(feature = "gpu")]
+pub mod gpu_gen;
 pub mod shapes;
 pub mod solver;
 pub mod types;
 pub mod uniqueness;
+
+/// Query whether a hardware GPU compute adapter is available for accelerated puzzle generation.
+/// Returns the adapter name (e.g. `"NVIDIA GeForce RTX 4090"`) on native builds with the `gpu`
+/// feature enabled, or `None` otherwise (including `wasm32`).
+pub fn gpu_adapter_name() -> Option<String> {
+    #[cfg(feature = "gpu")]
+    {
+        gpu_gen::gpu_adapter_name()
+    }
+    #[cfg(not(feature = "gpu"))]
+    {
+        None
+    }
+}
 
 pub use analysis::{
     analyze_puzzle, generate_placements_from_pieces, AnalysisError, AnalysisResult, AnalyzedPiece,
@@ -12,7 +28,8 @@ pub use analysis::{
 pub use generator::{
     canonical_move_signature, check_generator_workload, checkpoint_fingerprint,
     coalesce_exact_cover_items, coalesce_first_move_items, extract_pieces_from_solution,
-    first_piece_shift_level, max_variable_empty_voxels, orient_piece_canonical, pack_solution_rank,
+    extract_pieces_from_solution_oriented, first_piece_shift_level, max_variable_empty_voxels,
+    orient_piece_canonical, orient_piece_for_3d_print, pack_solution_rank,
     pack_solution_rank_by, solution_piece_faces, solution_quality_key, solution_quality_key_by,
     solution_rank_u64, solution_rank_u64_by, ExactCoverWorkItem, FirstMoveWorkItem,
     GeneratorCheckpoint, GeneratorCheckpointKind, GeneratorOptions, GeneratorSearchMode,

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use eframe::egui::{self, Color32, RichText, Sense, Stroke, StrokeKind, Vec2};
 use puzzlesolver_core::{
     canonical_move_signature, check_generator_workload, checkpoint_fingerprint, disassembly_level,
-    disassembly_stage_levels, effective_edge_grid, extract_pieces_from_solution,
+    disassembly_stage_levels, effective_edge_grid, extract_pieces_from_solution_oriented,
     generate_placements_from_pieces, max_variable_empty_voxels, solution_difficulty_key,
     solution_piece_faces, solution_rank_u64_by, xyz_from_offset, ConstraintColor,
     DisassemblyLevel, GeneratorCheckpointKind, GeneratorOptions, GeneratorSearchMode,
@@ -64,6 +64,7 @@ use crate::shape_gallery::ShapeGalleryState;
 use crate::preferences::{
     AppPreferences, AppearancePreferences, GeneratingPreferences, SolvingPreferences, ThemeMode,
     ViewPreferences, MAX_EMPTY_VOXELS_LIMIT, MAX_EXPLODED_LIMIT, MAX_GEN_SAVED_LIMIT,
+    MAX_PIECE_DIFF_LIMIT,
     MAX_NON_NOTCHABLE_VOXELS_LIMIT, MAX_NOTCHABLE_LIMIT, MAX_SAMPLE_ATTEMPTS_LIMIT,
     MAX_SHADOW_AMOUNT, MAX_SOLUTION_LIMIT, MAX_THREADS_LIMIT, MAX_VERIFY_MIN_LEVEL_LIMIT,
     MAX_UI_SCALE, MIN_UI_SCALE,
@@ -111,10 +112,20 @@ const INFO_GEN_NOTCHABLE: &str =
     "Restrict generated pieces to saw-cuttable (notchable) shapes with straight transverse cuts along each slot's longest axis. Turn off to allow arbitrary non-notchable shapes (may switch to Sampled mode on large overlaps).";
 const INFO_GEN_NO_OVERHANG: &str =
     "Only generate pieces that can be 3D printed flat on a build plate without overhangs or supports (at least one of the 6 axis-aligned orientations has every voxel supported from below).";
+const INFO_GEN_BALANCED_PIECES: &str =
+    "Require all generated pieces to have a similar number of blocks (within the allowed maximum block difference between the largest and smallest piece).";
+const INFO_GEN_MAX_PIECE_DIFF: &str =
+    "Maximum allowed difference in block count between the largest and smallest piece (0 means every piece must have the exact same number of blocks).";
+const INFO_GEN_PIECE_FILLS_DIM: &str =
+    "Require every generated piece to bridge at least one full dimension (X, Y, or Z) of the puzzle from one side to the opposite side.";
+const INFO_GEN_EQUAL_PER_DIM: &str =
+    "Distribute pieces equally across the puzzle's dimensions (X, Y, and Z) so every dimension gets the same number of bridging pieces (pruned early during generation).";
 const INFO_GEN_MAX_NOTCHABLE: &str =
     "Upper limit on precomputed notchable shapes per placement slot in Exhaustive mode. In Auto, Sampled, or Hill-climb mode, slots above this limit (or above 65,536) automatically switch to low-RAM constructive notchable search.";
 const INFO_GEN_ALLOW_EMPTY: &str =
     "Allow empty internal voids (holes) inside the assembled puzzle. Enables higher-level burrs (e.g. L4–L10 on a 6-piece burr), at the cost of a much larger search space.";
+const INFO_GEN_MIN_EMPTY: &str =
+    "Minimum total empty overlap voxels (holes) required across the assembled puzzle. Raise this to skip low-hole assemblies and speed up searching for high-hole burrs.";
 const INFO_GEN_MAX_EMPTY: &str =
     "Maximum total empty overlap voxels (holes) allowed across the assembled puzzle.";
 const INFO_GEN_DIVERSE_MOVES: &str =
@@ -122,7 +133,7 @@ const INFO_GEN_DIVERSE_MOVES: &str =
 const INFO_GEN_SORT_BY: &str =
     "Choose how generated puzzles are ranked and sorted: by highest first-separation level first (then total moves), or by highest total disassembly moves first (then level). Applies both during generation (top-N retention and Hill-climb) and live to the displayed list.";
 const INFO_GEN_RANDOMIZED: &str =
-    "Traverse the search space in randomized order instead of lexicographic order, helping discover diverse puzzles earlier when stopping early.";
+    "Traverse the search space in randomized order instead of lexicographic order. In Exhaustive mode this also shuffles weighted work shards across threads for smoother, more linear progress and more accurate time-remaining estimates, while helping discover diverse puzzles earlier when stopping early.";
 const INFO_GEN_MIN_LEVEL: &str =
     "Minimum official first-separation level (moves until the puzzle first comes apart — either 1 piece or a multi-piece split like L8.3) required for a generated puzzle to be saved.";
 const INFO_GEN_MAX_SAVED: &str =
@@ -143,6 +154,8 @@ const INFO_GEN_CHECK_UNIQUE_BTN: &str =
     "Run the unrestricted assembly solver and critical-path analysis on the selected generated puzzle to see if its high-level assembly is unique or has easier solutions.";
 const INFO_GEN_MAKE_UNIQUE_BTN: &str =
     "Analyze which voxels are critical to keeping the selected puzzle's high-level disassembly path intact, then search small 1–2 voxel edits on non-critical voxels to eliminate easier assemblies.";
+const INFO_GEN_SHOW_PIECES: &str =
+    "Show all pieces of the currently selected generated puzzle in a synchronized grid of 3D viewports.";
 const INFO_GEN_MAX_THREADS: &str =
     "Maximum worker threads used for native parallel generation (clamped to available CPU cores; 1 = single-threaded).";
 const INFO_GEN_MODE: &str =
@@ -150,6 +163,8 @@ const INFO_GEN_MODE: &str =
 
 const INFO_VIEW_MATERIAL: &str =
     "Surface shading mode for pieces: flat solid colors, distinct wood grain per piece, or a single uniform wood species.";
+const INFO_VIEW_3D_PRINTED: &str =
+    "Render 3D-printed FDM layer lines aligned to each piece's STL print orientation (0% = off, 100% = strong layer lines and diagonal top/bottom toolpaths).";
 const INFO_VIEW_WOOD_TINT: &str =
     "Blend each piece's unique color into its wood texture to make individual pieces easier to distinguish.";
 const INFO_VIEW_EXPLODE: &str =
@@ -410,6 +425,7 @@ pub struct PuzzleSolverApp {
     gen_active_threads: usize,
     last_auto_max_empty: Option<usize>,
     selected_generated: usize,
+    gen_show_pieces: bool,
     gen_seed_from_generated: bool,
     gen_active_seed: Option<VoxelGrid>,
     gen_runner: Option<GeneratorRunner>,
@@ -577,6 +593,7 @@ impl PuzzleSolverApp {
             gen_active_threads: 0,
             last_auto_max_empty: None,
             selected_generated: 0,
+            gen_show_pieces: false,
             gen_seed_from_generated: false,
             gen_active_seed: None,
             gen_runner: None,
@@ -1424,6 +1441,7 @@ impl PuzzleSolverApp {
         self.selected_solution = 0;
         self.selected_generated = 0;
         self.show_pieces_grid = false;
+        self.gen_show_pieces = false;
         if let Some(opts) = &self.puzzle.generator_options {
             self.gen_options = opts.clone();
             self.gen_options.require_connected = true;
@@ -1559,6 +1577,7 @@ impl PuzzleSolverApp {
         self.selected_solution = 0;
         self.selected_generated = 0;
         self.show_pieces_grid = false;
+        self.gen_show_pieces = false;
         self.gen_stats = GeneratorStats::default();
         self.gen_error = None;
         self.pending_gen_warning = None;
@@ -2235,6 +2254,41 @@ impl PuzzleSolverApp {
             self.selected_solution = sol_count - 1;
         }
         if sol_count > 1 {
+            if !self.has_open_modal_dialog() && !ui.ctx().egui_wants_keyboard_input() {
+                let cur = self.selected_solution;
+                let last = sol_count - 1;
+                let nav_delta: Option<isize> = ui.ctx().input(|i| {
+                    if i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::ArrowRight) {
+                        Some(1)
+                    } else if i.key_pressed(egui::Key::ArrowUp)
+                        || i.key_pressed(egui::Key::ArrowLeft)
+                    {
+                        Some(-1)
+                    } else if i.key_pressed(egui::Key::PageDown) {
+                        Some(10)
+                    } else if i.key_pressed(egui::Key::PageUp) {
+                        Some(-10)
+                    } else if i.key_pressed(egui::Key::Home) {
+                        Some(isize::MIN)
+                    } else if i.key_pressed(egui::Key::End) {
+                        Some(isize::MAX)
+                    } else {
+                        None
+                    }
+                });
+                if let Some(delta) = nav_delta {
+                    let next = match delta {
+                        isize::MIN => 0,
+                        isize::MAX => last,
+                        d => (cur as isize + d).clamp(0, last as isize) as usize,
+                    };
+                    if next != self.selected_solution {
+                        self.selected_solution = next;
+                        self.play_progress = 0.0;
+                        self.is_playing = false;
+                    }
+                }
+            }
             let mut idx_1based = self.selected_solution + 1;
             let txt = format!("{idx_1based} / {sol_count}");
             if full_slider(ui, "Solution", Some(&txt), &mut idx_1based, 1..=sol_count, compact)
@@ -2802,6 +2856,7 @@ impl PuzzleSolverApp {
                         ui,
                         "movie_view_key",
                         &mut k.material,
+                        &mut k.printed_amount,
                         &mut k.wood_tint_amount,
                         &mut k.texture_amount,
                         &mut k.opacity,
@@ -4387,7 +4442,22 @@ impl PuzzleSolverApp {
         } else {
             (false, 1.0)
         };
-        let piece_grid = if ((self.mode == AppMode::Solutions && self.show_pieces_grid)
+        let gen_pieces_grid = self.mode == AppMode::Generate
+            && self.gen_show_pieces
+            && self
+                .puzzle
+                .generated_solutions
+                .get(self.selected_generated)
+                .is_some();
+        let piece_grid = if gen_pieces_grid {
+            self.puzzle
+                .generated_solutions
+                .get(self.selected_generated)
+                .map(|sol| {
+                    extract_pieces_from_solution_oriented(sol, self.gen_options.no_overhang_only)
+                })
+                .filter(|ps| !ps.is_empty())
+        } else if ((self.mode == AppMode::Solutions && self.show_pieces_grid)
             || movie_pieces_grid)
             && !self.puzzle.pieces.is_empty()
         {
@@ -4472,7 +4542,9 @@ impl PuzzleSolverApp {
             hover_layer,
             hover_is_erase,
             piece_grid,
-            piece_grid_alpha: if self.mode == AppMode::Solutions && self.show_pieces_grid {
+            piece_grid_alpha: if gen_pieces_grid
+                || (self.mode == AppMode::Solutions && self.show_pieces_grid)
+            {
                 1.0
             } else {
                 piece_grid_alpha
@@ -5074,6 +5146,36 @@ impl PuzzleSolverApp {
         });
     }
 
+    fn has_open_modal_dialog(&self) -> bool {
+        let native_modal = {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.batch_import.open || self.pending_autosave_recovery.is_some()
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                false
+            }
+        };
+        native_modal
+            || self.show_library
+            || self.show_shape_gallery
+            || self.show_info_window
+            || self.show_log_window
+            || self.show_about_window
+            || self.show_resize_window
+            || self.show_preferences
+            || self.show_movie_rebuild
+            || self.movie_note_dialog_idx.is_some()
+            || self.show_movie_export
+            || self.burrtools_import_dialog.is_some()
+            || self.burrtools_export_dialog.is_some()
+            || self.show_share_url_dialog
+            || self.show_open_url_dialog
+            || self.show_pwbp_submit_dialog
+            || self.pending_open_action.is_some()
+    }
+
     fn show_pieces_panel(&mut self, ui: &mut egui::Ui) {
         let is_mobile = ui.ctx().content_rect().width() < MOBILE_BREAKPOINT;
         let editable = true;
@@ -5183,6 +5285,37 @@ impl PuzzleSolverApp {
         let cols = 3usize;
         let cell_h = if is_mobile { 36.0 } else { 26.0 };
         let piece_count = self.puzzle.pieces.len();
+        let mut scroll_to_piece = false;
+        if piece_count > 1
+            && !self.has_open_modal_dialog()
+            && !ui.ctx().egui_wants_keyboard_input()
+        {
+            let cur = self.selected_piece.min(piece_count - 1);
+            let last = piece_count - 1;
+            let next: Option<usize> = ui.ctx().input(|i| {
+                if i.key_pressed(egui::Key::ArrowRight) {
+                    Some((cur + 1).min(last))
+                } else if i.key_pressed(egui::Key::ArrowLeft) {
+                    Some(cur.saturating_sub(1))
+                } else if i.key_pressed(egui::Key::ArrowDown) {
+                    Some((cur + cols).min(last))
+                } else if i.key_pressed(egui::Key::ArrowUp) {
+                    Some(cur.saturating_sub(cols))
+                } else if i.key_pressed(egui::Key::Home) {
+                    Some(0)
+                } else if i.key_pressed(egui::Key::End) {
+                    Some(last)
+                } else {
+                    None
+                }
+            });
+            if let Some(n) = next {
+                if n != self.selected_piece {
+                    self.selected_piece = n;
+                    scroll_to_piece = true;
+                }
+            }
+        }
         egui::ScrollArea::vertical()
             .id_salt("piece_list")
             .max_height(148.0)
@@ -5257,6 +5390,9 @@ impl PuzzleSolverApp {
                                 )
                             };
                             let resp = resp.on_hover_text(tip);
+                            if selected && scroll_to_piece {
+                                resp.scroll_to_me(Some(egui::Align::Center));
+                            }
                             if resp.clicked() {
                                 clicked_piece = Some(i);
                             }
@@ -5683,6 +5819,37 @@ impl PuzzleSolverApp {
             if self.selected_placement >= count {
                 self.selected_placement = count - 1;
             }
+            let mut scroll_to_placement = false;
+            if count > 1
+                && !self.has_open_modal_dialog()
+                && !ui.ctx().egui_wants_keyboard_input()
+            {
+                let cur = self.selected_placement;
+                let last = count - 1;
+                let next: Option<usize> = ui.ctx().input(|i| {
+                    if i.key_pressed(egui::Key::ArrowRight) {
+                        Some((cur + 1).min(last))
+                    } else if i.key_pressed(egui::Key::ArrowLeft) {
+                        Some(cur.saturating_sub(1))
+                    } else if i.key_pressed(egui::Key::ArrowDown) {
+                        Some((cur + cols).min(last))
+                    } else if i.key_pressed(egui::Key::ArrowUp) {
+                        Some(cur.saturating_sub(cols))
+                    } else if i.key_pressed(egui::Key::Home) {
+                        Some(0)
+                    } else if i.key_pressed(egui::Key::End) {
+                        Some(last)
+                    } else {
+                        None
+                    }
+                });
+                if let Some(n) = next {
+                    if n != self.selected_placement {
+                        self.selected_placement = n;
+                        scroll_to_placement = true;
+                    }
+                }
+            }
             egui::ScrollArea::vertical()
                 .id_salt("placement_list")
                 .max_height(148.0)
@@ -5743,6 +5910,9 @@ impl PuzzleSolverApp {
                                     i + 1,
                                     pv.count_nonzero()
                                 ));
+                                if selected && scroll_to_placement {
+                                    resp.scroll_to_me(Some(egui::Align::Center));
+                                }
                                 if resp.clicked() {
                                     clicked_slot = Some(i);
                                 }
@@ -7379,6 +7549,7 @@ impl PuzzleSolverApp {
 
         if let Some(warn) = self.pending_gen_warning.clone() {
             ui.add_space(4.0);
+            let mut action_continue_exhaustive = false;
             let mut action_hill_climb = false;
             let mut action_dismiss = false;
             let pal = UiPalette::from_ui(ui);
@@ -7399,6 +7570,19 @@ impl PuzzleSolverApp {
                     let wb_h = if is_mobile { 34.0 } else { 24.0 };
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+                        if !warn.force_sampled_if_exhaustive
+                            && ui
+                                .add(
+                                    egui::Button::new("Continue (Exhaustive)")
+                                        .min_size(Vec2::new(136.0, wb_h)),
+                                )
+                                .on_hover_text(
+                                    "Dismiss this warning and continue running Exhaustive search",
+                                )
+                                .clicked()
+                        {
+                            action_continue_exhaustive = true;
+                        }
                         if warn.suggest_hill_climb
                             && ui
                                 .add(
@@ -7412,16 +7596,23 @@ impl PuzzleSolverApp {
                         {
                             action_hill_climb = true;
                         }
-                        if ui
-                            .add(egui::Button::new("Dismiss").min_size(Vec2::new(68.0, wb_h)))
-                            .on_hover_text("Hide this notice")
-                            .clicked()
+                        if warn.force_sampled_if_exhaustive
+                            && ui
+                                .add(egui::Button::new("Dismiss").min_size(Vec2::new(68.0, wb_h)))
+                                .on_hover_text("Hide this notice")
+                                .clicked()
                         {
                             action_dismiss = true;
                         }
                     });
                 });
-            if action_hill_climb {
+            if action_continue_exhaustive {
+                self.pending_gen_warning = None;
+                if !running {
+                    self.gen_options.search_mode = GeneratorSearchMode::Exhaustive;
+                    self.start_generation();
+                }
+            } else if action_hill_climb {
                 if let Some(ref mut r) = self.gen_runner {
                     r.stop();
                 }
@@ -7524,6 +7715,9 @@ impl PuzzleSolverApp {
                     let prev_start_from_sol = self.gen_options.start_from_solution;
                     let prev_notchable = self.gen_options.notchable_only;
                     let prev_no_overhang = self.gen_options.no_overhang_only;
+                    let prev_balanced = self.gen_options.balanced_pieces;
+                    let prev_fills_dim = self.gen_options.piece_fills_dimension;
+                    let prev_equal_dim = self.gen_options.equal_per_dimension;
                     let prev_allow_empty = self.gen_options.allow_empty;
                     ui.spacing_mut().item_spacing.y = 4.0;
                     Self::show_search_mode_combo(
@@ -7632,6 +7826,41 @@ impl PuzzleSolverApp {
                     );
                     checkbox_row_info(
                         ui,
+                        &mut self.gen_options.balanced_pieces,
+                        "Balanced pieces",
+                        INFO_GEN_BALANCED_PIECES,
+                        compact,
+                    );
+                    if self.gen_options.balanced_pieces {
+                        Self::show_pref_limit_control(
+                            ui,
+                            "Max block difference",
+                            Some(INFO_GEN_MAX_PIECE_DIFF),
+                            &mut self.gen_options.max_piece_diff,
+                            0..=MAX_PIECE_DIFF_LIMIT,
+                            16,
+                            compact,
+                        );
+                    }
+                    checkbox_row_info(
+                        ui,
+                        &mut self.gen_options.piece_fills_dimension,
+                        "Piece fills dimension",
+                        INFO_GEN_PIECE_FILLS_DIM,
+                        compact,
+                    );
+                    checkbox_row_info(
+                        ui,
+                        &mut self.gen_options.equal_per_dimension,
+                        "Equal on each dimension",
+                        INFO_GEN_EQUAL_PER_DIM,
+                        compact,
+                    );
+                    if self.gen_options.equal_per_dimension && !prev_equal_dim {
+                        self.gen_options.piece_fills_dimension = true;
+                    }
+                    checkbox_row_info(
+                        ui,
                         &mut self.gen_options.allow_empty,
                         "Allow empty voxels (holey)",
                         INFO_GEN_ALLOW_EMPTY,
@@ -7644,6 +7873,30 @@ impl PuzzleSolverApp {
                         if max_var_empty == 0 {
                             ui.weak("0 variable overlap voxels available in current Placements.");
                         } else {
+                            self.gen_options.max_empty_voxels =
+                                self.gen_options.max_empty_voxels.min(max_var_empty);
+                            self.gen_options.min_empty_voxels = self
+                                .gen_options
+                                .min_empty_voxels
+                                .min(self.gen_options.max_empty_voxels);
+                            let prev_min = self.gen_options.min_empty_voxels;
+                            Self::show_pref_limit_control(
+                                ui,
+                                "Min empty voxels",
+                                Some(INFO_GEN_MIN_EMPTY),
+                                &mut self.gen_options.min_empty_voxels,
+                                0..=max_var_empty,
+                                max_var_empty,
+                                compact,
+                            );
+                            if self.gen_options.min_empty_voxels != prev_min
+                                && self.gen_options.min_empty_voxels
+                                    > self.gen_options.max_empty_voxels
+                            {
+                                self.gen_options.max_empty_voxels =
+                                    self.gen_options.min_empty_voxels;
+                            }
+                            let prev_max = self.gen_options.max_empty_voxels;
                             Self::show_pref_limit_control(
                                 ui,
                                 "Max empty voxels",
@@ -7653,6 +7906,13 @@ impl PuzzleSolverApp {
                                 max_var_empty,
                                 compact,
                             );
+                            if self.gen_options.max_empty_voxels != prev_max
+                                && self.gen_options.max_empty_voxels
+                                    < self.gen_options.min_empty_voxels
+                            {
+                                self.gen_options.min_empty_voxels =
+                                    self.gen_options.max_empty_voxels;
+                            }
                         }
                     }
                     checkbox_row_info(
@@ -7662,10 +7922,32 @@ impl PuzzleSolverApp {
                         INFO_GEN_RANDOMIZED,
                         compact,
                     );
+                    if let Some(gpu_name) = puzzlesolver_core::gpu_adapter_name() {
+                        let label = format!("Use GPU acceleration ({gpu_name})");
+                        checkbox_row_info(
+                            ui,
+                            &mut self.gen_options.use_gpu,
+                            &label,
+                            "Offload exact-cover overlap, hole, first-move closure, lock, and canonical symmetry pruning to the GPU via wgpu while CPU threads disassemble surviving candidates in parallel.",
+                            compact,
+                        );
+                    }
+                    if self.gen_options.deduplicate {
+                        checkbox_row_info(
+                            ui,
+                            &mut self.gen_options.collapse_mirrors,
+                            "Collapse mirror twins (2x faster)",
+                            "Include mirror reflections (24x symmetry on 6-piece burrs instead of 12x chiral rotations) to skip mirror-image duplicates during search, cutting GPU & CPU work in half.",
+                            compact,
+                        );
+                    }
                     if self.gen_options.search_mode != prev_mode
                         || self.gen_options.start_from_solution != prev_start_from_sol
                         || self.gen_options.notchable_only != prev_notchable
                         || self.gen_options.no_overhang_only != prev_no_overhang
+                        || self.gen_options.balanced_pieces != prev_balanced
+                        || self.gen_options.piece_fills_dimension != prev_fills_dim
+                        || self.gen_options.equal_per_dimension != prev_equal_dim
                         || self.gen_options.allow_empty != prev_allow_empty
                     {
                         self.pending_gen_warning = None;
@@ -7794,12 +8076,18 @@ impl PuzzleSolverApp {
         ui.add(
             egui::ProgressBar::new(prog)
                 .desired_height(bar_h)
-                .show_percentage()
+                .text(format_progress_pct(self.gen_stats.progress))
                 .animate(running),
         );
         ui.add_space(4.0);
         let thread_suffix = if running && self.gen_active_threads > 0 {
-            format!(" • {}t", self.gen_active_threads)
+            if self.gen_stats.using_gpu {
+                format!(" • GPU + {}t", self.gen_active_threads)
+            } else {
+                format!(" • {}t", self.gen_active_threads)
+            }
+        } else if self.gen_stats.using_gpu {
+            " • GPU".to_string()
         } else {
             String::new()
         };
@@ -8101,7 +8389,12 @@ impl PuzzleSolverApp {
                                 require_connected: true,
                                 notchable_only: self.gen_options.notchable_only,
                                 no_overhang_only: self.gen_options.no_overhang_only,
+                                balanced_pieces: self.gen_options.balanced_pieces,
+                                max_piece_diff: self.gen_options.max_piece_diff,
+                                piece_fills_dimension: self.gen_options.piece_fills_dimension,
+                                equal_per_dimension: self.gen_options.equal_per_dimension,
                                 allow_empty: self.gen_options.allow_empty,
+                                min_empty_voxels: self.gen_options.min_empty_voxels,
                                 max_empty_voxels: self.gen_options.max_empty_voxels,
                                 max_edits: 3,
                                 require_strictly_unique: true,
@@ -8145,6 +8438,55 @@ impl PuzzleSolverApp {
                     });
             }
             ui.add_space(4.0);
+            checkbox_row_info(
+                ui,
+                &mut self.gen_show_pieces,
+                "Show pieces",
+                INFO_GEN_SHOW_PIECES,
+                compact,
+            );
+            ui.add_space(4.0);
+
+            let mut scroll_to_gen = false;
+            if visible_indices.len() > 1
+                && !self.has_open_modal_dialog()
+                && !ui.ctx().egui_wants_keyboard_input()
+            {
+                let nav_delta: Option<isize> = ui.ctx().input(|i| {
+                    if i.key_pressed(egui::Key::ArrowDown) {
+                        Some(1)
+                    } else if i.key_pressed(egui::Key::ArrowUp) {
+                        Some(-1)
+                    } else if i.key_pressed(egui::Key::PageDown) {
+                        Some(10)
+                    } else if i.key_pressed(egui::Key::PageUp) {
+                        Some(-10)
+                    } else if i.key_pressed(egui::Key::Home) {
+                        Some(isize::MIN)
+                    } else if i.key_pressed(egui::Key::End) {
+                        Some(isize::MAX)
+                    } else {
+                        None
+                    }
+                });
+                if let Some(delta) = nav_delta {
+                    let cur_pos = visible_indices
+                        .iter()
+                        .position(|&idx| idx == self.selected_generated)
+                        .unwrap_or(0);
+                    let last = visible_indices.len() - 1;
+                    let next_pos = match delta {
+                        isize::MIN => 0,
+                        isize::MAX => last,
+                        d => (cur_pos as isize + d).clamp(0, last as isize) as usize,
+                    };
+                    let next_idx = visible_indices[next_pos];
+                    if next_idx != self.selected_generated {
+                        self.selected_generated = next_idx;
+                        scroll_to_gen = true;
+                    }
+                }
+            }
 
             let mut select_idx = None;
             let mut play_idx = None;
@@ -8225,6 +8567,9 @@ impl PuzzleSolverApp {
                             dl.first_separation
                         ));
                     }
+                    if selected && scroll_to_gen {
+                        rresp.scroll_to_me(Some(egui::Align::Center));
+                    }
                     if rresp.clicked() {
                         select_idx = Some(i);
                     }
@@ -8256,7 +8601,10 @@ impl PuzzleSolverApp {
             }
             if let Some(i) = play_idx {
                 if let Some(mut sol) = self.puzzle.generated_solutions.get(i).cloned() {
-                    let pieces = extract_pieces_from_solution(&sol);
+                    let pieces = extract_pieces_from_solution_oriented(
+                        &sol,
+                        self.gen_options.no_overhang_only,
+                    );
                     self.push_snapshot(self.capture_snapshot());
                     self.puzzle.pieces = pieces;
                     let default_dist = self.camera.distance;
@@ -8273,7 +8621,10 @@ impl PuzzleSolverApp {
             }
             if let Some(i) = load_idx {
                 if let Some(mut sol) = self.puzzle.generated_solutions.get(i).cloned() {
-                    let pieces = extract_pieces_from_solution(&sol);
+                    let pieces = extract_pieces_from_solution_oriented(
+                        &sol,
+                        self.gen_options.no_overhang_only,
+                    );
                     let count = pieces.len();
                     self.push_snapshot(self.capture_snapshot());
                     self.puzzle.pieces = pieces;
@@ -8301,6 +8652,7 @@ impl PuzzleSolverApp {
         self.gen_stats = GeneratorStats::default();
         self.gen_active_threads = 0;
         self.selected_generated = 0;
+        self.gen_show_pieces = false;
         self.gen_active_seed = None;
         self.gen_error = None;
         self.pending_gen_warning = None;
@@ -8443,6 +8795,41 @@ impl PuzzleSolverApp {
         }
 
         if sol_count > 1 {
+            if !self.has_open_modal_dialog() && !ui.ctx().egui_wants_keyboard_input() {
+                let cur = self.selected_solution;
+                let last = sol_count - 1;
+                let nav_delta: Option<isize> = ui.ctx().input(|i| {
+                    if i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::ArrowRight) {
+                        Some(1)
+                    } else if i.key_pressed(egui::Key::ArrowUp)
+                        || i.key_pressed(egui::Key::ArrowLeft)
+                    {
+                        Some(-1)
+                    } else if i.key_pressed(egui::Key::PageDown) {
+                        Some(10)
+                    } else if i.key_pressed(egui::Key::PageUp) {
+                        Some(-10)
+                    } else if i.key_pressed(egui::Key::Home) {
+                        Some(isize::MIN)
+                    } else if i.key_pressed(egui::Key::End) {
+                        Some(isize::MAX)
+                    } else {
+                        None
+                    }
+                });
+                if let Some(delta) = nav_delta {
+                    let next = match delta {
+                        isize::MIN => 0,
+                        isize::MAX => last,
+                        d => (cur as isize + d).clamp(0, last as isize) as usize,
+                    };
+                    if next != self.selected_solution {
+                        self.selected_solution = next;
+                        self.play_progress = 0.0;
+                        self.is_playing = false;
+                    }
+                }
+            }
             let mut idx_1based = self.selected_solution + 1;
             let txt = format!("{idx_1based} / {sol_count}");
             if full_slider(ui, "Solution", Some(&txt), &mut idx_1based, 1..=sol_count, compact)
@@ -8759,6 +9146,7 @@ impl PuzzleSolverApp {
         ui: &mut egui::Ui,
         id_prefix: &str,
         material: &mut MaterialMode,
+        printed_amount: &mut f32,
         wood_tint_amount: &mut f32,
         texture_amount: &mut f32,
         opacity: &mut f32,
@@ -8814,6 +9202,17 @@ impl PuzzleSolverApp {
                 });
 
                 ui.add_space(6.0);
+                let print_txt = format!("{}%", (*printed_amount * 100.0).round() as i32);
+                full_slider_info(
+                    ui,
+                    "Show 3D printed",
+                    Some(&print_txt),
+                    INFO_VIEW_3D_PRINTED,
+                    printed_amount,
+                    0.0..=1.0,
+                    compact,
+                );
+
                 let show_textured = !material.is_solid() || id_prefix == "movie_view_key";
                 if show_textured {
                     let tex_txt = format!("{}%", (*texture_amount * 100.0).round() as i32);
@@ -8962,6 +9361,7 @@ impl PuzzleSolverApp {
                                 ui,
                                 "right_view",
                                 &mut self.render_options.material,
+                                &mut self.render_options.printed_amount,
                                 &mut self.render_options.wood_tint_amount,
                                 &mut self.render_options.texture_amount,
                                 &mut self.render_options.opacity,
@@ -9056,6 +9456,7 @@ impl PuzzleSolverApp {
             ui,
             "mobile_view",
             &mut self.render_options.material,
+            &mut self.render_options.printed_amount,
             &mut self.render_options.wood_tint_amount,
             &mut self.render_options.texture_amount,
             &mut self.render_options.opacity,
@@ -10402,12 +10803,66 @@ impl PuzzleSolverApp {
                         );
                         checkbox_row_info(
                             ui,
+                            &mut self.prefs_draft.generating.balanced_pieces,
+                            "Balanced pieces",
+                            INFO_GEN_BALANCED_PIECES,
+                            compact,
+                        );
+                        if self.prefs_draft.generating.balanced_pieces {
+                            Self::show_pref_limit_control(
+                                ui,
+                                "Max block difference",
+                                Some(INFO_GEN_MAX_PIECE_DIFF),
+                                &mut self.prefs_draft.generating.max_piece_diff,
+                                0..=MAX_PIECE_DIFF_LIMIT,
+                                16,
+                                compact,
+                            );
+                        }
+                        checkbox_row_info(
+                            ui,
+                            &mut self.prefs_draft.generating.piece_fills_dimension,
+                            "Piece fills dimension",
+                            INFO_GEN_PIECE_FILLS_DIM,
+                            compact,
+                        );
+                        let prev_pref_eq_dim = self.prefs_draft.generating.equal_per_dimension;
+                        checkbox_row_info(
+                            ui,
+                            &mut self.prefs_draft.generating.equal_per_dimension,
+                            "Equal on each dimension",
+                            INFO_GEN_EQUAL_PER_DIM,
+                            compact,
+                        );
+                        if self.prefs_draft.generating.equal_per_dimension && !prev_pref_eq_dim {
+                            self.prefs_draft.generating.piece_fills_dimension = true;
+                        }
+                        checkbox_row_info(
+                            ui,
                             &mut self.prefs_draft.generating.allow_empty,
                             "Allow empty voxels (holey)",
                             INFO_GEN_ALLOW_EMPTY,
                             compact,
                         );
                         if self.prefs_draft.generating.allow_empty {
+                            let prev_min = self.prefs_draft.generating.min_empty_voxels;
+                            Self::show_pref_limit_control(
+                                ui,
+                                "Min empty voxels",
+                                Some(INFO_GEN_MIN_EMPTY),
+                                &mut self.prefs_draft.generating.min_empty_voxels,
+                                0..=MAX_EMPTY_VOXELS_LIMIT,
+                                32,
+                                compact,
+                            );
+                            if self.prefs_draft.generating.min_empty_voxels != prev_min
+                                && self.prefs_draft.generating.min_empty_voxels
+                                    > self.prefs_draft.generating.max_empty_voxels
+                            {
+                                self.prefs_draft.generating.max_empty_voxels =
+                                    self.prefs_draft.generating.min_empty_voxels;
+                            }
+                            let prev_max = self.prefs_draft.generating.max_empty_voxels;
                             Self::show_pref_limit_control(
                                 ui,
                                 "Max empty voxels",
@@ -10417,6 +10872,13 @@ impl PuzzleSolverApp {
                                 32,
                                 compact,
                             );
+                            if self.prefs_draft.generating.max_empty_voxels != prev_max
+                                && self.prefs_draft.generating.max_empty_voxels
+                                    < self.prefs_draft.generating.min_empty_voxels
+                            {
+                                self.prefs_draft.generating.min_empty_voxels =
+                                    self.prefs_draft.generating.max_empty_voxels;
+                            }
                         }
                         checkbox_row_info(
                             ui,
@@ -10598,6 +11060,7 @@ impl PuzzleSolverApp {
                     ui,
                     "prefs_view",
                     &mut self.prefs_draft.view.material,
+                    &mut self.prefs_draft.view.printed_amount,
                     &mut self.prefs_draft.view.wood_tint_amount,
                     &mut self.prefs_draft.view.texture_amount,
                     &mut self.prefs_draft.view.opacity,
@@ -12067,6 +12530,19 @@ fn format_timespan_ms(ms: u64) -> String {
         } else {
             format!("{y}y")
         }
+    }
+}
+
+fn format_progress_pct(progress: i32) -> String {
+    let p = progress.clamp(0, 100_000);
+    if p == 0 {
+        "0%".to_string()
+    } else if p >= 100_000 {
+        "100%".to_string()
+    } else if !(1_000..99_000).contains(&p) {
+        format!("{:.2}%", p as f64 / 1_000.0)
+    } else {
+        format!("{:.1}%", p as f64 / 1_000.0)
     }
 }
 

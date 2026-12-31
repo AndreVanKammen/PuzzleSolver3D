@@ -43,6 +43,8 @@ pub struct VoxelRenderOptions {
     pub wood_tint_amount: f32,
     /// Wood texture visibility from `0.0` (hidden / solid piece colors) to `1.0` (full wood texture).
     pub texture_amount: f32,
+    /// Subtle to bold FDM 3D-printed layer-line visibility: `0.0` (off) to `1.0` (strong).
+    pub printed_amount: f32,
     /// Edge outline intensity: `0.0` (off) to `1.0` (solid opaque edge outlines).
     pub edges_amount: f32,
     /// When `true`, adjacent blocks of each piece are merged into solid pieces with chamfers and edges only on outer boundaries.
@@ -74,6 +76,7 @@ impl Default for VoxelRenderOptions {
             material: MaterialMode::WoodPerPiece, // Mixed Woods
             wood_tint_amount: 0.0,
             texture_amount: 1.0,
+            printed_amount: 0.0,
             edges_amount: 0.0,
             solid_pieces: true,
             shadow_amount: 1.0,
@@ -314,6 +317,7 @@ struct PieceCacheKey {
     is_wood: bool,
     wood_tint_pct: u8,
     texture_pct: u8,
+    printed_pct: u8,
     /// When assembled, include neighboring visible pieces in baked vertex AO for tight contact shadows.
     contact_ao: bool,
     contact_ao_visible: [bool; MAX_PIECES],
@@ -473,9 +477,12 @@ pub struct ThreeDRenderer {
     wood_textures_cpu: Vec<(u32, u32, Vec<[u8; 3]>)>,
     wood_textures: Vec<Texture2DRef>,
     wood_textures_pct: u8,
+    wood_textures_printed_pct: u8,
     wood_atlas: Option<Texture2DRef>,
     wood_atlas_tile_w: f32,
     wood_atlas_slots: usize,
+    print_layer_texture: Texture2DRef,
+    print_layer_pct: u8,
     cache: Option<PieceMeshCache>,
     piece_grid_cache: Vec<Option<PieceMeshCache>>,
     cage_cache: Option<CachedCageMesh>,
@@ -500,12 +507,13 @@ impl ThreeDRenderer {
             .iter()
             .filter_map(|asset| decode_png_to_rgb(asset.png_bytes))
             .collect();
-        let wood_textures = build_wood_textures_from_cpu(&context, &wood_textures_cpu, 100);
+        let wood_textures = build_wood_textures_from_cpu(&context, &wood_textures_cpu, 100, 0);
         let (wood_atlas, wood_atlas_tile_w, wood_atlas_slots) =
-            match build_wood_atlas_from_cpu(&context, &wood_textures_cpu, 100) {
+            match build_wood_atlas_from_cpu(&context, &wood_textures_cpu, 100, 0) {
                 Some((tex, tw, slots)) => (Some(tex), tw, slots),
                 None => (None, 128.0, 1),
             };
+        let print_layer_texture = build_print_layer_texture(&context, 50);
 
         // Viewer-fixed three-point lighting rig:
         // - Warm key light from upper-left-front casting real-time shadow maps.
@@ -542,9 +550,12 @@ impl ThreeDRenderer {
             wood_textures_cpu,
             wood_textures,
             wood_textures_pct: 100,
+            wood_textures_printed_pct: 0,
             wood_atlas,
             wood_atlas_tile_w,
             wood_atlas_slots,
+            print_layer_texture,
+            print_layer_pct: 50,
             cache: None,
             piece_grid_cache: Vec::new(),
             cage_cache: None,
@@ -804,21 +815,41 @@ impl ThreeDRenderer {
         out
     }
 
-    fn ensure_wood_texture_amount(&mut self, pct: u8) {
+    fn ensure_wood_texture_amount(&mut self, pct: u8, printed_pct: u8) {
         let pct = pct.min(100);
-        if pct == self.wood_textures_pct || self.wood_textures_cpu.is_empty() {
+        let printed_pct = printed_pct.min(100);
+        if (pct == self.wood_textures_pct && printed_pct == self.wood_textures_printed_pct)
+            || self.wood_textures_cpu.is_empty()
+        {
             return;
         }
-        self.wood_textures =
-            build_wood_textures_from_cpu(&self.context, &self.wood_textures_cpu, pct);
-        if let Some((tex, tw, slots)) =
-            build_wood_atlas_from_cpu(&self.context, &self.wood_textures_cpu, pct)
-        {
+        self.wood_textures = build_wood_textures_from_cpu(
+            &self.context,
+            &self.wood_textures_cpu,
+            pct,
+            printed_pct,
+        );
+        if let Some((tex, tw, slots)) = build_wood_atlas_from_cpu(
+            &self.context,
+            &self.wood_textures_cpu,
+            pct,
+            printed_pct,
+        ) {
             self.wood_atlas = Some(tex);
             self.wood_atlas_tile_w = tw;
             self.wood_atlas_slots = slots;
         }
         self.wood_textures_pct = pct;
+        self.wood_textures_printed_pct = printed_pct;
+    }
+
+    fn ensure_print_layer_texture(&mut self, printed_pct: u8) {
+        let printed_pct = printed_pct.clamp(1, 100);
+        if printed_pct == self.print_layer_pct {
+            return;
+        }
+        self.print_layer_texture = build_print_layer_texture(&self.context, printed_pct);
+        self.print_layer_pct = printed_pct;
     }
 
     /// Render `pieces` fully opaque into an offscreen texture matching `viewport` and blend that
@@ -957,8 +988,13 @@ impl ThreeDRenderer {
         } else {
             0
         };
+        let printed_pct = (scene.options.printed_amount.clamp(0.0, 1.0) * 100.0).round() as u8;
+        let show_3d_printed = printed_pct > 0;
+        if show_3d_printed {
+            self.ensure_print_layer_texture(printed_pct);
+        }
         if is_wood && texture_pct > 0 {
-            self.ensure_wood_texture_amount(texture_pct);
+            self.ensure_wood_texture_amount(texture_pct, printed_pct);
         }
         let open_pct = (scene.options.open_amount.clamp(0.0, 1.0) * 100.0).round() as u8;
         let chamfer_mm = (scene.options.chamfer_amount.clamp(0.0, 0.25) * 1000.0).round() as u16;
@@ -980,7 +1016,7 @@ impl ThreeDRenderer {
         };
         let mat = CpuMaterial {
             albedo: Srgba::WHITE,
-            roughness: 0.44,
+            roughness: 0.44 - 0.10 * scene.options.printed_amount.clamp(0.0, 1.0),
             metallic: 0.06,
             ..Default::default()
         };
@@ -1042,6 +1078,7 @@ impl ThreeDRenderer {
                 is_wood,
                 wood_tint_pct,
                 texture_pct,
+                printed_pct,
                 contact_ao: false,
                 contact_ao_visible: [true; MAX_PIECES],
                 voxel_colors_data: None,
@@ -1085,10 +1122,12 @@ impl ThreeDRenderer {
                 if global_opacity >= 0.99 {
                     for cp in &cache.pieces {
                         phys.albedo_texture = if texture_pct == 0 {
-                            None
+                            show_3d_printed.then(|| self.print_layer_texture.clone())
                         } else {
                             match grid_opts.material {
-                                MaterialMode::SolidColors | MaterialMode::RestrictionColors => None,
+                                MaterialMode::SolidColors | MaterialMode::RestrictionColors => {
+                                    show_3d_printed.then(|| self.print_layer_texture.clone())
+                                }
                                 MaterialMode::Wood(widx) => self.wood_textures.get(widx).cloned(),
                                 MaterialMode::WoodPerPiece => {
                                     if self.wood_textures.is_empty() {
@@ -1134,10 +1173,12 @@ impl ThreeDRenderer {
                     };
                     for cp in &cache.pieces {
                         tmat.albedo_texture = if texture_pct == 0 {
-                            None
+                            show_3d_printed.then(|| self.print_layer_texture.clone())
                         } else {
                             match grid_opts.material {
-                                MaterialMode::SolidColors | MaterialMode::RestrictionColors => None,
+                                MaterialMode::SolidColors | MaterialMode::RestrictionColors => {
+                                    show_3d_printed.then(|| self.print_layer_texture.clone())
+                                }
                                 MaterialMode::Wood(widx) => self.wood_textures.get(widx).cloned(),
                                 MaterialMode::WoodPerPiece => {
                                     if self.wood_textures.is_empty() {
@@ -1243,8 +1284,13 @@ impl ThreeDRenderer {
         } else {
             0
         };
+        let printed_pct = (scene.options.printed_amount.clamp(0.0, 1.0) * 100.0).round() as u8;
+        let show_3d_printed = printed_pct > 0;
+        if show_3d_printed {
+            self.ensure_print_layer_texture(printed_pct);
+        }
         if is_wood && texture_pct > 0 {
-            self.ensure_wood_texture_amount(texture_pct);
+            self.ensure_wood_texture_amount(texture_pct, printed_pct);
         }
 
         let open_pct = (scene.options.open_amount.clamp(0.0, 1.0) * 100.0).round() as u8;
@@ -1295,6 +1341,7 @@ impl ThreeDRenderer {
             is_wood,
             wood_tint_pct,
             texture_pct,
+            printed_pct,
             contact_ao,
             contact_ao_visible,
             voxel_colors_data: active_voxel_colors.map(|vc| vc.data.clone()),
@@ -1509,7 +1556,7 @@ impl ThreeDRenderer {
         // Pass 1: Opaque chamfered solid pieces with wood-grain UVs, baked AO, and real-time shadows.
         let mat = CpuMaterial {
             albedo: Srgba::WHITE,
-            roughness: 0.44,
+            roughness: 0.44 - 0.10 * scene.options.printed_amount.clamp(0.0, 1.0),
             metallic: 0.06,
             ..Default::default()
         };
@@ -1533,10 +1580,12 @@ impl ThreeDRenderer {
                 continue;
             }
             phys.albedo_texture = if texture_pct == 0 {
-                None
+                show_3d_printed.then(|| self.print_layer_texture.clone())
             } else {
                 match scene.options.material {
-                    MaterialMode::SolidColors | MaterialMode::RestrictionColors => None,
+                    MaterialMode::SolidColors | MaterialMode::RestrictionColors => {
+                        show_3d_printed.then(|| self.print_layer_texture.clone())
+                    }
                     MaterialMode::Wood(idx) => self.wood_textures.get(idx).cloned(),
                     MaterialMode::WoodPerPiece => {
                         if self.wood_textures.is_empty() {
@@ -1718,6 +1767,7 @@ impl ThreeDRenderer {
                 .is_none_or(|tc| tc.key != sort_key);
             if need_resort {
                 let use_atlas = !scene.options.material.is_solid()
+                    && texture_pct > 0
                     && self.wood_atlas.is_some();
                 let num_slots = self.wood_atlas_slots;
                 let tile_w = self.wood_atlas_tile_w;
@@ -1835,8 +1885,8 @@ impl ThreeDRenderer {
                         ..Default::default()
                     },
                 );
-                tmat.albedo_texture = if scene.options.material.is_solid() {
-                    None
+                tmat.albedo_texture = if scene.options.material.is_solid() || texture_pct == 0 {
+                    show_3d_printed.then(|| self.print_layer_texture.clone())
                 } else {
                     self.wood_atlas.clone()
                 };
@@ -2559,18 +2609,85 @@ fn decode_png_to_rgb(png_bytes: &[u8]) -> Option<(u32, u32, Vec<[u8; 3]>)> {
     Some((info.width, info.height, pixels))
 }
 
-fn blend_wood_pixels(pixels: &[[u8; 3]], pct: u8) -> Vec<[u8; 3]> {
-    if pct >= 100 {
+fn print_layer_factor(px: u32, py: u32, w: u32, h: u32, layers: f32, strength: f32) -> f32 {
+    let s = strength.clamp(0.0, 1.0);
+    if s <= 0.001 {
+        return 1.0;
+    }
+    let v = (py as f32 + 0.5) / h.max(1) as f32;
+    let u = (px as f32 + 0.5) / w.max(1) as f32;
+    let layer_f = v * layers;
+    let layer_idx = layer_f.floor() as u32;
+    let frac = layer_f.fract();
+    // Rounded filament bead cross-section: groove crease at seams (0, 1), bright crown at 0.5.
+    let bead = (frac * std::f32::consts::PI).sin().powf(0.55);
+    // Directional highlight on upper slope of each bead.
+    let slope = (0.5 - frac) * (0.14 * s);
+    // Deterministic per-layer FDM extrusion variation.
+    let h1 = layer_idx.wrapping_mul(0x9e37_79b9) ^ (layer_idx >> 16);
+    let jitter = (((h1 & 0xff) as f32 / 255.0) - 0.5) * (0.06 * s);
+    // Faint horizontal shimmer along the extrusion path.
+    let shimmer = ((u * std::f32::consts::TAU * 3.0 + (h1 & 31) as f32).sin()) * (0.015 * s);
+    // Scale groove depth from subtle at low slider values (~0.25) to crisp/bold at 1.0.
+    let groove_depth = 0.34 * s;
+    (1.0 - groove_depth * (1.0 - bead) + slope + jitter + shimmer).clamp(0.58, 1.0)
+}
+
+fn build_print_layer_texture(context: &Context, printed_pct: u8) -> Texture2DRef {
+    const SIZE: u32 = 256;
+    let strength = (printed_pct.min(100) as f32) / 100.0;
+    let mut pixels = Vec::with_capacity((SIZE * SIZE) as usize);
+    for py in 0..SIZE {
+        for px in 0..SIZE {
+            let f = print_layer_factor(px, py, SIZE, SIZE, 16.0, strength);
+            let v = (f * 255.0).round().clamp(0.0, 255.0) as u8;
+            pixels.push([v, v, v]);
+        }
+    }
+    let cpu_tex = CpuTexture {
+        name: "print_layers".to_string(),
+        data: TextureData::RgbU8(pixels),
+        width: SIZE,
+        height: SIZE,
+        min_filter: three_d::Interpolation::Linear,
+        mag_filter: three_d::Interpolation::Linear,
+        mipmap: Some(three_d::Mipmap {
+            max_levels: 4,
+            max_ratio: 4,
+            filter: three_d::Interpolation::Linear,
+        }),
+        wrap_s: three_d::Wrapping::Repeat,
+        wrap_t: three_d::Wrapping::Repeat,
+    };
+    Texture2DRef::from_cpu_texture(context, &cpu_tex)
+}
+
+fn blend_wood_pixels(pixels: &[[u8; 3]], w: u32, h: u32, pct: u8, printed_pct: u8) -> Vec<[u8; 3]> {
+    if pct >= 100 && printed_pct == 0 {
         return pixels.to_vec();
     }
-    let t = pct as f32 / 100.0;
+    let t = (pct.min(100) as f32) / 100.0;
+    let strength = (printed_pct.min(100) as f32) / 100.0;
+    let w_usize = w.max(1) as usize;
     pixels
         .iter()
-        .map(|&[r, g, b]| {
+        .enumerate()
+        .map(|(i, &[r, g, b])| {
+            let mut rf = 255.0 + (r as f32 - 255.0) * t;
+            let mut gf = 255.0 + (g as f32 - 255.0) * t;
+            let mut bf = 255.0 + (b as f32 - 255.0) * t;
+            if printed_pct > 0 {
+                let px = (i % w_usize) as u32;
+                let py = (i / w_usize) as u32;
+                let f = print_layer_factor(px, py, w, h, 32.0, strength);
+                rf *= f;
+                gf *= f;
+                bf *= f;
+            }
             [
-                (255.0 + (r as f32 - 255.0) * t).round() as u8,
-                (255.0 + (g as f32 - 255.0) * t).round() as u8,
-                (255.0 + (b as f32 - 255.0) * t).round() as u8,
+                rf.round().clamp(0.0, 255.0) as u8,
+                gf.round().clamp(0.0, 255.0) as u8,
+                bf.round().clamp(0.0, 255.0) as u8,
             ]
         })
         .collect()
@@ -2580,13 +2697,14 @@ fn build_wood_textures_from_cpu(
     context: &Context,
     decoded: &[(u32, u32, Vec<[u8; 3]>)],
     pct: u8,
+    printed_pct: u8,
 ) -> Vec<Texture2DRef> {
     decoded
         .iter()
         .map(|(w, h, pixels)| {
             let cpu_tex = CpuTexture {
                 name: String::new(),
-                data: TextureData::RgbU8(blend_wood_pixels(pixels, pct)),
+                data: TextureData::RgbU8(blend_wood_pixels(pixels, *w, *h, pct, printed_pct)),
                 width: *w,
                 height: *h,
                 min_filter: three_d::Interpolation::Linear,
@@ -2610,6 +2728,7 @@ fn build_wood_atlas_from_cpu(
     context: &Context,
     decoded: &[(u32, u32, Vec<[u8; 3]>)],
     pct: u8,
+    printed_pct: u8,
 ) -> Option<(Texture2DRef, f32, usize)> {
     let (tile_w, tile_h) = (decoded.first()?.0, decoded.first()?.1);
     if tile_w == 0 || tile_h == 0 || decoded.iter().any(|(w, h, _)| *w != tile_w || *h != tile_h) {
@@ -2619,7 +2738,7 @@ fn build_wood_atlas_from_cpu(
     let atlas_w = tile_w * num_slots as u32;
     let mut atlas_pixels = vec![[255u8, 255, 255]; (atlas_w * tile_h) as usize];
     for (slot, (_, _, raw_pixels)) in decoded.iter().enumerate() {
-        let pixels = blend_wood_pixels(raw_pixels, pct);
+        let pixels = blend_wood_pixels(raw_pixels, tile_w, tile_h, pct, printed_pct);
         let x_off = slot as u32 * tile_w;
         for y in 0..tile_h {
             let src_start = (y * tile_w) as usize;
@@ -2717,6 +2836,104 @@ fn build_sorted_single_piece_mesh(
         ..Default::default()
     };
     Mesh::new(context, &cpu)
+}
+
+/// Determine the optimal 3D-print build axis `(print_axis, up_sign)` in world space for a single
+/// piece, matching `orient_grid_flat_for_printing` (STL export):
+/// 1. Minimizes overhanging voxels (0 whenever any overhang-free build-plate orientation exists).
+/// 2. Minimizes print height along `print_axis`.
+/// 3. Maximizes bottom-layer contact voxels on the build plate.
+fn best_print_axis_for_voxels(
+    voxels: &[(i16, i16, i16)],
+    bmin: [i16; 3],
+    bmax: [i16; 3],
+) -> (usize, f32) {
+    if voxels.is_empty() {
+        return (1, 1.0);
+    }
+    let dx = (bmax[0] - bmin[0] + 1) as usize;
+    let dy = (bmax[1] - bmin[1] + 1) as usize;
+    let dz = (bmax[2] - bmin[2] + 1) as usize;
+    let stride_y = dx;
+    let stride_z = dx * dy;
+    let mut occ = vec![false; dx * dy * dz];
+    for &(x, y, z) in voxels {
+        let ox = (x - bmin[0]) as usize;
+        let oy = (y - bmin[1]) as usize;
+        let oz = (z - bmin[2]) as usize;
+        occ[oz * stride_z + oy * stride_y + ox] = true;
+    }
+
+    // Evaluate all 6 build-plate downward directions in grid space; check grid +Y (world -Y, resting
+    // flat on the table) first so ties naturally prefer upright pieces.
+    const DIRS: [(usize, i16); 6] = [
+        (1, 1),
+        (1, -1),
+        (2, 1),
+        (2, -1),
+        (0, 1),
+        (0, -1),
+    ];
+    let dims = [dx as i32, dy as i32, dz as i32];
+    let mut best_key = (i32::MAX, i32::MAX, i32::MIN);
+    let mut best_dir = (1usize, 1i16);
+
+    for (axis, down_sign) in DIRS {
+        let bed_coord = if down_sign > 0 {
+            bmax[axis]
+        } else {
+            bmin[axis]
+        };
+        let mut overhangs = 0i32;
+        let mut bottom_contact = 0i32;
+        for &(x, y, z) in voxels {
+            let c = [x, y, z];
+            if c[axis] == bed_coord {
+                bottom_contact += 1;
+            } else {
+                let mut below = c;
+                below[axis] += down_sign;
+                let ox = (below[0] - bmin[0]) as usize;
+                let oy = (below[1] - bmin[1]) as usize;
+                let oz = (below[2] - bmin[2]) as usize;
+                if !occ[oz * stride_z + oy * stride_y + ox] {
+                    overhangs += 1;
+                }
+            }
+        }
+        let key = (overhangs, dims[axis], -bottom_contact);
+        if key < best_key {
+            best_key = key;
+            best_dir = (axis, down_sign);
+        }
+    }
+
+    // Convert grid down_sign into world up_sign (grid X -> +X, grid Y -> -Y, grid Z -> -Z).
+    let (axis, grid_down) = best_dir;
+    let world_up_sign = if axis == 0 {
+        -(grid_down as f32)
+    } else {
+        grid_down as f32
+    };
+    (axis, world_up_sign)
+}
+
+/// Compute UV coordinates for FDM 3D-printed layer lines aligned to a piece's STL print axis:
+/// - Side walls (`face_axis != print_axis`): layer lines stacked along `print_axis` (~16 layers/voxel).
+/// - Top/bottom faces (`face_axis == print_axis`): 45° diagonal rectilinear infill toolpath lines.
+fn print_uv(local_pos: Vec3, face_axis: usize, print_axis: usize, up_sign: f32) -> TdVec2 {
+    let c = [local_pos.x, local_pos.y, local_pos.z];
+    if face_axis == print_axis {
+        const INV_SQRT2: f32 = 0.707_106_77;
+        let a = (face_axis + 1) % 3;
+        let b = (face_axis + 2) % 3;
+        let u = (c[a] + c[b]) * INV_SQRT2 * 0.65;
+        let v = (c[a] - c[b]) * INV_SQRT2 * 0.65;
+        vec2(u, v)
+    } else {
+        let horiz_axis = 3 - face_axis - print_axis;
+        vec2(c[horiz_axis], c[print_axis] * up_sign)
+    }
 }
 
 /// Compute UV coordinates aligned with `grain_axis` (our wood textures have grain running along `V`).
@@ -2943,6 +3160,7 @@ fn build_all_piece_meshes(
         0.0
     };
 
+    let use_print_uv = options.printed_amount > 0.005 && (!is_wood || tex_amount < 0.005);
     for idx in 0..MAX_PIECES {
         let voxels = &piece_voxels[idx];
         if voxels.is_empty() {
@@ -2960,6 +3178,12 @@ fn build_all_piece_meshes(
             1
         } else {
             2
+        };
+
+        let (print_axis, print_up_sign) = if use_print_uv {
+            best_print_axis_for_voxels(voxels, bbox_min[idx], bbox_max[idx])
+        } else {
+            (1, 1.0)
         };
 
         // Piece-local origin for seamless continuous wood-grain UVs across the piece.
@@ -3108,7 +3332,11 @@ fn build_all_piece_meshes(
                         for (p, a) in tris {
                             positions.push(p);
                             normals.push(n);
-                            uvs.push(grain_uv(p - origin_wp, face_axis, grain_axis));
+                            uvs.push(if use_print_uv {
+                                print_uv(p - origin_wp, face_axis, print_axis, print_up_sign)
+                            } else {
+                                grain_uv(p - origin_wp, face_axis, grain_axis)
+                            });
                             colors.push(scale_rgb_ao(ao_base_rgb, a));
                         }
                     };

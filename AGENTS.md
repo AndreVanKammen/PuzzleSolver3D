@@ -6,7 +6,8 @@ Rust workspace (native + `wasm32-unknown-unknown`) ported from a legacy Delphi 5
 - `crates/puzzlesolver-core/src/types.rs` — `Int3D`, `VoxelGrid`, `do_rot`, `Puzzle`, `PuzzleSolution`, `SavedCameraPose`, placements helpers
 - `crates/puzzlesolver-core/src/analysis.rs` — `RotationOffsets`, piece analysis, symmetry rules, `generate_placements_from_pieces`
 - `crates/puzzlesolver-core/src/solver.rs` — `IncrementalSolver` (bitboard assembly), `Disassembler` / `DisassemblyWorker` (BFS), `SolutionCollector`
-- `crates/puzzlesolver-core/src/generator.rs` — `IncrementalGenerator`, first-move closure decomposition, canonical-min pruning
+- `crates/puzzlesolver-core/src/generator.rs` — `IncrementalGenerator`, first-move closure decomposition, canonical-min pruning, zero-RAM `VoxelExhaustive`
+- `crates/puzzlesolver-core/src/gpu_gen.rs` — Optional (`feature = "gpu"`) `wgpu` compute backend (General + Holey First-Move Closure WGSL shaders, 12×/24× symmetry)
 - `crates/puzzlesolver-io/src/` — `.puz` (Windows-1252), BurrTools `.xmpuzzle`, woodworking cut sheets, binary STL, and glTF 2.0 `.glb`
 - `crates/puzzlesolver-io/tests/` — Corpus parser test (`parse_corpus.rs`) & golden/benchmark tests (`golden.rs`)
 - `crates/puzzlesolver-ui/src/app.rs` — Adaptive desktop/mobile UI (`Result`, `Placements`, `Generate`, `Pieces`, `Solutions`, `Movie`, `Maker`), undo/redo stack, desktop `.puz_auto` autosave
@@ -42,6 +43,7 @@ Rust workspace (native + `wasm32-unknown-unknown`) ported from a legacy Delphi 5
 - Unit tests: `cargo test -p puzzlesolver-core`
 - Golden tests (release): `cargo test -p puzzlesolver-io --test golden --release`
 - Ignored Cutler benchmarks: `cargo test -p puzzlesolver-io --test golden --release -- --ignored <test_name> --nocapture`
+- GPU Cutler parity benchmark: `cargo test -p puzzlesolver-io --features gpu --test golden --release -- --ignored cutler_holey_notchable_gpu_exact_parity --nocapture`
 - Lint: `cargo clippy --workspace --all-targets`
 - Native UI check/run: `cargo check -p puzzlesolver-ui` / `cargo run --release -p puzzlesolver-ui`
 - Wasm32 check: `cargo check -p puzzlesolver-ui --target wasm32-unknown-unknown`

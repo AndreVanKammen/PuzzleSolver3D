@@ -10,6 +10,7 @@ pub const MAX_SOLUTION_LIMIT: usize = 10_000;
 pub const MAX_GEN_SAVED_LIMIT: usize = 10_000;
 pub const MAX_SAMPLE_ATTEMPTS_LIMIT: u64 = 10_000_000_000;
 pub const MAX_EMPTY_VOXELS_LIMIT: usize = 10_000;
+pub const MAX_PIECE_DIFF_LIMIT: usize = 256;
 pub const MAX_NOTCHABLE_LIMIT: usize = 10_000_000;
 pub const MAX_NON_NOTCHABLE_VOXELS_LIMIT: usize = 256;
 pub const MAX_VERIFY_MIN_LEVEL_LIMIT: usize = 500;
@@ -117,8 +118,13 @@ pub struct GeneratingPreferences {
     pub disassemble_only: bool,
     pub notchable_only: bool,
     pub no_overhang_only: bool,
+    pub balanced_pieces: bool,
+    pub max_piece_diff: usize,
+    pub piece_fills_dimension: bool,
+    pub equal_per_dimension: bool,
     pub max_notchable_combinations: usize,
     pub allow_empty: bool,
+    pub min_empty_voxels: usize,
     pub max_empty_voxels: usize,
     pub min_move_level: usize,
     pub max_saved: usize,
@@ -132,6 +138,8 @@ pub struct GeneratingPreferences {
     pub max_threads: usize,
     pub randomized: bool,
     pub seed: u64,
+    pub use_gpu: bool,
+    pub collapse_mirrors: bool,
 }
 
 impl Default for GeneratingPreferences {
@@ -148,8 +156,13 @@ impl GeneratingPreferences {
             disassemble_only: opts.disassemble_only,
             notchable_only: opts.notchable_only,
             no_overhang_only: opts.no_overhang_only,
+            balanced_pieces: opts.balanced_pieces,
+            max_piece_diff: opts.max_piece_diff,
+            piece_fills_dimension: opts.piece_fills_dimension,
+            equal_per_dimension: opts.equal_per_dimension,
             max_notchable_combinations: opts.max_notchable_combinations,
             allow_empty: opts.allow_empty,
+            min_empty_voxels: opts.min_empty_voxels,
             max_empty_voxels: opts.max_empty_voxels,
             min_move_level: opts.min_move_level,
             max_saved: opts.max_saved,
@@ -163,6 +176,8 @@ impl GeneratingPreferences {
             max_threads: DEFAULT_MAX_THREADS,
             randomized: opts.randomized,
             seed: opts.seed,
+            use_gpu: opts.use_gpu,
+            collapse_mirrors: opts.collapse_mirrors,
         }
     }
 
@@ -173,12 +188,17 @@ impl GeneratingPreferences {
         opts.disassemble_only = self.disassemble_only;
         opts.notchable_only = self.notchable_only;
         opts.no_overhang_only = self.no_overhang_only;
+        opts.balanced_pieces = self.balanced_pieces;
+        opts.max_piece_diff = self.max_piece_diff.min(MAX_PIECE_DIFF_LIMIT);
+        opts.piece_fills_dimension = self.piece_fills_dimension;
+        opts.equal_per_dimension = self.equal_per_dimension;
         opts.max_notchable_combinations = self
             .max_notchable_combinations
             .clamp(1, MAX_NOTCHABLE_LIMIT);
         opts.max_non_notchable_voxels = MAX_NON_NOTCHABLE_VOXELS_LIMIT;
         opts.allow_empty = self.allow_empty;
         opts.max_empty_voxels = self.max_empty_voxels.min(MAX_EMPTY_VOXELS_LIMIT);
+        opts.min_empty_voxels = self.min_empty_voxels.min(opts.max_empty_voxels);
         opts.min_move_level = self.min_move_level.clamp(1, 10);
         opts.max_saved = self.max_saved.clamp(1, MAX_GEN_SAVED_LIMIT);
         opts.max_sample_attempts = self
@@ -195,12 +215,15 @@ impl GeneratingPreferences {
         opts.sort_by = self.sort_by;
         opts.randomized = self.randomized;
         opts.seed = self.seed;
+        opts.use_gpu = self.use_gpu;
+        opts.collapse_mirrors = self.collapse_mirrors;
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewPreferences {
     pub material: MaterialMode,
+    pub printed_amount: f32,
     pub wood_tint_amount: f32,
     pub texture_amount: f32,
     pub edges_amount: f32,
@@ -222,6 +245,7 @@ impl ViewPreferences {
     pub fn from_render_options(opts: &VoxelRenderOptions) -> Self {
         Self {
             material: opts.material,
+            printed_amount: opts.printed_amount,
             wood_tint_amount: opts.wood_tint_amount,
             texture_amount: opts.texture_amount,
             edges_amount: opts.edges_amount,
@@ -236,6 +260,7 @@ impl ViewPreferences {
 
     pub fn apply_to(&self, opts: &mut VoxelRenderOptions) {
         opts.material = self.material;
+        opts.printed_amount = self.printed_amount.clamp(0.0, 1.0);
         opts.wood_tint_amount = self.wood_tint_amount.clamp(0.0, 1.0);
         opts.texture_amount = self.texture_amount.clamp(0.0, 1.0);
         opts.edges_amount = self.edges_amount.clamp(0.0, 1.0);
@@ -277,6 +302,12 @@ impl AppPreferences {
             .clamp(1, MAX_NOTCHABLE_LIMIT);
         self.generating.max_empty_voxels =
             self.generating.max_empty_voxels.min(MAX_EMPTY_VOXELS_LIMIT);
+        self.generating.min_empty_voxels = self
+            .generating
+            .min_empty_voxels
+            .min(self.generating.max_empty_voxels);
+        self.generating.max_piece_diff =
+            self.generating.max_piece_diff.min(MAX_PIECE_DIFF_LIMIT);
         self.generating.min_move_level = self.generating.min_move_level.clamp(1, 10);
         self.generating.max_saved = self.generating.max_saved.clamp(1, MAX_GEN_SAVED_LIMIT);
         self.generating.max_sample_attempts = self
@@ -295,6 +326,7 @@ impl AppPreferences {
             }
         }
         self.view.wood_tint_amount = sanitize_f32(self.view.wood_tint_amount, 0.0, 0.0, 1.0);
+        self.view.printed_amount = sanitize_f32(self.view.printed_amount, 0.0, 0.0, 1.0);
         self.view.texture_amount = sanitize_f32(self.view.texture_amount, 1.0, 0.0, 1.0);
         self.view.edges_amount = sanitize_f32(self.view.edges_amount, 0.0, 0.0, 1.0);
         self.view.open_amount = sanitize_f32(self.view.open_amount, 0.03, 0.0, 1.0);
@@ -370,10 +402,30 @@ impl AppPreferences {
             self.generating.no_overhang_only
         ));
         out.push_str(&format!(
+            "balanced_pieces = {}\n",
+            self.generating.balanced_pieces
+        ));
+        out.push_str(&format!(
+            "max_piece_diff = {}\n",
+            self.generating.max_piece_diff
+        ));
+        out.push_str(&format!(
+            "piece_fills_dimension = {}\n",
+            self.generating.piece_fills_dimension
+        ));
+        out.push_str(&format!(
+            "equal_per_dimension = {}\n",
+            self.generating.equal_per_dimension
+        ));
+        out.push_str(&format!(
             "max_notchable_combinations = {}\n",
             self.generating.max_notchable_combinations
         ));
         out.push_str(&format!("allow_empty = {}\n", self.generating.allow_empty));
+        out.push_str(&format!(
+            "min_empty_voxels = {}\n",
+            self.generating.min_empty_voxels
+        ));
         out.push_str(&format!(
             "max_empty_voxels = {}\n",
             self.generating.max_empty_voxels
@@ -414,11 +466,20 @@ impl AppPreferences {
         out.push_str(&format!("max_threads = {}\n", self.generating.max_threads));
         out.push_str(&format!("randomized = {}\n", self.generating.randomized));
         out.push_str(&format!("seed = {}\n", self.generating.seed));
+        out.push_str(&format!("use_gpu = {}\n", self.generating.use_gpu));
+        out.push_str(&format!(
+            "collapse_mirrors = {}\n",
+            self.generating.collapse_mirrors
+        ));
 
         out.push_str("\n[view]\n");
         out.push_str(&format!(
             "material = {}\n",
             format_material(self.view.material)
+        ));
+        out.push_str(&format!(
+            "printed_amount = {:.4}\n",
+            self.view.printed_amount
         ));
         out.push_str(&format!(
             "wood_tint_amount = {:.4}\n",
@@ -551,6 +612,26 @@ impl AppPreferences {
                             prefs.generating.no_overhang_only = b;
                         }
                     }
+                    "balanced_pieces" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.generating.balanced_pieces = b;
+                        }
+                    }
+                    "max_piece_diff" => {
+                        if let Ok(n) = val.parse::<usize>() {
+                            prefs.generating.max_piece_diff = n;
+                        }
+                    }
+                    "piece_fills_dimension" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.generating.piece_fills_dimension = b;
+                        }
+                    }
+                    "equal_per_dimension" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.generating.equal_per_dimension = b;
+                        }
+                    }
                     "max_notchable_combinations" => {
                         if let Ok(n) = val.parse::<usize>() {
                             prefs.generating.max_notchable_combinations = n;
@@ -559,6 +640,11 @@ impl AppPreferences {
                     "allow_empty" => {
                         if let Some(b) = parse_bool(val) {
                             prefs.generating.allow_empty = b;
+                        }
+                    }
+                    "min_empty_voxels" => {
+                        if let Ok(n) = val.parse::<usize>() {
+                            prefs.generating.min_empty_voxels = n;
                         }
                     }
                     "max_empty_voxels" => {
@@ -626,12 +712,32 @@ impl AppPreferences {
                             prefs.generating.seed = n;
                         }
                     }
+                    "use_gpu" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.generating.use_gpu = b;
+                        }
+                    }
+                    "collapse_mirrors" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.generating.collapse_mirrors = b;
+                        }
+                    }
                     _ => {}
                 },
                 "view" => match key {
                     "material" => {
                         if let Some(m) = parse_material(val) {
                             prefs.view.material = m;
+                        }
+                    }
+                    "printed_amount" => {
+                        if let Ok(f) = val.parse::<f32>() {
+                            prefs.view.printed_amount = f;
+                        }
+                    }
+                    "show_3d_printed" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.view.printed_amount = if b { 0.5 } else { 0.0 };
                         }
                     }
                     "wood_tint_amount" => {
@@ -1090,8 +1196,13 @@ mod tests {
         prefs.generating.search_mode = GeneratorSearchMode::HillClimb;
         prefs.generating.notchable_only = false;
         prefs.generating.no_overhang_only = true;
+        prefs.generating.balanced_pieces = true;
+        prefs.generating.max_piece_diff = 3;
+        prefs.generating.piece_fills_dimension = true;
+        prefs.generating.equal_per_dimension = true;
         prefs.generating.max_notchable_combinations = 500_000;
         prefs.generating.allow_empty = true;
+        prefs.generating.min_empty_voxels = 4;
         prefs.generating.max_empty_voxels = 128;
         prefs.generating.min_move_level = 4;
         prefs.generating.max_saved = 250;
@@ -1107,6 +1218,7 @@ mod tests {
         prefs.generating.seed = 777_12345;
 
         prefs.view.material = MaterialMode::Wood(2);
+        prefs.view.printed_amount = 0.65;
         prefs.view.wood_tint_amount = 0.35;
         prefs.view.edges_amount = 0.72;
         prefs.view.solid_pieces = false;

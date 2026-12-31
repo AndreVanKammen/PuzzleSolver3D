@@ -548,6 +548,104 @@ fn cutler_holey_notchable_6_piece_burr() {
     }
 }
 
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore]
+fn cutler_holey_notchable_gpu_exact_parity() {
+    use puzzlesolver_core::{GeneratorOptions, IncrementalGenerator, StepStatus};
+
+    let mut puzzle = parse_puz_file(test_data_path("dnorty.puz")).expect("parse dnorty.puz");
+    puzzle.placement_volumes = puzzle.generate_placements_from_solution(0, true);
+
+    let expected = [(1usize, 3_056u64), (2, 17_925), (3, 76_661), (4, 253_797)];
+    for (max_empty, target_unique) in expected {
+        let opts = GeneratorOptions {
+            require_connected: true,
+            disassemble_only: true,
+            notchable_only: true,
+            allow_empty: true,
+            max_empty_voxels: max_empty,
+            min_piece_voxels: 1,
+            min_move_level: 1,
+            max_saved: 20,
+            deduplicate: true,
+            randomized: false,
+            seed: 1,
+            use_gpu: true,
+            ..Default::default()
+        };
+        let t0 = std::time::Instant::now();
+        let gen = IncrementalGenerator::new(&puzzle, opts).expect("init holey notchable gen");
+        assert!(gen.supports_gpu_exact_cover());
+        assert!(gen.has_gpu_holey_orbits());
+        let gpu = gen.create_gpu_exact_cover_engine().expect("create GPU engine");
+        let items = gen.initial_gpu_holey_orbit_work_items();
+        let mut worker = gen.clone_fresh_worker();
+        let mut tasks = Vec::new();
+        let mut total_tasks = 0usize;
+        let mut total_survivors = 0usize;
+        let mut total_checked = 0u64;
+        let mut total_unique = 0u64;
+        let mut best_level = 0usize;
+        let mut best_moves = 0usize;
+        let mut gpu_ms = 0u128;
+        for it in &items {
+            if !worker.reset_to_exact_cover_item(it) {
+                continue;
+            }
+            loop {
+                tasks.clear();
+                let status = worker.collect_gpu_exact_cover_tasks(2_048, &mut tasks);
+                if !tasks.is_empty() {
+                    total_tasks += tasks.len();
+                    let tg = std::time::Instant::now();
+                    let batch = gpu.evaluate_batch(&tasks).expect("GPU evaluate_batch");
+                    gpu_ms += tg.elapsed().as_millis();
+                    total_survivors += batch.survivors.len();
+                    worker.apply_gpu_batch_counts(
+                        batch.checked,
+                        batch.duplicates_skipped,
+                        batch.pruned_locked,
+                    );
+                    for ch in &batch.survivors {
+                        worker.evaluate_gpu_survivor(ch);
+                    }
+                }
+                if status == StepStatus::Finished {
+                    break;
+                }
+            }
+            total_checked += worker.stats.checked;
+            total_unique += worker.stats.unique_disassemblable;
+            if worker.stats.best_level > best_level
+                || (worker.stats.best_level == best_level && worker.stats.best_moves > best_moves)
+            {
+                best_level = worker.stats.best_level;
+                best_moves = worker.stats.best_moves;
+            }
+        }
+        let elapsed_ms = t0.elapsed().as_millis();
+        eprintln!(
+            "GPU-ORBIT [{}] max_empty={}: unique={} (target={}), checked={}, survivors={}, tasks={}, total={}ms (gpu={}ms), best=L{} ({}m)",
+            gpu.adapter_name(),
+            max_empty,
+            total_unique,
+            target_unique,
+            total_checked,
+            total_survivors,
+            total_tasks,
+            elapsed_ms,
+            gpu_ms,
+            best_level,
+            best_moves,
+        );
+        assert_eq!(
+            total_unique, target_unique,
+            "GPU Holey First-Move exact-cover must match Bill Cutler count for max_empty={max_empty}"
+        );
+    }
+}
+
 #[test]
 #[ignore]
 fn cutler_holey_notchable_full_parallel() {

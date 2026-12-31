@@ -24,6 +24,7 @@ rfd = "0.18.0"
 png = "0.18.1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+puzzlesolver-core = { path = "../puzzlesolver-core", features = ["gpu"] }
 glutin = "0.32.3"
 ureq = "3"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png"] }

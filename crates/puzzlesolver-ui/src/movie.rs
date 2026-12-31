@@ -132,6 +132,7 @@ pub struct ViewportKey {
     pub chamfer_amount: f32,
     pub show_inside_amount: f32,
     pub solid_pieces: bool,
+    pub printed_amount: f32,
     pub material: MaterialMode,
 }
 
@@ -151,6 +152,7 @@ impl ViewportKey {
             chamfer_amount: opts.chamfer_amount,
             show_inside_amount: opts.show_inside_amount,
             solid_pieces: opts.solid_pieces,
+            printed_amount: opts.printed_amount,
             material: opts.material,
         }
     }
@@ -930,6 +932,7 @@ impl MovieTimeline {
                 chamfer_amount: (k.chamfer_milli as f32 / 1000.0).clamp(0.0, 0.16),
                 show_inside_amount: (k.show_inside_milli as f32 / 1000.0).clamp(0.0, 1.0),
                 solid_pieces: k.solid_pieces,
+                printed_amount: 0.0,
                 material: tag_to_mat(k.material_tag),
             })
             .collect();
@@ -1719,6 +1722,7 @@ impl MovieTimeline {
             o.chamfer_amount = k.chamfer_amount;
             o.show_inside_amount = k.show_inside_amount;
             o.solid_pieces = k.solid_pieces;
+            o.printed_amount = k.printed_amount;
             o.material = k.material;
         };
         if time <= self.viewport_keys[0].time {
@@ -1745,6 +1749,8 @@ impl MovieTimeline {
                 out.chamfer_amount = a.chamfer_amount + (b.chamfer_amount - a.chamfer_amount) * u;
                 out.show_inside_amount =
                     a.show_inside_amount + (b.show_inside_amount - a.show_inside_amount) * u;
+                out.printed_amount =
+                    a.printed_amount + (b.printed_amount - a.printed_amount) * u;
                 if u >= 0.5 {
                     out.solid_pieces = b.solid_pieces;
                     out.material = b.material;

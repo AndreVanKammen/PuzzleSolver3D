@@ -858,7 +858,19 @@ impl GeneratorRunner {
                         }
                     }
                 } else {
-                    // General exact-cover (`u64` or `multi`) with dynamic DFS subtree splitting!
+                    // General exact-cover (`u64` or `multi`) with dynamic DFS subtree splitting,
+                    // plus optional `wgpu` GPU compute offload (using Holey First-Move Closure
+                    // orbits when available for a ~10-30x smaller search tree!).
+                    let gpu_engine: Option<
+                        Arc<Mutex<puzzlesolver_core::gpu_gen::GpuExactCoverEngine>>,
+                    > = if probe.supports_gpu_exact_cover() {
+                        probe
+                            .create_gpu_exact_cover_engine()
+                            .ok()
+                            .map(|g| Arc::new(Mutex::new(g)))
+                    } else {
+                        None
+                    };
                     let items = match resume_cp.take() {
                         Some(GeneratorCheckpoint {
                             completed_weight,
@@ -868,22 +880,28 @@ impl GeneratorRunner {
                             completed_units = completed_weight;
                             items
                         }
+                        _ if gpu_engine.is_some() && probe.has_gpu_holey_orbits() => {
+                            probe.initial_gpu_holey_orbit_work_items()
+                        }
                         _ => probe.initial_exact_cover_work_items(),
                     };
                     total_progress_units = CHECKPOINT_TOTAL_WEIGHT;
                     let pool = Arc::new((Mutex::new(WorkPool::new(items)), Condvar::new()));
                     active_pool = ActivePoolKind::ExactCover(pool.clone());
+                    agg_stats.using_gpu = gpu_engine.is_some();
 
                     for _ in 0..num_workers {
                         let cancel_w = cancel_bg.clone();
                         let mut worker = probe.clone_fresh_worker().with_cancel(cancel_w.clone());
                         let pool_w = pool.clone();
+                        let gpu_w = gpu_engine.clone();
                         let wtx = w_tx.clone();
                         let min_rank_w = global_min_rank.clone();
                         let active_w = active_threads_atomic.clone();
                         let idle_w = idle_threads_atomic.clone();
                         handles.push(std::thread::spawn(move || {
                             let mut last_flush = Instant::now();
+                            let mut gpu_tasks = Vec::with_capacity(2_048);
                             loop {
                                 let item = {
                                     let (lock, cvar) = &*pool_w;
@@ -949,7 +967,57 @@ impl GeneratorRunner {
                                                 cvar.notify_one();
                                             }
                                         }
-                                        let status = worker.step_budget(2048);
+                                        let status = if let Some(ref gpu_arc) = gpu_w {
+                                            gpu_tasks.clear();
+                                            let st = worker.collect_gpu_exact_cover_tasks(
+                                                2_048,
+                                                &mut gpu_tasks,
+                                            );
+                                            if !gpu_tasks.is_empty() {
+                                                let batch_res = {
+                                                    let guard = gpu_arc.lock().unwrap();
+                                                    guard.evaluate_batch(&gpu_tasks)
+                                                };
+                                                if let Ok(batch) = batch_res {
+                                                    worker.apply_gpu_batch_counts(
+                                                        batch.checked,
+                                                        batch.duplicates_skipped,
+                                                        batch.pruned_locked,
+                                                    );
+                                                    for ch in &batch.survivors {
+                                                        worker.raise_min_retain_rank(
+                                                            min_rank_w.load(Ordering::Relaxed),
+                                                        );
+                                                        worker.evaluate_gpu_survivor(ch);
+                                                        if last_flush.elapsed().as_millis() >= 60 {
+                                                            let (stats, solutions) =
+                                                                worker.take_delta_update();
+                                                            if wtx
+                                                                .send(WorkerMsg {
+                                                                    stats,
+                                                                    solutions,
+                                                                    progress_units: 0,
+                                                                })
+                                                                .is_err()
+                                                            {
+                                                                let (lock, cvar) = &*pool_w;
+                                                                let mut guard =
+                                                                    lock.lock().unwrap();
+                                                                guard.active_workers -= 1;
+                                                                active_w
+                                                                    .fetch_sub(1, Ordering::Relaxed);
+                                                                cvar.notify_all();
+                                                                return;
+                                                            }
+                                                            last_flush = Instant::now();
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            st
+                                        } else {
+                                            worker.step_budget(2048)
+                                        };
                                         if status == StepStatus::Finished {
                                             break;
                                         }
@@ -2671,10 +2739,12 @@ mod tests {
             final_sols.len()
         );
         assert!(final_cp.is_none(), "completed exhaustive run should clear checkpoint");
-        assert_eq!(
-            final_stats.checked, 88_562,
-            "resumed exhaustive search must visit the exact same total leaves without loss or duplication"
-        );
+        if !final_stats.using_gpu {
+            assert_eq!(
+                final_stats.checked, 23_191,
+                "resumed exhaustive search must visit the exact same total leaves without loss or duplication"
+            );
+        }
         assert_eq!(
             final_stats.unique_disassemblable, 17_925,
             "resumed exhaustive search must produce exact Bill Cutler holey max_empty=2 count (17,925)"

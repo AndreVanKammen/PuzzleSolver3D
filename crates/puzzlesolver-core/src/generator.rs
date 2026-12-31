@@ -155,6 +155,18 @@ impl GeneratorSortBy {
 }
 
 /// Options controlling burr puzzle generation from `Puzzle.placement_volumes`.
+/// Configuration for `IncrementalGenerator`.
+///
+/// **Engine Parity Contract:** When adding a new constraint or search option to `GeneratorOptions`,
+/// ensure it is wired into ALL applicable layers so every engine stays consistent and optimized:
+/// 1. `GeneratorOptions::default()` & `checkpoint_fingerprint()`
+/// 2. `puz.rs` (`GENOPTIONS`) & `preferences.rs` (`GeneratingPreferences`)
+/// 3. Solid `FirstMove` (`prepare_first_move_slices` / `step_budget_first_move`)
+/// 4. CPU `ExactCover` (`step_budget_u64` / `step_budget_multi` / `reset_to_exact_cover_item`)
+/// 5. GPU `ExactCover` (`gpu_gen.rs` `GpuParams` + WGSL + `collect_gpu_exact_cover_tasks` + `initial_gpu_holey_orbit_work_items`)
+/// 6. Zero-RAM `VoxelExhaustive` (`VoxelExhaustiveTables` + `voxel_try_advance_frame` + `evaluate_voxel_leaf`)
+/// 7. `HillClimb` & `Constructive` (`step_budget_hill_climb` / `step_budget_constructive`)
+/// 8. `uniqueness.rs` (`RefineOptions`) if it is a piece-geometry constraint.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GeneratorOptions {
     /// Search strategy (`Auto`, `Exhaustive`, `Sampled`, or `HillClimb`).
@@ -172,6 +184,19 @@ pub struct GeneratorOptions {
     /// Restrict generated pieces to 3D-printable shapes with no overhangs (at least one of the 6
     /// axis-aligned orientations has every voxel supported from below down to the build plate).
     pub no_overhang_only: bool,
+    /// Require all generated pieces to have similar block counts (differing by at most
+    /// `max_piece_diff` blocks between the largest and smallest piece).
+    pub balanced_pieces: bool,
+    /// Maximum allowed difference in block count between the largest and smallest piece when
+    /// `balanced_pieces` is enabled (`0` = all pieces have the exact same number of blocks).
+    pub max_piece_diff: usize,
+    /// Require every generated piece to bridge at least one full dimension (`X`, `Y`, or `Z`)
+    /// of the puzzle's bounding box.
+    pub piece_fills_dimension: bool,
+    /// Distribute pieces equally across the puzzle's bridgeable dimensions (`X`, `Y`, `Z`),
+    /// so every dimension receives the same number of pieces (within 1 if piece count is not
+    /// divisible by the number of dimensions).
+    pub equal_per_dimension: bool,
     /// Maximum number of notchable slice combinations allowed per placement slot when
     /// `notchable_only` is enabled.
     pub max_notchable_combinations: usize,
@@ -180,6 +205,8 @@ pub struct GeneratorOptions {
     pub max_non_notchable_voxels: usize,
     /// Allow empty (holey) voxels inside overlapping/non-required placement regions.
     pub allow_empty: bool,
+    /// Minimum number of empty voxels required inside the placement union when `allow_empty` is on.
+    pub min_empty_voxels: usize,
     /// Maximum number of empty voxels allowed inside the placement union when `allow_empty` is on.
     pub max_empty_voxels: usize,
     /// Minimum number of voxels required in each generated piece.
@@ -212,6 +239,11 @@ pub struct GeneratorOptions {
     pub randomized: bool,
     /// Deterministic PRNG seed used when `randomized` is `true`.
     pub seed: u64,
+    /// Use hardware GPU compute acceleration (`wgpu`) when available on native builds.
+    pub use_gpu: bool,
+    /// Include mirror reflections (24× symmetry on 6-piece burrs instead of 12× chiral rotations)
+    /// for an extra ~2× speedup when mirror-twin puzzles should be treated as duplicates.
+    pub collapse_mirrors: bool,
 }
 
 impl Default for GeneratorOptions {
@@ -223,9 +255,14 @@ impl Default for GeneratorOptions {
             disassemble_only: true,
             notchable_only: true,
             no_overhang_only: false,
+            balanced_pieces: false,
+            max_piece_diff: 1,
+            piece_fills_dimension: false,
+            equal_per_dimension: false,
             max_notchable_combinations: DEFAULT_MAX_NOTCHABLE_COMBINATIONS,
             max_non_notchable_voxels: DEFAULT_MAX_NON_NOTCHABLE_VOXELS,
             allow_empty: false,
+            min_empty_voxels: 0,
             max_empty_voxels: 0,
             min_piece_voxels: 1,
             min_move_level: 1,
@@ -240,6 +277,8 @@ impl Default for GeneratorOptions {
             sort_by: GeneratorSortBy::HighestLevel,
             randomized: false,
             seed: 0x2026_1221_b001,
+            use_gpu: true,
+            collapse_mirrors: false,
         }
     }
 }
@@ -276,6 +315,8 @@ pub struct GeneratorStats {
     pub is_sampled: bool,
     /// True when the generator used guided hill-climbing search.
     pub is_hill_climb: bool,
+    /// True when hardware GPU compute acceleration (`wgpu`) is active for this run.
+    pub using_gpu: bool,
 }
 
 impl Default for GeneratorStats {
@@ -300,6 +341,7 @@ impl Default for GeneratorStats {
             elapsed_ms: 0,
             is_sampled: false,
             is_hill_climb: false,
+            using_gpu: false,
         }
     }
 }
@@ -430,9 +472,21 @@ pub fn check_generator_workload(
     }
 
     let slot_count = active.len();
+    let total_ov = owner_count.iter().filter(|&&c| c >= 2).count();
     if max_rem > EXHAUSTIVE_NON_NOTCHABLE_MAX_REM {
+        let can_voxel_exhaustive = total_ov <= MAX_VOX_BITS && slot_count <= MAX_VOX_SLOTS;
+        if can_voxel_exhaustive {
+            return Some(GeneratorWorkloadWarning {
+                title: format!("Large non-notchable overlap (P{max_rem_slot}: {max_rem} voxels)"),
+                explanation: format!(
+                    "Placement P{max_rem_slot} has {max_rem} removable overlap voxels with 'Notchable only' off — up to 2^{max_rem} shapes per piece. Exhaustive mode will use the zero-RAM voxel-by-voxel compute engine (with incremental lock, connectivity, and constraint pruning), which can take a long time on loosely constrained spaces — stop anytime or switch to Hill-climb."
+                ),
+                suggest_hill_climb: true,
+                force_sampled_if_exhaustive: false,
+            });
+        }
         let mode_note = format!(
-            "Exhaustive enumeration cannot fit in memory, so generation started in low-RAM Sampled mode (up to {} attempts).",
+            "Exhaustive enumeration cannot fit in memory (>64 overlap voxels or >16 slots), so generation started in low-RAM Sampled mode (up to {} attempts).",
             options.max_sample_attempts
         );
         return Some(GeneratorWorkloadWarning {
@@ -516,9 +570,68 @@ pub fn orient_piece_canonical(piece: &VoxelGrid) -> VoxelGrid {
     best_grid.unwrap_or(trimmed)
 }
 
+/// Orient a trimmed piece for 3D printing using a proper 3D rotation (`rot ∈ 0..24`, never mirrored),
+/// preserving voxel colors.
+///
+/// In PuzzleSolver's 3D view and Z-up STL export, larger grid `y` is lower (`y == max.y - 1` rests
+/// flat on the build plate, and `(x, y + 1, z)` directly supports `(x, y, z)`). This chooses the
+/// orientation minimizing:
+/// 1. Overhanging voxels (`0` whenever any overhang-free orientation exists).
+/// 2. Vertical print height (`max.y`).
+/// 3. Negative bottom-layer contact voxels (`y == max.y - 1`) for maximum bed adhesion.
+/// 4. Horizontal alignment preferring `max.x >= max.z` (longest footprint along X), then grid bytes.
+pub fn orient_piece_for_3d_print(piece: &VoxelGrid) -> VoxelGrid {
+    let mut trimmed = piece.clone();
+    if !trimmed.trim() {
+        return trimmed;
+    }
+
+    let mut best_grid: Option<VoxelGrid> = None;
+    let mut best_key: (usize, i16, isize, u8) = (usize::MAX, i16::MAX, isize::MAX, u8::MAX);
+
+    for rot in 0..24u8 {
+        let cand = trimmed.rotated(rot);
+        let mx = cand.max.x;
+        let my = cand.max.y;
+        let mz = cand.max.z;
+        let mut overhangs = 0usize;
+        let mut bottom_contact = 0isize;
+        for z in 0..mz {
+            for y in 0..my {
+                for x in 0..mx {
+                    if cand.get(x, y, z) != 0 {
+                        if y + 1 == my {
+                            bottom_contact += 1;
+                        } else if cand.get(x, y + 1, z) == 0 {
+                            overhangs += 1;
+                        }
+                    }
+                }
+            }
+        }
+        let x_shorter_than_z = u8::from(mx < mz);
+        let key = (overhangs, my, -bottom_contact, x_shorter_than_z);
+        let better = match &best_grid {
+            None => true,
+            Some(bg) => key < best_key || (key == best_key && cand.data < bg.data),
+        };
+        if better {
+            best_key = key;
+            best_grid = Some(cand);
+        }
+    }
+
+    best_grid.unwrap_or(trimmed)
+}
+
 /// Extract trimmed individual piece grids (`1..=max_pid`) from any solved/generated `PuzzleSolution`,
-/// oriented canonically (`max.x >= max.y >= max.z` with the most empty voxels facing front `z = 0`).
-pub fn extract_pieces_from_solution(sol: &PuzzleSolution) -> Vec<VoxelGrid> {
+/// oriented either for 3D printing (`print_orientation = true`, flat on `y = max.y - 1` with zero
+/// overhangs whenever possible) or canonically (`print_orientation = false`, `max.x >= max.y >= max.z`
+/// with the most empty voxels facing front `z = 0`).
+pub fn extract_pieces_from_solution_oriented(
+    sol: &PuzzleSolution,
+    print_orientation: bool,
+) -> Vec<VoxelGrid> {
     let max = sol.grid.max;
     let mut max_pid = 0u8;
     for &v in &sol.grid.data {
@@ -538,10 +651,20 @@ pub fn extract_pieces_from_solution(sol: &PuzzleSolution) -> Vec<VoxelGrid> {
             }
         }
         if any {
-            pieces.push(orient_piece_canonical(&g));
+            if print_orientation {
+                pieces.push(orient_piece_for_3d_print(&g));
+            } else {
+                pieces.push(orient_piece_canonical(&g));
+            }
         }
     }
     pieces
+}
+
+/// Extract trimmed individual piece grids (`1..=max_pid`) from any solved/generated `PuzzleSolution`,
+/// oriented canonically (`max.x >= max.y >= max.z` with the most empty voxels facing front `z = 0`).
+pub fn extract_pieces_from_solution(sol: &PuzzleSolution) -> Vec<VoxelGrid> {
+    extract_pieces_from_solution_oriented(sol, false)
 }
 
 /// Total exposed voxel surface face count across all pieces in a solved grid.
@@ -665,17 +788,21 @@ pub fn first_piece_shift_level(sol: &PuzzleSolution) -> usize {
 }
 
 #[derive(Clone, Debug)]
-struct SlotPattern {
+pub(crate) struct SlotPattern {
     /// Bitset over `0..ov_count` of overlap voxels claimed by this piece pattern.
-    bits: Vec<u64>,
+    pub(crate) bits: Vec<u64>,
     /// Single-word mirror of `bits[0]` for zero-indirection fast path when `ov_count <= 64`.
-    bit0: u64,
+    pub(crate) bit0: u64,
     /// Precomputed popcount of `bits`.
-    bit_count: usize,
+    pub(crate) bit_count: usize,
     /// Precomputed exposed voxel face count for this piece shape (O(1) cleanliness ranking).
-    face_count: u32,
+    pub(crate) face_count: u32,
+    /// 3-bit mask of puzzle dimensions (`bit0=X, bit1=Y, bit2=Z`) bridged by this piece pattern.
+    pub(crate) dim_mask: u8,
+    /// Overlap bitmask shifted by +1 along each positive axis `[+X, +Y, +Z]` for O(1) lock pruning.
+    pub(crate) shifted_bit0: [u64; 3],
     /// Precomputed `RotationOffsets` for zero-allocation disassembly checks (swapped in/out).
-    ro: Option<RotationOffsets>,
+    pub(crate) ro: Option<RotationOffsets>,
 }
 
 /// Total progress weight scale for exhaustive work-stealing & checkpointing (`1_000_000_000` = 100%).
@@ -812,16 +939,77 @@ pub fn checkpoint_fingerprint(puzzle: &Puzzle, options: &GeneratorOptions) -> u6
         u8::from(options.disassemble_only),
         u8::from(options.notchable_only),
         u8::from(options.no_overhang_only),
+        u8::from(options.balanced_pieces),
+        u8::from(options.piece_fills_dimension),
+        u8::from(options.equal_per_dimension),
         u8::from(options.allow_empty),
         u8::from(options.deduplicate),
         u8::from(options.randomized),
+        u8::from(options.collapse_mirrors),
     ]);
+    mix(&(options.max_piece_diff as u64).to_le_bytes());
     mix(&(options.max_notchable_combinations as u64).to_le_bytes());
     mix(&(options.max_non_notchable_voxels as u64).to_le_bytes());
+    mix(&(options.min_empty_voxels as u64).to_le_bytes());
     mix(&(options.max_empty_voxels as u64).to_le_bytes());
     mix(&(options.min_piece_voxels as u64).to_le_bytes());
     mix(&options.seed.to_le_bytes());
     h
+}
+
+/// Distribute `CHECKPOINT_TOTAL_WEIGHT` across `weights_out` proportionally to `ests`,
+/// guaranteeing every item receives weight `>= 1` (when `weights_out.len() <= CHECKPOINT_TOTAL_WEIGHT`)
+/// and the sum equals `CHECKPOINT_TOTAL_WEIGHT` exactly.
+fn assign_proportional_weights(weights_out: &mut [u64], ests: &[f64]) {
+    let n = weights_out.len();
+    if n == 0 {
+        return;
+    }
+    let total_est: f64 = ests
+        .iter()
+        .copied()
+        .filter(|x| x.is_finite() && *x > 0.0)
+        .sum();
+    if total_est <= 0.0 || (n as u64) >= CHECKPOINT_TOTAL_WEIGHT {
+        let base = CHECKPOINT_TOTAL_WEIGHT / n as u64;
+        let rem = CHECKPOINT_TOTAL_WEIGHT % n as u64;
+        for (i, w) in weights_out.iter_mut().enumerate() {
+            *w = base + u64::from((i as u64) < rem);
+        }
+        return;
+    }
+    let distributable = (CHECKPOINT_TOTAL_WEIGHT - n as u64) as f64;
+    let mut assigned = 0u64;
+    let mut heaviest_idx = 0usize;
+    let mut heaviest_est = -1.0f64;
+    for (i, (&est, w)) in ests.iter().zip(weights_out.iter_mut()).enumerate() {
+        let e = if est.is_finite() && est > 0.0 {
+            est
+        } else {
+            0.0
+        };
+        if e > heaviest_est {
+            heaviest_est = e;
+            heaviest_idx = i;
+        }
+        let share = ((e / total_est) * distributable).floor() as u64;
+        let val = 1 + share;
+        *w = val;
+        assigned += val;
+    }
+    if assigned < CHECKPOINT_TOTAL_WEIGHT {
+        weights_out[heaviest_idx] += CHECKPOINT_TOTAL_WEIGHT - assigned;
+    } else if assigned > CHECKPOINT_TOTAL_WEIGHT {
+        let mut excess = assigned - CHECKPOINT_TOTAL_WEIGHT;
+        for w in weights_out.iter_mut() {
+            if excess == 0 {
+                break;
+            }
+            let take = (*w).saturating_sub(1).min(excess);
+            *w -= take;
+            excess -= take;
+        }
+    }
 }
 
 /// Merge adjacent exact-cover work items with identical `(prefix, slot_idx)` to keep saved
@@ -874,6 +1062,147 @@ pub fn coalesce_first_move_items(mut items: Vec<FirstMoveWorkItem>) -> Vec<First
     out
 }
 
+const MAX_LOCK_SLOTS: usize = 12;
+
+/// Precomputed bitmask tables for O(1) incremental first-move lock pruning across the 3 axes
+/// `[+X, +Y, +Z]` (negative axes are exact graph transposes with identical strong connectivity).
+#[derive(Clone)]
+pub(crate) struct FastLockTable {
+    pub(crate) slot_count: usize,
+    pub(crate) all_slots: u16,
+    /// `fixed_blocks[ax][si]` = bitmask of slots `sj` blocking `si` via fixed->fixed adjacency.
+    pub(crate) fixed_blocks: [[u16; MAX_LOCK_SLOTS]; 3],
+    /// `ov_to_fixed_block[ax][sj]` = overlap bits `b` where `b + e_ax` is a fixed voxel of `sj`.
+    pub(crate) ov_to_fixed_block: [[u64; MAX_LOCK_SLOTS]; 3],
+    /// `fixed_to_ov_block[ax][si]` = overlap bits `b` where `b - e_ax` is a fixed voxel of `si`.
+    pub(crate) fixed_to_ov_block: [[u64; MAX_LOCK_SLOTS]; 3],
+}
+
+impl FastLockTable {
+    #[inline]
+    fn apply_placed(
+        &self,
+        adj: &mut [[u16; MAX_LOCK_SLOTS]; 3],
+        si: usize,
+        pat: &SlotPattern,
+        placed_mask: u64,
+        slot_patterns: &[Vec<SlotPattern>],
+        chosen: &[usize],
+    ) {
+        let p_bit = pat.bit0;
+        let si_bit = 1u16 << si;
+        for ax in 0..3 {
+            let p_shift = pat.shifted_bit0[ax];
+            for sj in 0..self.slot_count {
+                if sj == si {
+                    continue;
+                }
+                if (p_bit & self.ov_to_fixed_block[ax][sj]) != 0 {
+                    adj[ax][si] |= 1u16 << sj;
+                }
+                if (p_bit & self.fixed_to_ov_block[ax][sj]) != 0 {
+                    adj[ax][sj] |= si_bit;
+                }
+            }
+            let mut pm = placed_mask;
+            while pm != 0 {
+                let sj = pm.trailing_zeros() as usize;
+                pm &= pm - 1;
+                if sj == si {
+                    continue;
+                }
+                let q_pat = &slot_patterns[sj][chosen[sj]];
+                if (p_shift & q_pat.bit0) != 0 {
+                    adj[ax][si] |= 1u16 << sj;
+                }
+                if (q_pat.shifted_bit0[ax] & p_bit) != 0 {
+                    adj[ax][sj] |= si_bit;
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn is_all_locked(&self, adj: &[[u16; MAX_LOCK_SLOTS]; 3]) -> bool {
+        let n = self.slot_count;
+        let all = self.all_slots;
+        for ax in 0..3 {
+            if !is_dir_strongly_connected(&adj[ax], n, all) {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[inline]
+    fn is_full_assignment_locked(
+        &self,
+        slot_patterns: &[Vec<SlotPattern>],
+        chosen: &[usize],
+    ) -> bool {
+        let n = self.slot_count;
+        let all = self.all_slots;
+        for ax in 0..3 {
+            let mut adj = self.fixed_blocks[ax];
+            for si in 0..n {
+                let p_pat = &slot_patterns[si][chosen[si]];
+                let p_bit = p_pat.bit0;
+                let p_shift = p_pat.shifted_bit0[ax];
+                let si_bit = 1u16 << si;
+                for sj in 0..n {
+                    if sj == si {
+                        continue;
+                    }
+                    if (p_bit & self.ov_to_fixed_block[ax][sj]) != 0 {
+                        adj[si] |= 1u16 << sj;
+                    }
+                    if (p_bit & self.fixed_to_ov_block[ax][sj]) != 0 {
+                        adj[sj] |= si_bit;
+                    }
+                    if (p_shift & slot_patterns[sj][chosen[sj]].bit0) != 0 {
+                        adj[si] |= 1u16 << sj;
+                    }
+                }
+            }
+            if !is_dir_strongly_connected(&adj, n, all) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+#[inline]
+fn is_dir_strongly_connected(adj: &[u16], n: usize, all_slots: u16) -> bool {
+    for si in 0..n {
+        if (adj[si] & !(1u16 << si)) == 0 {
+            return false;
+        }
+    }
+    for si in 0..n {
+        let mut reach = 1u16 << si;
+        let mut frontier = reach;
+        while frontier != 0 {
+            let mut next = 0u16;
+            let mut f = frontier;
+            while f != 0 {
+                let u = f.trailing_zeros() as usize;
+                next |= adj[u];
+                f &= f - 1;
+            }
+            frontier = next & !reach;
+            reach |= frontier;
+            if reach == all_slots {
+                break;
+            }
+        }
+        if reach != all_slots {
+            return false;
+        }
+    }
+    true
+}
+
 struct ExactCoverFrame {
     depth: usize,
     slot_idx: usize,
@@ -883,8 +1212,84 @@ struct ExactCoverFrame {
     slot_cands: Vec<Vec<usize>>,
     /// Bitmask of slots already assigned before this frame (plus `slot_idx`).
     assigned_slots_mask: u64,
+    /// Min and max piece voxel counts among ancestor slots placed before this frame.
+    placed_min: usize,
+    placed_max: usize,
+    /// Per-subset counts of ancestor placed pieces whose `dim_mask` is a subset of `s` (for early Hall pruning).
+    dim_only_counts: [u8; 8],
+    /// Per-subset counts of ancestor placed pieces whose `dim_mask` intersects `s`.
+    dim_touch_counts: [u8; 8],
+    /// Permanent blocking adjacency graphs along `[+X, +Y, +Z]` from fixed voxels + ancestor placements.
+    lock_adj: [[u16; MAX_LOCK_SLOTS]; 3],
     /// Pattern index placed at this depth (to undo on backtrack).
     placed: Option<usize>,
+}
+
+/// Axis-aligned bounding box of the puzzle's active placement union (excluding immovable cage).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PuzzleBounds {
+    pub min_x: i16,
+    pub max_x: i16,
+    pub min_y: i16,
+    pub max_y: i16,
+    pub min_z: i16,
+    pub max_z: i16,
+}
+
+impl PuzzleBounds {
+    #[inline]
+    pub(crate) fn active_dims_mask(self) -> u8 {
+        let mut m = 0u8;
+        if self.max_x > self.min_x {
+            m |= 1;
+        }
+        if self.max_y > self.min_y {
+            m |= 2;
+        }
+        if self.max_z > self.min_z {
+            m |= 4;
+        }
+        m
+    }
+
+    pub(crate) fn from_owner_counts(max: Int3D, owner_count: &[u8]) -> Self {
+        let mut min_x = i16::MAX;
+        let mut max_x = i16::MIN;
+        let mut min_y = i16::MAX;
+        let mut max_y = i16::MIN;
+        let mut min_z = i16::MAX;
+        let mut max_z = i16::MIN;
+        for (off, &cnt) in owner_count.iter().enumerate() {
+            if cnt > 0 {
+                let p = xyz_from_offset(max, off);
+                min_x = min_x.min(p.x);
+                max_x = max_x.max(p.x);
+                min_y = min_y.min(p.y);
+                max_y = max_y.max(p.y);
+                min_z = min_z.min(p.z);
+                max_z = max_z.max(p.z);
+            }
+        }
+        if min_x > max_x {
+            Self {
+                min_x: 0,
+                max_x: 0,
+                min_y: 0,
+                max_y: 0,
+                min_z: 0,
+                max_z: 0,
+            }
+        } else {
+            Self {
+                min_x,
+                max_x,
+                min_y,
+                max_y,
+                min_z,
+                max_z,
+            }
+        }
+    }
 }
 
 /// Simple fast xorshift64* PRNG (zero extra dependencies, works identically on native and wasm32).
@@ -918,18 +1323,31 @@ impl Rng {
 /// Precomputed proper-rotation symmetry subgroup table for fast O(1) bitmask deduplication
 /// and exact first-move orbit reduction when `ov_count <= 64`.
 #[derive(Clone)]
-struct FastRotTable {
+pub(crate) struct FastRotTable {
     /// Proper rotations `rot ∈ 0..24` that map every placement volume onto a placement volume.
-    rots: Vec<u8>,
+    pub(crate) rots: Vec<u8>,
     /// `dir_perm[r][dir]` = mapped axis direction `0..6` (`+X,-X,+Y,-Y,+Z,-Z`) under `rots[r]`.
-    dir_perm: Vec<[u8; 6]>,
+    pub(crate) dir_perm: Vec<[u8; 6]>,
     /// `slot_perm[r][slot_idx]` = target slot index after rotation `rots[r]`.
-    slot_perm: Vec<[usize; MAX_PIECES]>,
+    pub(crate) slot_perm: Vec<[usize; MAX_PIECES]>,
     /// `bit_perm[r][bit_idx]` = target overlap bit index after rotation `rots[r]`.
-    bit_perm: Vec<Vec<u8>>,
+    pub(crate) bit_perm: Vec<Vec<u8>>,
     /// True if every slot's fixed (1-owner) voxels span the full bounding box of that slot,
     /// guaranteeing no proper rotation outside `rots` can map two valid assemblies onto each other.
-    complete_for_dedup: bool,
+    pub(crate) complete_for_dedup: bool,
+}
+
+/// Canonical first-move orbit `(dir, smask)` for holey (`allow_empty == true`) exact-cover GPU search.
+#[derive(Clone, Debug)]
+pub(crate) struct HoleyFirstMoveOrbit {
+    /// Slide direction `0..6` (`+X,-X,+Y,-Y,+Z,-Z`).
+    pub(crate) dir: u8,
+    /// Bitmask of slots belonging to moving subset `S`.
+    pub(crate) smask: u8,
+    /// Overlap bits forbidden for slots in `S` (touching fixed voxels of `NS` at `+dir`).
+    pub(crate) forbidden_s: u64,
+    /// Overlap bits forbidden for slots in `NS` (touching fixed voxels of `S` at `-dir`).
+    pub(crate) forbidden_ns: u64,
 }
 
 /// One independent subproblem produced by solid first-move closure decomposition:
@@ -1032,6 +1450,779 @@ const DIRS_6: [(i16, i16, i16); 6] = [
     (0, 0, -1),
 ];
 
+const MAX_VOX_SLOTS: usize = 16;
+const MAX_VOX_BITS: usize = 64;
+
+/// Shared read-only L1-cache-resident lookup tables for the zero-RAM voxel-by-voxel exhaustive
+/// bitboard engine (`ov_count <= 64`, `slot_count <= 16`).
+#[derive(Clone)]
+struct VoxelExhaustiveTables {
+    ov_count: usize,
+    slot_count: usize,
+    slot_mask: [u64; MAX_VOX_SLOTS],
+    fixed_cnt: [u16; MAX_VOX_SLOTS],
+    required_mask: u64,
+    nbr_mask: [u64; MAX_VOX_BITS],
+    nbr_dir: [[u8; 6]; MAX_VOX_BITS],
+    fixed_touch_dir: [[u16; 6]; MAX_VOX_BITS],
+    fixed_touch_any: [u16; MAX_VOX_BITS],
+    fixed_lock_adj: [[u16; MAX_VOX_SLOTS]; 3],
+    fixed_two_blocked: u8,
+    fixed_comp_adj: [Vec<u64>; MAX_VOX_SLOTS],
+    coords: [(u8, u8, u8); MAX_VOX_BITS],
+    slice_masks: [[u64; crate::MAX_DIM]; 3],
+    fixed_coord_masks: [[u32; 3]; MAX_VOX_SLOTS],
+    bounds_min: [u8; 3],
+    bounds_max: [u8; 3],
+    active_dims: u8,
+    /// Fast uniform-stride 3D bitboard shift parameters `(sx, sy, sz, m_px, m_nx, m_py, m_ny, m_pz, m_nz)`
+    /// when overlap bits lie on a regular stride (e.g. a full 4x4x4 cube).
+    uniform_grid: Option<(u32, u32, u32, u64, u64, u64, u64, u64, u64)>,
+    /// Piece-index symmetry breaking: if slot `s` has identical `slot_mask` and `slot_fixed` to `s - 1`,
+    /// `ident_prev[s] = (s - 1) as u8`, else `255`.
+    ident_prev: [u8; MAX_VOX_SLOTS],
+    all_slots_identical: bool,
+    /// Proper 3D rotations `rot ∈ 0..24` that map `ov_offsets` onto itself and preserve `required_mask`
+    /// and `cage` (used for zero-RAM canonical-min dedup when `all_slots_identical`).
+    rot_bit_perms: Vec<[u8; MAX_VOX_BITS]>,
+    /// Exact first-move `+X` forcing for 2- and 3-piece puzzles on 6-direction-symmetric frames
+    /// with identical placement volumes (and no cage): forbids `(P0 at x, other at x+1)` at depth 1+.
+    force_p0_move_px: bool,
+    choices: [[u8; MAX_VOX_SLOTS + 1]; MAX_VOX_BITS],
+    choice_len: [u8; MAX_VOX_BITS],
+    rem_after: [u64; MAX_VOX_BITS],
+    /// Optional per-slot notchable slice bitmasks `(slice_mask, valid_option_masks)` when `notchable_only`.
+    notchable_slot_slices: Option<Vec<Vec<(u64, Vec<u64>)>>>,
+    check_lock: bool,
+}
+
+#[derive(Clone, Copy)]
+struct VoxelExhaustiveFrame {
+    depth: u8,
+    next_ci: u8,
+    end_ci: u8,
+    placed: [u64; MAX_VOX_SLOTS],
+    placed_cnt: [u16; MAX_VOX_SLOTS],
+    empty_cnt: u8,
+    two_blocked: u8,
+    lock_adj: [[u16; MAX_VOX_SLOTS]; 3],
+}
+
+struct VoxelExhaustiveState {
+    tables: Arc<VoxelExhaustiveTables>,
+    stack: Vec<VoxelExhaustiveFrame>,
+    base_prefix: Vec<(u8, usize)>,
+    occ_scratch: Vec<u32>,
+    occ_stamp: u32,
+    kept_ov_scratch: Vec<usize>,
+}
+
+impl VoxelExhaustiveTables {
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        max: Int3D,
+        puzzle_bounds: PuzzleBounds,
+        slot_count: usize,
+        slot_fixed: &[Vec<usize>],
+        slot_ov_mask0: &[u64],
+        ov_offsets: &[usize],
+        ov_index: &[u32],
+        required_mask: u64,
+        allow_empty: bool,
+        disassemble_only: bool,
+        deduplicate: bool,
+        collapse_mirrors: bool,
+        min_piece_voxels: usize,
+        cage: Option<&VoxelGrid>,
+        precomputed_slices: &[Vec<Vec<Vec<usize>>>],
+    ) -> Self {
+        let ov_count = ov_offsets.len();
+        let total = VoxelGrid::calc_size(max);
+        let mut slot_mask = [0u64; MAX_VOX_SLOTS];
+        let mut fixed_cnt = [0u16; MAX_VOX_SLOTS];
+        let mut fixed_coord_masks = [[0u32; 3]; MAX_VOX_SLOTS];
+        let mut fixed_owner = vec![0u16; total];
+        for s in 0..slot_count {
+            slot_mask[s] = slot_ov_mask0[s];
+            fixed_cnt[s] = slot_fixed[s].len() as u16;
+            let bit = 1u16 << s;
+            for &off in &slot_fixed[s] {
+                fixed_owner[off] |= bit;
+                let p = xyz_from_offset(max, off);
+                fixed_coord_masks[s][0] |= 1u32 << (p.x as u32);
+                fixed_coord_masks[s][1] |= 1u32 << (p.y as u32);
+                fixed_coord_masks[s][2] |= 1u32 << (p.z as u32);
+            }
+        }
+
+        let mut coords = [(0u8, 0u8, 0u8); MAX_VOX_BITS];
+        let mut slice_masks = [[0u64; crate::MAX_DIM]; 3];
+        let mut nbr_mask = [0u64; MAX_VOX_BITS];
+        let mut nbr_dir = [[64u8; 6]; MAX_VOX_BITS];
+        let mut fixed_touch_dir = [[0u16; 6]; MAX_VOX_BITS];
+        let mut fixed_touch_any = [0u16; MAX_VOX_BITS];
+
+        for (b, &off) in ov_offsets.iter().enumerate() {
+            let p = xyz_from_offset(max, off);
+            coords[b] = (p.x as u8, p.y as u8, p.z as u8);
+            slice_masks[0][p.x as usize] |= 1u64 << b;
+            slice_masks[1][p.y as usize] |= 1u64 << b;
+            slice_masks[2][p.z as usize] |= 1u64 << b;
+            for (d, &(dx, dy, dz)) in DIRS_6.iter().enumerate() {
+                let nx = p.x + dx;
+                let ny = p.y + dy;
+                let nz = p.z + dz;
+                if nx >= 0 && nx < max.x && ny >= 0 && ny < max.y && nz >= 0 && nz < max.z {
+                    let noff = offset_for_max(max, Int3D::new(nx, ny, nz));
+                    let nb = ov_index[noff];
+                    if nb != u32::MAX {
+                        nbr_dir[b][d] = nb as u8;
+                        nbr_mask[b] |= 1u64 << nb;
+                    }
+                    let fo = fixed_owner[noff];
+                    if fo != 0 {
+                        fixed_touch_dir[b][d] = fo;
+                        fixed_touch_any[b] |= fo;
+                    }
+                }
+            }
+        }
+
+        // Fixed-to-fixed lock adjacency
+        let mut fixed_lock_adj = [[0u16; MAX_VOX_SLOTS]; 3];
+        let mut fixed_two_blocked = 0u8;
+        for s in 0..slot_count {
+            for &off in &slot_fixed[s] {
+                let p = xyz_from_offset(max, off);
+                for (d, &(dx, dy, dz)) in DIRS_6.iter().enumerate() {
+                    let nx = p.x + dx;
+                    let ny = p.y + dy;
+                    let nz = p.z + dz;
+                    if nx >= 0 && nx < max.x && ny >= 0 && ny < max.y && nz >= 0 && nz < max.z {
+                        let noff = offset_for_max(max, Int3D::new(nx, ny, nz));
+                        let others = fixed_owner[noff] & !(1u16 << s);
+                        if others != 0 {
+                            let ax = d / 2;
+                            if d % 2 == 0 {
+                                fixed_lock_adj[ax][s] |= others;
+                            } else {
+                                let mut m = others;
+                                while m != 0 {
+                                    let o = m.trailing_zeros() as usize;
+                                    m &= m - 1;
+                                    fixed_lock_adj[ax][o] |= 1u16 << s;
+                                }
+                            }
+                            if slot_count == 2 {
+                                if s == 0 && (others & 2) != 0 {
+                                    fixed_two_blocked |= 1u8 << d;
+                                } else if s == 1 && (others & 1) != 0 {
+                                    fixed_two_blocked |= 1u8 << (d ^ 1);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Fixed component adjacency masks
+        let mut fixed_comp_adj: [Vec<u64>; MAX_VOX_SLOTS] = std::array::from_fn(|_| Vec::new());
+        for s in 0..slot_count {
+            if !slot_fixed[s].is_empty() {
+                let comps = split_connected_components(max, &slot_fixed[s], total);
+                for comp in comps {
+                    let mut adj_m = 0u64;
+                    for &off in &comp {
+                        let p = xyz_from_offset(max, off);
+                        for &(dx, dy, dz) in &DIRS_6 {
+                            let nx = p.x + dx;
+                            let ny = p.y + dy;
+                            let nz = p.z + dz;
+                            if nx >= 0 && nx < max.x && ny >= 0 && ny < max.y && nz >= 0 && nz < max.z {
+                                let nb = ov_index[offset_for_max(max, Int3D::new(nx, ny, nz))];
+                                if nb != u32::MAX {
+                                    adj_m |= 1u64 << nb;
+                                }
+                            }
+                        }
+                    }
+                    fixed_comp_adj[s].push(adj_m);
+                }
+            }
+        }
+
+        // Detect uniform bitboard strides (e.g. 4x4x4 cube -> sx=1, sy=4, sz=16) for 6-instruction flood-fill & overhang checks.
+        let uniform_grid = {
+            let mut strides = [0u32; 3];
+            let mut ok = ov_count >= 2;
+            for ax in 0..3 {
+                let d_pos = ax * 2;
+                let d_neg = ax * 2 + 1;
+                let mut found: Option<u32> = None;
+                for b in 0..ov_count {
+                    let np = nbr_dir[b][d_pos];
+                    if np < 64 {
+                        if (np as usize) <= b {
+                            ok = false;
+                            break;
+                        }
+                        let diff = (np as usize - b) as u32;
+                        if let Some(prev) = found {
+                            if prev != diff {
+                                ok = false;
+                                break;
+                            }
+                        } else {
+                            found = Some(diff);
+                        }
+                    }
+                    let nn = nbr_dir[b][d_neg];
+                    if nn < 64 {
+                        if (nn as usize) >= b {
+                            ok = false;
+                            break;
+                        }
+                        let diff = (b - nn as usize) as u32;
+                        if let Some(prev) = found {
+                            if prev != diff {
+                                ok = false;
+                                break;
+                            }
+                        } else {
+                            found = Some(diff);
+                        }
+                    }
+                }
+                if !ok {
+                    break;
+                }
+                strides[ax] = found.unwrap_or(0);
+            }
+            if ok {
+                let mut masks = [0u64; 6];
+                for b in 0..ov_count {
+                    for d in 0..6 {
+                        if nbr_dir[b][d] < 64 {
+                            masks[d] |= 1u64 << b;
+                        }
+                    }
+                }
+                Some((
+                    strides[0],
+                    strides[1],
+                    strides[2],
+                    masks[0],
+                    masks[1],
+                    masks[2],
+                    masks[3],
+                    masks[4],
+                    masks[5],
+                ))
+            } else {
+                None
+            }
+        };
+
+        // Piece-index symmetry breaking for identical adjacent slots.
+        let mut ident_prev = [255u8; MAX_VOX_SLOTS];
+        let mut all_slots_identical = slot_count >= 2;
+        for s in 1..slot_count {
+            if slot_mask[s] == slot_mask[s - 1] && slot_fixed[s] == slot_fixed[s - 1] {
+                if deduplicate {
+                    ident_prev[s] = (s - 1) as u8;
+                }
+            } else {
+                all_slots_identical = false;
+            }
+        }
+        if slot_count > 0 && !slot_fixed[0].is_empty() {
+            all_slots_identical = false;
+        }
+
+        // Proper 3D rotations (plus mirror reflections when `collapse_mirrors` is enabled)
+        // mapping `ov_offsets` onto itself (for zero-RAM canonical-min dedup when all slots
+        // share the exact same placement volume, e.g. 2-piece 4x4x4 cube).
+        let mut rot_bit_perms = Vec::new();
+        let mut dirs_mapped_to_px = 0u8;
+        if all_slots_identical && deduplicate {
+            let apply_sym = |rot: u8, mirror: bool, p: Int3D| -> Int3D {
+                let pm = if mirror {
+                    Int3D::new(max.x - 1 - p.x, p.y, p.z)
+                } else {
+                    p
+                };
+                do_rot(rot, pm, max).0
+            };
+            let mirror_modes: &[bool] = if collapse_mirrors {
+                &[false, true]
+            } else {
+                &[false]
+            };
+            for &mirror in mirror_modes {
+                for rot in 0..24u8 {
+                    if let Some(cg) = cage {
+                        if !mirror {
+                            if !crate::analysis::grid_invariant_under_rot(cg, max, rot) {
+                                continue;
+                            }
+                        } else {
+                            let mut cg_ok = true;
+                            for z in 0..max.z {
+                                for y in 0..max.y {
+                                    for x in 0..max.x {
+                                        if cg.get(x, y, z) != 0 {
+                                            let np = apply_sym(rot, true, Int3D::new(x, y, z));
+                                            if np.x < 0
+                                                || np.x >= max.x
+                                                || np.y < 0
+                                                || np.y >= max.y
+                                                || np.z < 0
+                                                || np.z >= max.z
+                                                || cg.get(np.x, np.y, np.z) == 0
+                                            {
+                                                cg_ok = false;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    if !cg_ok {
+                                        break;
+                                    }
+                                }
+                                if !cg_ok {
+                                    break;
+                                }
+                            }
+                            if !cg_ok {
+                                continue;
+                            }
+                        }
+                    }
+                    let mut bp = [0u8; MAX_VOX_BITS];
+                    let mut ok = true;
+                    for (bi, &off) in ov_offsets.iter().enumerate() {
+                        let p = xyz_from_offset(max, off);
+                        let np = apply_sym(rot, mirror, p);
+                        if np.x < 0
+                            || np.x >= max.x
+                            || np.y < 0
+                            || np.y >= max.y
+                            || np.z < 0
+                            || np.z >= max.z
+                        {
+                            ok = false;
+                            break;
+                        }
+                        let nb = ov_index[offset_for_max(max, np)];
+                        if nb == u32::MAX {
+                            ok = false;
+                            break;
+                        }
+                        bp[bi] = nb as u8;
+                    }
+                    if ok && rotate_bits_u64(required_mask, &bp[..ov_count], ov_count) == required_mask {
+                        rot_bit_perms.push(bp);
+                        let o = apply_sym(rot, mirror, Int3D::ZERO);
+                        for (d, &(dx, dy, dz)) in DIRS_6.iter().enumerate() {
+                            let rv = apply_sym(rot, mirror, Int3D::new(dx, dy, dz));
+                            if rv.x - o.x == 1 && rv.y - o.y == 0 && rv.z - o.z == 0 {
+                                dirs_mapped_to_px |= 1u8 << d;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Exact first-move `+X` forcing: for 2- and 3-piece puzzles, every disassemblable puzzle
+        // has a single piece able to move 1 step along some direction `d ∈ 0..6`. When all 6
+        // directions can be rotated to `+X` and all slots are identical (no cage), fixing Piece 0
+        // to be unblocked in `+X` is 100% exact and prunes blocked `+X` contacts at depth 1+.
+        let force_p0_move_px = disassemble_only
+            && cage.is_none()
+            && deduplicate
+            && all_slots_identical
+            && min_piece_voxels >= 1
+            && (slot_count == 2 || slot_count == 3)
+            && dirs_mapped_to_px == 0x3F;
+        if force_p0_move_px {
+            // Piece 0 is now distinguished as the `+X`-moving piece; only slots >= 1 remain interchangeable.
+            ident_prev[1] = 255;
+        }
+
+        let mut choices = [[0u8; MAX_VOX_SLOTS + 1]; MAX_VOX_BITS];
+        let mut choice_len = [0u8; MAX_VOX_BITS];
+        let mut rem_after = [0u64; MAX_VOX_BITS];
+        for b in 0..ov_count {
+            let bit = 1u64 << b;
+            let mut len = 0usize;
+            for s in 0..slot_count {
+                if (slot_mask[s] & bit) != 0 {
+                    choices[b][len] = s as u8;
+                    len += 1;
+                }
+            }
+            if allow_empty && (required_mask & bit) == 0 {
+                choices[b][len] = slot_count as u8;
+                len += 1;
+            }
+            choice_len[b] = len as u8;
+            let mut r = 0u64;
+            for b2 in (b + 1)..ov_count {
+                r |= 1u64 << b2;
+            }
+            rem_after[b] = r;
+        }
+
+        let notchable_slot_slices = if !precomputed_slices.is_empty() {
+            let mut per_slot = Vec::with_capacity(slot_count);
+            for slices in precomputed_slices.iter().take(slot_count) {
+                let mut sm_list = Vec::with_capacity(slices.len());
+                for opts in slices {
+                    let mut slice_mask = 0u64;
+                    let mut opt_masks = Vec::with_capacity(opts.len());
+                    for opt in opts {
+                        let mut m = 0u64;
+                        for &off in opt {
+                            let bi = ov_index[off];
+                            if bi != u32::MAX {
+                                m |= 1u64 << bi;
+                            }
+                        }
+                        slice_mask |= m;
+                        if !opt_masks.contains(&m) {
+                            opt_masks.push(m);
+                        }
+                    }
+                    if slice_mask != 0 {
+                        sm_list.push((slice_mask, opt_masks));
+                    }
+                }
+                per_slot.push(sm_list);
+            }
+            Some(per_slot)
+        } else {
+            None
+        };
+
+        Self {
+            ov_count,
+            slot_count,
+            slot_mask,
+            fixed_cnt,
+            required_mask,
+            nbr_mask,
+            nbr_dir,
+            fixed_touch_dir,
+            fixed_touch_any,
+            fixed_lock_adj,
+            fixed_two_blocked,
+            fixed_comp_adj,
+            coords,
+            slice_masks,
+            fixed_coord_masks,
+            bounds_min: [
+                puzzle_bounds.min_x.max(0) as u8,
+                puzzle_bounds.min_y.max(0) as u8,
+                puzzle_bounds.min_z.max(0) as u8,
+            ],
+            bounds_max: [
+                puzzle_bounds.max_x.max(0) as u8,
+                puzzle_bounds.max_y.max(0) as u8,
+                puzzle_bounds.max_z.max(0) as u8,
+            ],
+            active_dims: puzzle_bounds.active_dims_mask(),
+            uniform_grid,
+            ident_prev,
+            all_slots_identical,
+            rot_bit_perms,
+            force_p0_move_px,
+            choices,
+            choice_len,
+            rem_after,
+            notchable_slot_slices,
+            check_lock: disassemble_only && cage.is_none() && slot_count >= 2 && !force_p0_move_px,
+        }
+    }
+
+    /// Returns `true` iff `p0_mask` has no voxel immediately to the `-X` of any voxel in `others_mask`
+    /// (i.e. `p0_mask` can slide 1 step in `+X` without colliding with `others_mask`).
+    #[inline(always)]
+    fn is_unblocked_px(&self, p0_mask: u64, others_mask: u64) -> bool {
+        if let Some((sx, _, _, m_px, _, _, _, _, _)) = self.uniform_grid {
+            if sx > 0 {
+                return (((p0_mask & m_px) << sx) & others_mask) == 0;
+            }
+            return true;
+        }
+        let mut m = p0_mask;
+        while m != 0 {
+            let b = m.trailing_zeros() as usize;
+            m &= m - 1;
+            let nb = self.nbr_dir[b][0];
+            if nb < 64 && ((others_mask >> nb) & 1) != 0 {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[inline(always)]
+    fn flood_fill(&self, seed: u64, allowed: u64) -> u64 {
+        let mut f = seed & allowed;
+        if let Some((sx, sy, sz, m_px, m_nx, m_py, m_ny, m_pz, m_nz)) = self.uniform_grid {
+            loop {
+                let mut n = f;
+                if sx > 0 {
+                    n |= ((f & m_px) << sx) | ((f & m_nx) >> sx);
+                }
+                if sy > 0 {
+                    n |= ((f & m_py) << sy) | ((f & m_ny) >> sy);
+                }
+                if sz > 0 {
+                    n |= ((f & m_pz) << sz) | ((f & m_nz) >> sz);
+                }
+                n &= allowed;
+                if n == f {
+                    return f;
+                }
+                f = n;
+            }
+        } else {
+            let mut frontier = f;
+            while frontier != 0 {
+                let mut next = 0u64;
+                let mut fr = frontier;
+                while fr != 0 {
+                    let b = fr.trailing_zeros() as usize;
+                    fr &= fr - 1;
+                    next |= self.nbr_mask[b];
+                }
+                frontier = (next & allowed) & !f;
+                f |= frontier;
+            }
+            f
+        }
+    }
+
+    #[inline(always)]
+    fn slot_connectivity_feasible(&self, s: usize, placed: u64, possible: u64) -> bool {
+        let comps = &self.fixed_comp_adj[s];
+        if comps.is_empty() {
+            if placed.count_ones() <= 1 {
+                return true;
+            }
+            let seed = 1u64 << placed.trailing_zeros();
+            let reached = self.flood_fill(seed, possible);
+            (reached & placed) == placed
+        } else {
+            let seed = comps[0] & possible;
+            if seed == 0 {
+                return placed == 0 && comps.len() == 1;
+            }
+            let reached = self.flood_fill(seed, possible);
+            if (reached & placed) != placed {
+                return false;
+            }
+            for &c_adj in &comps[1..] {
+                if (reached & c_adj) == 0 {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+
+    /// Sound O(1) incremental `no_overhang_only` check on uniform-stride bitboards (e.g. 4x4x4 cube).
+    /// Returns `false` only when NO print orientation among the 6 axes can possibly avoid overhangs.
+    #[inline(always)]
+    fn slot_no_overhang_feasible(&self, s: usize, placed: u64, possible: u64) -> bool {
+        if self.fixed_cnt[s] > 0 || placed.count_ones() <= 1 {
+            return true;
+        }
+        let Some((sx, sy, sz, m_px, m_nx, m_py, m_ny, m_pz, m_nz)) = self.uniform_grid else {
+            return true;
+        };
+        // Check each of the 6 build-plate orientations:
+        // d=0 (-X build plate, support is -X -> shifted +X from possible)
+        if sx > 0 {
+            let unsup = placed & !((possible & m_px) << sx);
+            if unsup == 0 {
+                return true;
+            }
+            let c0 = self.coords[unsup.trailing_zeros() as usize].0 as usize;
+            if (unsup & self.slice_masks[0][c0]) == unsup {
+                return true;
+            }
+            let unsup = placed & !((possible & m_nx) >> sx);
+            if unsup == 0 {
+                return true;
+            }
+            let c0 = self.coords[unsup.trailing_zeros() as usize].0 as usize;
+            if (unsup & self.slice_masks[0][c0]) == unsup {
+                return true;
+            }
+        } else {
+            return true;
+        }
+        if sy > 0 {
+            let unsup = placed & !((possible & m_py) << sy);
+            if unsup == 0 {
+                return true;
+            }
+            let c0 = self.coords[unsup.trailing_zeros() as usize].1 as usize;
+            if (unsup & self.slice_masks[1][c0]) == unsup {
+                return true;
+            }
+            let unsup = placed & !((possible & m_ny) >> sy);
+            if unsup == 0 {
+                return true;
+            }
+            let c0 = self.coords[unsup.trailing_zeros() as usize].1 as usize;
+            if (unsup & self.slice_masks[1][c0]) == unsup {
+                return true;
+            }
+        } else {
+            return true;
+        }
+        if sz > 0 {
+            let unsup = placed & !((possible & m_pz) << sz);
+            if unsup == 0 {
+                return true;
+            }
+            let c0 = self.coords[unsup.trailing_zeros() as usize].2 as usize;
+            if (unsup & self.slice_masks[2][c0]) == unsup {
+                return true;
+            }
+            let unsup = placed & !((possible & m_nz) >> sz);
+            if unsup == 0 {
+                return true;
+            }
+            let c0 = self.coords[unsup.trailing_zeros() as usize].2 as usize;
+            if (unsup & self.slice_masks[2][c0]) == unsup {
+                return true;
+            }
+        } else {
+            return true;
+        }
+        false
+    }
+
+    #[inline(always)]
+    fn slot_dim_mask(&self, s: usize, mask: u64) -> u8 {
+        let mut dm = 0u8;
+        for ax in 0..3 {
+            if (self.active_dims & (1u8 << ax)) == 0 {
+                continue;
+            }
+            let lo = self.bounds_min[ax] as usize;
+            let hi = self.bounds_max[ax] as usize;
+            let has_lo = (mask & self.slice_masks[ax][lo]) != 0
+                || (self.fixed_coord_masks[s][ax] & (1u32 << lo)) != 0;
+            let has_hi = (mask & self.slice_masks[ax][hi]) != 0
+                || (self.fixed_coord_masks[s][ax] & (1u32 << hi)) != 0;
+            if has_lo && has_hi {
+                dm |= 1u8 << ax;
+            }
+        }
+        dm
+    }
+}
+
+impl VoxelExhaustiveState {
+    fn new(tables: Arc<VoxelExhaustiveTables>, total_grid_voxels: usize) -> Self {
+        let root = VoxelExhaustiveFrame {
+            depth: 0,
+            next_ci: 0,
+            end_ci: tables.choice_len[0],
+            placed: [0u64; MAX_VOX_SLOTS],
+            placed_cnt: [0u16; MAX_VOX_SLOTS],
+            empty_cnt: 0,
+            two_blocked: tables.fixed_two_blocked,
+            lock_adj: tables.fixed_lock_adj,
+        };
+        let mut stack = Vec::with_capacity(tables.ov_count + 1);
+        stack.push(root);
+        Self {
+            tables,
+            stack,
+            base_prefix: Vec::new(),
+            occ_scratch: vec![0u32; total_grid_voxels],
+            occ_stamp: 0,
+            kept_ov_scratch: Vec::with_capacity(MAX_VOX_BITS),
+        }
+    }
+
+    fn clone_fresh(&self) -> Self {
+        Self::new(self.tables.clone(), self.occ_scratch.len())
+    }
+
+    fn try_split_work(&mut self, cur_weight: u64) -> Option<(ExactCoverWorkItem, u64)> {
+        let split_idx = self
+            .stack
+            .iter()
+            .position(|f| f.end_ci.saturating_sub(f.next_ci) >= 2)?;
+        let f = &mut self.stack[split_idx];
+        let rem = f.end_ci - f.next_ci;
+        let mid = f.next_ci + rem / 2;
+        let old_end = f.end_ci;
+        let depth = f.depth;
+        f.end_ci = mid;
+
+        let mut prefix = self.base_prefix.clone();
+        for anc in &self.stack[..split_idx] {
+            let chosen_ci = anc.next_ci.saturating_sub(1) as usize;
+            prefix.push((anc.depth, chosen_ci));
+        }
+
+        let stolen_w = if cur_weight > 1 {
+            (cur_weight / 2).clamp(1, cur_weight - 1)
+        } else {
+            0
+        };
+        Some((
+            ExactCoverWorkItem {
+                prefix,
+                slot_idx: depth,
+                start_idx: mid as usize,
+                end_idx: old_end as usize,
+                weight: stolen_w,
+            },
+            cur_weight - stolen_w,
+        ))
+    }
+
+    fn export_remaining_work(&self, cur_weight: u64) -> Vec<ExactCoverWorkItem> {
+        let mut out = Vec::new();
+        for (idx, f) in self.stack.iter().enumerate() {
+            if f.next_ci < f.end_ci {
+                let mut prefix = self.base_prefix.clone();
+                for anc in &self.stack[..idx] {
+                    let chosen_ci = anc.next_ci.saturating_sub(1) as usize;
+                    prefix.push((anc.depth, chosen_ci));
+                }
+                out.push(ExactCoverWorkItem {
+                    prefix,
+                    slot_idx: f.depth,
+                    start_idx: f.next_ci as usize,
+                    end_idx: f.end_ci as usize,
+                    weight: 0,
+                });
+            }
+        }
+        if !out.is_empty() {
+            let n = out.len() as u64;
+            let base = cur_weight / n;
+            let rem = cur_weight % n;
+            for (i, it) in out.iter_mut().enumerate() {
+                it.weight = base + u64::from((i as u64) < rem);
+            }
+        }
+        out
+    }
+}
+
 /// Ultra-fast exact-cover bitmask burr generator operating on `Puzzle.placement_volumes`.
 ///
 /// Precomputes every valid (connected, optionally saw-cut notchable) piece pattern per slot as
@@ -1044,6 +2235,7 @@ const DIRS_6: [(i16, i16, i16); 6] = [
 pub struct IncrementalGenerator {
     options: GeneratorOptions,
     max: Int3D,
+    puzzle_bounds: PuzzleBounds,
     slot_count: usize,
     ov_offsets: Vec<usize>,
     ov_words: usize,
@@ -1072,8 +2264,11 @@ pub struct IncrementalGenerator {
     used0: u64,
     chosen: Vec<usize>,
     used_ov_count: usize,
+    min_empty_ov: usize,
     max_empty_ov: usize,
     stack: Vec<ExactCoverFrame>,
+    free_cands: Vec<Vec<Vec<usize>>>,
+    lock_table: Option<Arc<FastLockTable>>,
     disasm: Disassembler,
     seen_fast: HashSet<[u64; 8], GenFxBuildHasher>,
     seen_keys: HashSet<Vec<u8>, GenFxBuildHasher>,
@@ -1084,6 +2279,10 @@ pub struct IncrementalGenerator {
     canonical_tree_pruning: bool,
     /// Rotations `r` in `fast_rot` paired with the source slot `si` that maps to `root_slot`.
     rot_to_root: Vec<Vec<usize>>,
+    /// Canonical first-move orbits for holey (`allow_empty == true`) GPU exact-cover search.
+    holey_orbits: Vec<HoleyFirstMoveOrbit>,
+    /// Currently active holey first-move orbit index when executing an orbit-scoped work item.
+    active_holey_orbit: Option<usize>,
     /// Cached packed `u64` rank cutoff (`pack_solution_rank`): once retained solutions reach
     /// `max_saved` (or a coordinator supplies a global cutoff), candidates with `rank <= min_retain_rank`
     /// are fast-rejected before allocating a `VoxelGrid` or computing fallback dedup keys.
@@ -1100,6 +2299,7 @@ pub struct IncrementalGenerator {
     cached_ro_count: usize,
     constructive: Option<ConstructiveState>,
     hill_climb: Option<PatternHillClimbState>,
+    voxel_exhaustive: Option<VoxelExhaustiveState>,
     pub stats: GeneratorStats,
     /// Generated puzzles stored as playable `PuzzleSolution`s, ranked by highest `(shift_level, shifts.len())`.
     pub solutions: Vec<PuzzleSolution>,
@@ -1212,6 +2412,7 @@ impl IncrementalGenerator {
             }
             slot_voxels.push(vs);
         }
+        let puzzle_bounds = PuzzleBounds::from_owner_counts(max, &owner_count);
 
         // When starting from an existing solution, map its piece IDs onto placement slots and
         // promote any single-owner carved voxels (notches/holes in the seed) into editable voxels
@@ -1418,6 +2619,16 @@ impl IncrementalGenerator {
         } else {
             0
         };
+        let min_empty_ov = if options.allow_empty {
+            let m = options.min_empty_voxels.min(max_empty_ov);
+            if seed_occ_mapped.is_some() {
+                m.min(seed_empty_ov)
+            } else {
+                m
+            }
+        } else {
+            0
+        };
 
         // Respect explicit SearchMode overrides (`Sampled`, `Exhaustive`, `HillClimb`).
         // Starting from an existing solution always uses Hill-climb to evolve/clean from the seed.
@@ -1434,8 +2645,98 @@ impl IncrementalGenerator {
                 }
                 GeneratorSearchMode::Exhaustive => {
                     if use_constructive {
+                        if single_word && ov_count > 0 && slot_count <= MAX_VOX_SLOTS {
+                            let tables = Arc::new(VoxelExhaustiveTables::build(
+                                max,
+                                puzzle_bounds,
+                                slot_count,
+                                &slot_fixed,
+                                &slot_ov_mask0,
+                                &ov_offsets,
+                                &ov_index,
+                                required_bit0,
+                                options.allow_empty,
+                                options.disassemble_only,
+                                options.deduplicate,
+                                options.collapse_mirrors,
+                                options.min_piece_voxels,
+                                aligned_cage.as_ref(),
+                                &precomputed_slices,
+                            ));
+                            let fast_rot = try_build_fast_rot_table(
+                                &active,
+                                &slot_fixed,
+                                &ov_offsets,
+                                &ov_index,
+                                max,
+                                aligned_cage.as_ref(),
+                                options.collapse_mirrors,
+                            );
+                            let use_fast_dedup = slot_count <= 8
+                                && fast_rot.as_ref().is_some_and(|rt| rt.complete_for_dedup);
+                            let canonical_tree_pruning =
+                                options.deduplicate && !tables.rot_bit_perms.is_empty();
+                            let vex_state = VoxelExhaustiveState::new(tables, total);
+                            return Ok(Self {
+                                options,
+                                max,
+                                puzzle_bounds,
+                                slot_count,
+                                ov_offsets,
+                                ov_words,
+                                single_word,
+                                required_mask,
+                                required_bit0,
+                                slot_fixed,
+                                slot_patterns: Vec::new(),
+                                slot_ov_mask0,
+                                root_slot: 0,
+                                root_range: (0, 0),
+                                base_prefix: Vec::new(),
+                                first_move_tasks: None,
+                                fm_task_idx: 0,
+                                fm_task_end: 0,
+                                fm_s_idx: 0,
+                                fm_s_end: None,
+                                fm_n_idx: 0,
+                                fm_n_end: None,
+                                used: vec![0u64; ov_words],
+                                used0: 0,
+                                chosen: vec![0usize; slot_count],
+                                used_ov_count: 0,
+                                min_empty_ov,
+                                max_empty_ov,
+                                stack: Vec::new(),
+                                free_cands: Vec::new(),
+                                lock_table: None,
+                                disasm: Disassembler::new(),
+                                seen_fast: HashSet::with_hasher(GenFxBuildHasher),
+                                seen_keys: HashSet::with_hasher(GenFxBuildHasher),
+                                fast_rot,
+                                use_fast_dedup,
+                                canonical_tree_pruning,
+                                rot_to_root: Vec::new(),
+                                holey_orbits: Vec::new(),
+                                active_holey_orbit: None,
+                                min_retain_rank: 0,
+                                direct_analysis,
+                                direct_placements,
+                                verify_result_grid,
+                                verify_edge_grid,
+                                verify_placements,
+                                cancel: None,
+                                cached_ro_count: 0,
+                                constructive: None,
+                                hill_climb: None,
+                                voxel_exhaustive: Some(vex_state),
+                                stats: GeneratorStats::default(),
+                                solutions: Vec::new(),
+                                retained_keys: Vec::new(),
+                                finished: false,
+                            });
+                        }
                         return Err(
-                            "One or more placement slots exceed exhaustive precomputation limits (>16 non-notchable overlap voxels or >65,536 notchable combinations). Switch Search mode to 'Auto', 'Sampled', or 'Hill-climb'."
+                            "One or more placement slots exceed exhaustive limits (>64 total overlap voxels or >16 placement slots). Switch Search mode to 'Auto', 'Sampled', or 'Hill-climb'."
                                 .to_string(),
                         );
                     }
@@ -1489,9 +2790,15 @@ impl IncrementalGenerator {
             let mut disasm = Disassembler::new();
             let mut direct_analysis = direct_analysis;
             let (init_elite, seed_elite) = if let Some(ref occ) = seed_occ_mapped {
-                if options.no_overhang_only {
+                if options.no_overhang_only
+                    || options.piece_fills_dimension
+                    || options.equal_per_dimension
+                    || options.balanced_pieces
+                {
                     let mut tmp_occ = vec![0u32; total];
                     let mut tmp_stamp = 0u32;
+                    let mut counts = Vec::with_capacity(slot_count);
+                    let mut dmasks = Vec::with_capacity(slot_count);
                     for si in 0..slot_count {
                         let id = (si + 1) as u8;
                         let voxels: Vec<usize> = occ
@@ -1499,13 +2806,50 @@ impl IncrementalGenerator {
                             .enumerate()
                             .filter_map(|(off, &v)| (v == id).then_some(off))
                             .collect();
-                        if !has_no_overhang_offsets(max, &voxels, &[], &mut tmp_occ, &mut tmp_stamp)
+                        counts.push(voxels.len());
+                        let dm = bridged_dims_mask(max, puzzle_bounds, &voxels, &[]);
+                        dmasks.push(dm);
+                        if options.no_overhang_only
+                            && !has_no_overhang_offsets(
+                                max,
+                                &voxels,
+                                &[],
+                                &mut tmp_occ,
+                                &mut tmp_stamp,
+                            )
                         {
                             return Err(format!(
                                 "Starting solution piece for placement P{} has overhangs. Turn off 'No overhang' if the starting solution has pieces with overhangs.",
                                 si + 1
                             ));
                         }
+                        if (options.piece_fills_dimension || options.equal_per_dimension)
+                            && !fills_dimension_offsets(max, puzzle_bounds, &voxels, &[])
+                        {
+                            return Err(format!(
+                                "Starting solution piece for placement P{} does not bridge a full dimension of the puzzle. Turn off 'Piece fills dimension' / 'Equal on each dimension' to evolve from this solution.",
+                                si + 1
+                            ));
+                        }
+                    }
+                    if options.equal_per_dimension
+                        && !dim_masks_can_be_equal(&dmasks, puzzle_bounds.active_dims_mask())
+                    {
+                        return Err(
+                            "Starting solution pieces are not equally distributed across the puzzle's dimensions. Turn off 'Equal on each dimension' to evolve from this solution."
+                                .to_string(),
+                        );
+                    }
+                    if options.balanced_pieces
+                        && !counts_are_balanced(&counts, options.max_piece_diff)
+                    {
+                        let lo = counts.iter().copied().min().unwrap_or(0);
+                        let hi = counts.iter().copied().max().unwrap_or(0);
+                        return Err(format!(
+                            "Starting solution pieces differ by {} blocks ({lo}..{hi}), exceeding max difference {}. Increase 'Max block difference' or turn off 'Balanced pieces'.",
+                            hi.saturating_sub(lo),
+                            options.max_piece_diff
+                        ));
                     }
                 }
                 let (lvl, moves, faces) = evaluate_seed_occ_baseline(
@@ -1561,6 +2905,7 @@ impl IncrementalGenerator {
             return Ok(Self {
                 options,
                 max,
+                puzzle_bounds,
                 slot_count,
                 ov_offsets,
                 ov_words: ov_words.max(1),
@@ -1584,8 +2929,11 @@ impl IncrementalGenerator {
                 used0: 0,
                 chosen: vec![0usize; slot_count],
                 used_ov_count: 0,
+                min_empty_ov,
                 max_empty_ov,
                 stack: Vec::new(),
+                free_cands: Vec::new(),
+                lock_table: None,
                 disasm,
                 seen_fast: HashSet::with_hasher(GenFxBuildHasher),
                 seen_keys: HashSet::with_hasher(GenFxBuildHasher),
@@ -1593,6 +2941,8 @@ impl IncrementalGenerator {
                 use_fast_dedup: false,
                 canonical_tree_pruning: false,
                 rot_to_root: Vec::new(),
+                holey_orbits: Vec::new(),
+                active_holey_orbit: None,
                 min_retain_rank: 0,
                 direct_analysis,
                 direct_placements,
@@ -1603,6 +2953,7 @@ impl IncrementalGenerator {
                 cached_ro_count: 0,
                 constructive: Some(state),
                 hill_climb: None,
+                voxel_exhaustive: None,
                 stats: GeneratorStats {
                     is_sampled: true,
                     is_hill_climb: want_hill_climb,
@@ -1620,6 +2971,7 @@ impl IncrementalGenerator {
             let mut pats = if options.notchable_only {
                 build_notchable_slot_patterns(
                     max,
+                    puzzle_bounds,
                     &slot_voxels[si],
                     &slot_fixed[si],
                     &precomputed_slices[si],
@@ -1630,6 +2982,7 @@ impl IncrementalGenerator {
             } else {
                 build_general_slot_patterns(
                     max,
+                    puzzle_bounds,
                     &slot_voxels[si],
                     &slot_fixed[si],
                     &slot_rems[si],
@@ -1651,6 +3004,36 @@ impl IncrementalGenerator {
             slot_patterns.push(pats);
         }
 
+        let lock_table = if single_word
+            && ov_count > 0
+            && options.disassemble_only
+            && !has_cage
+            && (2..=MAX_LOCK_SLOTS).contains(&slot_count)
+        {
+            let (lt, ov_shift_next) =
+                build_fast_lock_table(max, slot_count, &slot_fixed, &ov_offsets, &ov_index);
+            for pats in &mut slot_patterns {
+                for pat in pats.iter_mut() {
+                    let mut m = pat.bit0;
+                    let mut shifted = [0u64; 3];
+                    while m != 0 {
+                        let b = m.trailing_zeros() as usize;
+                        m &= m - 1;
+                        for ax in 0..3 {
+                            let nb = ov_shift_next[b][ax];
+                            if nb < 64 {
+                                shifted[ax] |= 1u64 << nb;
+                            }
+                        }
+                    }
+                    pat.shifted_bit0 = shifted;
+                }
+            }
+            Some(Arc::new(lt))
+        } else {
+            None
+        };
+
         if single_word {
             if let Some(err) = find_incompatible_slot_pairs_u64(
                 &slot_patterns,
@@ -1658,6 +3041,46 @@ impl IncrementalGenerator {
                 options.require_connected,
             ) {
                 return Err(err);
+            }
+        }
+
+        // Early feasibility checks before starting search.
+        if options.balanced_pieces && slot_count > 1 {
+            let mut max_of_mins = 0usize;
+            let mut min_of_maxs = usize::MAX;
+            for si in 0..slot_count {
+                let fixed_len = slot_fixed[si].len();
+                let mut lo = usize::MAX;
+                let mut hi = 0usize;
+                for p in &slot_patterns[si] {
+                    let v = fixed_len + p.bit_count;
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+                max_of_mins = max_of_mins.max(lo);
+                min_of_maxs = min_of_maxs.min(hi);
+            }
+            if max_of_mins.saturating_sub(min_of_maxs) > options.max_piece_diff {
+                return Err(format!(
+                    "No balanced puzzle is possible with max block difference {} (placement piece sizes cannot overlap within that range).",
+                    options.max_piece_diff
+                ));
+            }
+        }
+        if options.equal_per_dimension && slot_count > 1 {
+            let active_dims = puzzle_bounds.active_dims_mask();
+            let slot_union_masks: Vec<u8> = (0..slot_count)
+                .map(|si| {
+                    slot_patterns[si]
+                        .iter()
+                        .fold(0u8, |acc, p| acc | (p.dim_mask & active_dims))
+                })
+                .collect();
+            if !dim_masks_can_be_equal(&slot_union_masks, active_dims) {
+                return Err(
+                    "Placement volumes cannot be distributed equally across the puzzle's dimensions with the selected constraints."
+                        .to_string(),
+                );
             }
         }
 
@@ -1673,6 +3096,7 @@ impl IncrementalGenerator {
                 &ov_index,
                 max,
                 aligned_cage.as_ref(),
+                options.collapse_mirrors,
             )
         } else {
             None
@@ -1764,6 +3188,28 @@ impl IncrementalGenerator {
             Vec::new()
         };
 
+        let holey_orbits = if !want_hill_climb
+            && !has_cage
+            && options.disassemble_only
+            && options.allow_empty
+            && single_word
+            && ov_count > 0
+            && canonical_tree_pruning
+            && (3..=8).contains(&slot_count)
+        {
+            build_holey_first_move_orbits(
+                max,
+                slot_count,
+                &slot_fixed,
+                &slot_patterns,
+                &ov_offsets,
+                &ov_index,
+                fast_rot.as_ref().unwrap(),
+            )
+        } else {
+            Vec::new()
+        };
+
         let cached_ro_count: usize = slot_patterns
             .iter()
             .flat_map(|pats| pats.iter())
@@ -1787,11 +3233,23 @@ impl IncrementalGenerator {
                     }
                     let Some(pi) = slot_patterns[si].iter().position(|p| p.bit0 == target_bit0)
                     else {
-                        let hint = match (options.notchable_only, options.no_overhang_only) {
-                            (true, true) => " Turn off 'Notchable only' or 'No overhang' if the starting solution has non-notchable cuts or overhangs.",
-                            (true, false) => " Turn off 'Notchable only' if the starting solution has non-notchable cuts.",
-                            (false, true) => " Turn off 'No overhang' if the starting solution has pieces with overhangs.",
-                            (false, false) => "",
+                        let mut turn_off = Vec::new();
+                        if options.notchable_only {
+                            turn_off.push("'Notchable only'");
+                        }
+                        if options.no_overhang_only {
+                            turn_off.push("'No overhang'");
+                        }
+                        if options.piece_fills_dimension || options.equal_per_dimension {
+                            turn_off.push("'Piece fills dimension'");
+                        }
+                        let hint = if turn_off.is_empty() {
+                            String::new()
+                        } else {
+                            format!(
+                                " Turn off {} if the starting solution does not satisfy those constraints.",
+                                turn_off.join(" or ")
+                            )
                         };
                         return Err(format!(
                             "Starting solution piece for placement P{} does not match the current generator constraints.{hint}",
@@ -1801,6 +3259,31 @@ impl IncrementalGenerator {
                     used0 |= target_bit0;
                     used_cnt += slot_patterns[si][pi].bit_count;
                     seed_chosen.push(pi);
+                }
+                if options.equal_per_dimension {
+                    let dmasks: Vec<u8> = (0..slot_count)
+                        .map(|si| slot_patterns[si][seed_chosen[si]].dim_mask)
+                        .collect();
+                    if !dim_masks_can_be_equal(&dmasks, puzzle_bounds.active_dims_mask()) {
+                        return Err(
+                            "Starting solution pieces are not equally distributed across the puzzle's dimensions. Turn off 'Equal on each dimension' to evolve from this solution."
+                                .to_string(),
+                        );
+                    }
+                }
+                if options.balanced_pieces {
+                    let counts: Vec<usize> = (0..slot_count)
+                        .map(|si| slot_fixed[si].len() + slot_patterns[si][seed_chosen[si]].bit_count)
+                        .collect();
+                    if !counts_are_balanced(&counts, options.max_piece_diff) {
+                        let lo = counts.iter().copied().min().unwrap_or(0);
+                        let hi = counts.iter().copied().max().unwrap_or(0);
+                        return Err(format!(
+                            "Starting solution pieces differ by {} blocks ({lo}..{hi}), exceeding max difference {}. Increase 'Max block difference' or turn off 'Balanced pieces'.",
+                            hi.saturating_sub(lo),
+                            options.max_piece_diff
+                        ));
+                    }
                 }
                 let (lvl, moves, faces) = evaluate_seed_occ_baseline(
                     occ,
@@ -1847,6 +3330,7 @@ impl IncrementalGenerator {
         let mut gen = Self {
             options,
             max,
+            puzzle_bounds,
             slot_count,
             ov_offsets,
             ov_words: ov_words.max(1),
@@ -1870,8 +3354,11 @@ impl IncrementalGenerator {
             used0: 0,
             chosen: vec![0usize; slot_count],
             used_ov_count: 0,
+            min_empty_ov,
             max_empty_ov,
             stack: Vec::with_capacity(slot_count + 1),
+            free_cands: Vec::with_capacity(slot_count + 1),
+            lock_table: lock_table.clone(),
             disasm,
             seen_fast: HashSet::with_hasher(GenFxBuildHasher),
             seen_keys: HashSet::with_hasher(GenFxBuildHasher),
@@ -1879,6 +3366,8 @@ impl IncrementalGenerator {
             use_fast_dedup,
             canonical_tree_pruning,
             rot_to_root,
+            holey_orbits,
+            active_holey_orbit: None,
             min_retain_rank: 0,
             direct_analysis,
             direct_placements,
@@ -1889,6 +3378,7 @@ impl IncrementalGenerator {
             cached_ro_count,
             constructive: None,
             hill_climb,
+            voxel_exhaustive: None,
             stats: GeneratorStats {
                 is_sampled: is_hc,
                 is_hill_climb: is_hc,
@@ -1910,6 +3400,9 @@ impl IncrementalGenerator {
                 gen.finished = true;
             }
         } else {
+            let init_lock_adj = lock_table
+                .as_deref()
+                .map_or([[0u16; MAX_LOCK_SLOTS]; 3], |lt| lt.fixed_blocks);
             gen.stack.push(ExactCoverFrame {
                 depth: 0,
                 slot_idx: root_slot,
@@ -1917,6 +3410,11 @@ impl IncrementalGenerator {
                 end_idx: root_len,
                 slot_cands: all_cands,
                 assigned_slots_mask: 1u64 << root_slot,
+                placed_min: usize::MAX,
+                placed_max: 0,
+                dim_only_counts: [0; 8],
+                dim_touch_counts: [0; 8],
+                lock_adj: init_lock_adj,
                 placed: None,
             });
         }
@@ -1970,6 +3468,7 @@ impl IncrementalGenerator {
         let mut probe = Self {
             options: self.options.clone(),
             max: self.max,
+            puzzle_bounds: self.puzzle_bounds,
             slot_count: self.slot_count,
             ov_offsets: self.ov_offsets.clone(),
             ov_words: self.ov_words,
@@ -1993,8 +3492,11 @@ impl IncrementalGenerator {
             used0: 0,
             chosen: vec![0usize; self.slot_count],
             used_ov_count: 0,
+            min_empty_ov: self.min_empty_ov,
             max_empty_ov: self.max_empty_ov,
             stack: Vec::with_capacity(self.slot_count + 1),
+            free_cands: Vec::with_capacity(self.slot_count + 1),
+            lock_table: self.lock_table.clone(),
             disasm: Disassembler::new(),
             seen_fast: HashSet::with_hasher(GenFxBuildHasher),
             seen_keys: HashSet::with_hasher(GenFxBuildHasher),
@@ -2002,6 +3504,8 @@ impl IncrementalGenerator {
             use_fast_dedup: self.use_fast_dedup,
             canonical_tree_pruning: self.canonical_tree_pruning,
             rot_to_root: self.rot_to_root.clone(),
+            holey_orbits: self.holey_orbits.clone(),
+            active_holey_orbit: None,
             min_retain_rank: 0,
             direct_analysis: self.direct_analysis.clone(),
             direct_placements: self.direct_placements.clone(),
@@ -2012,6 +3516,7 @@ impl IncrementalGenerator {
             cached_ro_count: self.cached_ro_count,
             constructive: None,
             hill_climb: None,
+            voxel_exhaustive: None,
             stats: GeneratorStats::default(),
             solutions: Vec::new(),
             retained_keys: Vec::new(),
@@ -2020,6 +3525,10 @@ impl IncrementalGenerator {
         let all_cands: Vec<Vec<usize>> = (0..self.slot_count)
             .map(|si| (0..self.slot_patterns[si].len()).collect())
             .collect();
+        let init_lock_adj = self
+            .lock_table
+            .as_deref()
+            .map_or([[0u16; MAX_LOCK_SLOTS]; 3], |lt| lt.fixed_blocks);
         probe.stack.push(ExactCoverFrame {
             depth: 0,
             slot_idx: self.root_slot,
@@ -2027,6 +3536,11 @@ impl IncrementalGenerator {
             end_idx: root_idx + 1,
             slot_cands: all_cands,
             assigned_slots_mask: 1u64 << self.root_slot,
+            placed_min: usize::MAX,
+            placed_max: 0,
+            dim_only_counts: [0; 8],
+            dim_touch_counts: [0; 8],
+            lock_adj: init_lock_adj,
             placed: None,
         });
         let _ = probe.step_budget_u64(1);
@@ -2091,6 +3605,792 @@ impl IncrementalGenerator {
             && !self.options.diverse_moves_only
     }
 
+    /// True if this generator can offload its last 2 exact-cover depths (`slot_count - 2`)
+    /// to the `wgpu` GPU compute shader.
+    pub fn supports_gpu_exact_cover(&self) -> bool {
+        self.options.use_gpu
+            && self.single_word
+            && self.first_move_tasks.is_none()
+            && self.constructive.is_none()
+            && self.hill_climb.is_none()
+            && self.voxel_exhaustive.is_none()
+            && !self.slot_patterns.is_empty()
+            && (4..=8).contains(&self.slot_count)
+            && self.slot_patterns.iter().all(|p| p.len() <= u16::MAX as usize)
+    }
+
+    /// True if this generator can use Holey First-Move Closure orbits on the GPU.
+    pub fn has_gpu_holey_orbits(&self) -> bool {
+        self.supports_gpu_exact_cover() && !self.holey_orbits.is_empty()
+    }
+
+    /// Build weighted depth-1 `ExactCoverWorkItem`s across all canonical Holey First-Move Orbits
+    /// (`prefix[0] = (0x80 | orbit_idx, 0)`), summing to `CHECKPOINT_TOTAL_WEIGHT`.
+    pub fn initial_gpu_holey_orbit_work_items(&self) -> Vec<ExactCoverWorkItem> {
+        if self.holey_orbits.is_empty() || self.slot_patterns.is_empty() {
+            return Vec::new();
+        }
+        const TARGET_SHARDS: usize = 4_096;
+        let ov_count = self.ov_offsets.len();
+        let max_filled = ov_count.saturating_sub(self.min_empty_ov);
+        let min_filled = ov_count.saturating_sub(self.max_empty_ov);
+        let req_mask = self.required_bit0;
+        let balanced = self.options.balanced_pieces;
+        let max_diff = self.options.max_piece_diff;
+
+        // (orbit_idx, s0, pi0, s1, cc1, est)
+        let mut roots: Vec<(usize, usize, usize, usize, usize, f64)> = Vec::new();
+        let mut total_cc = 0usize;
+        let mut total_est = 0.0f64;
+
+        for (oi, orb) in self.holey_orbits.iter().enumerate() {
+            let ax = (orb.dir / 2) as usize;
+            let is_neg = (orb.dir & 1) != 0;
+            // Pre-filter each slot's patterns by static fixed-voxel bans.
+            let mut slot_allowed: Vec<Vec<usize>> = Vec::with_capacity(self.slot_count);
+            let mut ok_orb = true;
+            for si in 0..self.slot_count {
+                let in_s = (orb.smask & (1u8 << si)) != 0;
+                let forb = if in_s {
+                    orb.forbidden_s
+                } else {
+                    orb.forbidden_ns
+                };
+                let cands: Vec<usize> = self.slot_patterns[si]
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| (p.bit0 & forb) == 0)
+                    .map(|(pi, _)| pi)
+                    .collect();
+                if cands.is_empty() {
+                    ok_orb = false;
+                    break;
+                }
+                slot_allowed.push(cands);
+            }
+            if !ok_orb {
+                continue;
+            }
+            let s0 = (0..self.slot_count)
+                .min_by_key(|&si| slot_allowed[si].len())
+                .unwrap_or(0);
+            let s0_in_s = (orb.smask & (1u8 << s0)) != 0;
+            let fixed_s0 = self.slot_fixed[s0].len();
+
+            for &pi0 in &slot_allowed[s0] {
+                let p0 = &self.slot_patterns[s0][pi0];
+                if p0.bit_count > max_filled {
+                    continue;
+                }
+                let v0 = fixed_s0 + p0.bit_count;
+                let u0 = p0.bit0;
+                let s0_sh = p0.shifted_bit0[ax];
+
+                let mut best_s1 = 0usize;
+                let mut best_len = usize::MAX;
+                let mut rem_union = 0u64;
+                let mut sum_min_b = 0usize;
+                let mut sum_max_b = 0usize;
+                let mut est = 1.0f64;
+                let mut possible = true;
+
+                for s2 in 0..self.slot_count {
+                    if s2 == s0 {
+                        continue;
+                    }
+                    let s2_in_s = (orb.smask & (1u8 << s2)) != 0;
+                    let fixed_s2 = self.slot_fixed[s2].len();
+                    let mut cnt = 0usize;
+                    let mut s_min = usize::MAX;
+                    let mut s_max = 0usize;
+                    for &pi2 in &slot_allowed[s2] {
+                        let p2 = &self.slot_patterns[s2][pi2];
+                        if (p2.bit0 & u0) != 0 {
+                            continue;
+                        }
+                        if s0_in_s != s2_in_s {
+                            let clash = if s0_in_s {
+                                if !is_neg {
+                                    (s0_sh & p2.bit0) != 0
+                                } else {
+                                    (p2.shifted_bit0[ax] & u0) != 0
+                                }
+                            } else if !is_neg {
+                                (p2.shifted_bit0[ax] & u0) != 0
+                            } else {
+                                (s0_sh & p2.bit0) != 0
+                            };
+                            if clash {
+                                continue;
+                            }
+                        }
+                        if balanced {
+                            let v2 = fixed_s2 + p2.bit_count;
+                            if v2.max(v0) - v2.min(v0) > max_diff {
+                                continue;
+                            }
+                        }
+                        cnt += 1;
+                        rem_union |= p2.bit0;
+                        s_min = s_min.min(p2.bit_count);
+                        s_max = s_max.max(p2.bit_count);
+                    }
+                    if cnt == 0 {
+                        possible = false;
+                        break;
+                    }
+                    sum_min_b += s_min;
+                    sum_max_b += s_max;
+                    est *= cnt as f64;
+                    if cnt < best_len {
+                        best_len = cnt;
+                        best_s1 = s2;
+                    }
+                }
+                if !possible {
+                    continue;
+                }
+                let req_ok = ((u0 | rem_union) & req_mask) == req_mask;
+                let max_p = p0.bit_count
+                    + ((rem_union & !u0).count_ones() as usize).min(sum_max_b);
+                let min_p = p0.bit_count + sum_min_b;
+                if req_ok && max_p >= min_filled && min_p <= max_filled {
+                    let est = est.clamp(1.0, 1e200);
+                    total_cc = total_cc.saturating_add(best_len);
+                    total_est += est;
+                    roots.push((oi, s0, pi0, best_s1, best_len, est));
+                }
+            }
+        }
+
+        let mut items = Vec::new();
+        let mut item_ests = Vec::new();
+        if total_cc <= TARGET_SHARDS {
+            items.reserve(total_cc);
+            item_ests.reserve(total_cc);
+            for (oi, s0, pi0, s1, cc, est) in roots {
+                let per = est / (cc as f64);
+                for c in 0..cc {
+                    items.push(ExactCoverWorkItem {
+                        prefix: vec![(0x80 | (oi as u8), 0), (s0 as u8, pi0)],
+                        slot_idx: s1 as u8,
+                        start_idx: c,
+                        end_idx: c + 1,
+                        weight: 0,
+                    });
+                    item_ests.push(per);
+                }
+            }
+        } else {
+            let inv_total = if total_est > 0.0 { 1.0 / total_est } else { 0.0 };
+            for (oi, s0, pi0, s1, cc, est) in roots {
+                let target_chunks = if inv_total > 0.0 {
+                    ((est * inv_total) * (TARGET_SHARDS as f64)).round() as usize
+                } else {
+                    1
+                };
+                let chunks = target_chunks.clamp(1, cc);
+                let base = cc / chunks;
+                let rem = cc % chunks;
+                let mut cur = 0usize;
+                for k in 0..chunks {
+                    let len = base + usize::from(k < rem);
+                    let end = cur + len;
+                    items.push(ExactCoverWorkItem {
+                        prefix: vec![(0x80 | (oi as u8), 0), (s0 as u8, pi0)],
+                        slot_idx: s1 as u8,
+                        start_idx: cur,
+                        end_idx: end,
+                        weight: 0,
+                    });
+                    item_ests.push(est * (len as f64 / cc as f64));
+                    cur = end;
+                }
+            }
+        }
+
+        if !items.is_empty() {
+            let mut weights = vec![0u64; items.len()];
+            assign_proportional_weights(&mut weights, &item_ests);
+            for (it, w) in items.iter_mut().zip(weights) {
+                it.weight = w;
+            }
+            if self.options.randomized && items.len() > 1 {
+                let mut rng = Rng::new(self.options.seed ^ 0x517c_c1b7_2722_0a95);
+                rng.shuffle(&mut items);
+            }
+        }
+        items
+    }
+
+    /// Create a reusable GPU exact-cover compute engine for this generator's pattern tables.
+    #[cfg(feature = "gpu")]
+    pub fn create_gpu_exact_cover_engine(
+        &self,
+    ) -> Result<crate::gpu_gen::GpuExactCoverEngine, String> {
+        let ov_count = self.ov_offsets.len();
+        let min_filled = ov_count.saturating_sub(self.max_empty_ov);
+        let max_filled = ov_count.saturating_sub(self.min_empty_ov);
+        let fixed_lens: Vec<usize> = self.slot_fixed.iter().map(Vec::len).collect();
+        crate::gpu_gen::GpuExactCoverEngine::new(
+            self.slot_count,
+            ov_count,
+            min_filled,
+            max_filled,
+            self.required_bit0,
+            &fixed_lens,
+            &self.slot_patterns,
+            self.lock_table.as_deref(),
+            self.fast_rot.as_ref(),
+            self.canonical_tree_pruning,
+            self.options.balanced_pieces,
+            self.options.max_piece_diff,
+            self.options.equal_per_dimension,
+            self.puzzle_bounds.active_dims_mask(),
+            &self.holey_orbits,
+        )
+    }
+
+    /// Advance the CPU exact-cover DFS only down to depth `slot_count - 2`, pushing surviving
+    /// `(slot_count - 2)`-piece prefixes into `out` for batch GPU evaluation.
+    #[cfg(feature = "gpu")]
+    pub fn collect_gpu_exact_cover_tasks(
+        &mut self,
+        max_tasks: usize,
+        out: &mut Vec<crate::gpu_gen::GpuExactCoverTask>,
+    ) -> StepStatus {
+        if self.finished {
+            return StepStatus::Finished;
+        }
+        let ov_count = self.ov_offsets.len();
+        let req_mask = self.required_bit0;
+        let max_filled = ov_count.saturating_sub(self.min_empty_ov);
+        let min_filled = ov_count.saturating_sub(self.max_empty_ov);
+        let slot_count = self.slot_count;
+        let target_depth = slot_count.saturating_sub(2);
+        let balanced = self.options.balanced_pieces;
+        let max_diff = self.options.max_piece_diff;
+        let active_orb = self
+            .active_holey_orbit
+            .and_then(|oi| self.holey_orbits.get(oi).map(|o| (oi, o.clone())));
+
+        while out.len() < max_tasks {
+            let Some(frame) = self.stack.last_mut() else {
+                self.stats.progress = 100_000;
+                self.finished = true;
+                return StepStatus::Finished;
+            };
+            let depth = frame.depth;
+            let slot_idx = frame.slot_idx;
+
+            if let Some(prev_pi) = frame.placed.take() {
+                let prev = &self.slot_patterns[slot_idx][prev_pi];
+                self.used0 &= !prev.bit0;
+                self.used[0] = self.used0;
+                self.used_ov_count -= prev.bit_count;
+            }
+
+            if frame.next_idx >= frame.end_idx
+                || frame.next_idx >= frame.slot_cands[slot_idx].len()
+            {
+                let popped = self.stack.pop().unwrap();
+                self.free_cands.push(popped.slot_cands);
+                continue;
+            }
+
+            let pat_idx = frame.slot_cands[slot_idx][frame.next_idx];
+            frame.next_idx += 1;
+
+            let pat_bit0 = self.slot_patterns[slot_idx][pat_idx].bit0;
+            if (pat_bit0 & self.used0) != 0 {
+                continue;
+            }
+
+            if active_orb.is_none() && self.canonical_tree_pruning && depth > 0 {
+                let root_bit0 = self.slot_patterns[self.root_slot][self.chosen[self.root_slot]].bit0;
+                let rt = self.fast_rot.as_ref().unwrap();
+                let mut smaller = false;
+                for &r in &self.rot_to_root[slot_idx] {
+                    if rotate_bits_u64(pat_bit0, &rt.bit_perm[r], ov_count) < root_bit0 {
+                        smaller = true;
+                        break;
+                    }
+                }
+                if smaller {
+                    self.stats.pruned += 1;
+                    continue;
+                }
+            }
+
+            let added = self.slot_patterns[slot_idx][pat_idx].bit_count;
+            if self.used_ov_count + added > max_filled {
+                self.stats.pruned += 1;
+                continue;
+            }
+            let piece_voxels = self.slot_fixed[slot_idx].len() + added;
+            let new_min = frame.placed_min.min(piece_voxels);
+            let new_max = frame.placed_max.max(piece_voxels);
+            if balanced && new_max.saturating_sub(new_min) > max_diff {
+                self.stats.pruned += 1;
+                continue;
+            }
+
+            let mut new_lock_adj = frame.lock_adj;
+            let mut orb_s_used = 0u64;
+            let mut orb_ns_used = 0u64;
+            let mut orb_s_sh = 0u64;
+            let mut orb_ns_sh = 0u64;
+            if let Some((_, ref orb)) = active_orb {
+                let ax = (orb.dir / 2) as usize;
+                let is_neg = (orb.dir & 1) != 0;
+                let in_s = (orb.smask & (1u8 << slot_idx)) != 0;
+                let forb = if in_s { orb.forbidden_s } else { orb.forbidden_ns };
+                if (pat_bit0 & forb) != 0 {
+                    self.stats.pruned += 1;
+                    continue;
+                }
+                let prev_placed_mask = frame.assigned_slots_mask & !(1u64 << slot_idx);
+                let mut pm = prev_placed_mask;
+                while pm != 0 {
+                    let sj = pm.trailing_zeros() as usize;
+                    pm &= pm - 1;
+                    let qp = &self.slot_patterns[sj][self.chosen[sj]];
+                    if (orb.smask & (1u8 << sj)) != 0 {
+                        orb_s_used |= qp.bit0;
+                        orb_s_sh |= qp.shifted_bit0[ax];
+                    } else {
+                        orb_ns_used |= qp.bit0;
+                        orb_ns_sh |= qp.shifted_bit0[ax];
+                    }
+                }
+                let p_sh = self.slot_patterns[slot_idx][pat_idx].shifted_bit0[ax];
+                if in_s {
+                    orb_s_used |= pat_bit0;
+                    orb_s_sh |= p_sh;
+                } else {
+                    orb_ns_used |= pat_bit0;
+                    orb_ns_sh |= p_sh;
+                }
+                let blocked = if !is_neg {
+                    (orb_s_sh & orb_ns_used) != 0
+                } else {
+                    (orb_ns_sh & orb_s_used) != 0
+                };
+                if blocked {
+                    self.stats.pruned += 1;
+                    continue;
+                }
+            } else if let Some(ref lt) = self.lock_table {
+                let prev_placed_mask = frame.assigned_slots_mask & !(1u64 << slot_idx);
+                lt.apply_placed(
+                    &mut new_lock_adj,
+                    slot_idx,
+                    &self.slot_patterns[slot_idx][pat_idx],
+                    prev_placed_mask,
+                    &self.slot_patterns,
+                    &self.chosen,
+                );
+                if lt.is_all_locked(&new_lock_adj) {
+                    self.stats.pruned += 1;
+                    continue;
+                }
+            }
+
+            let new_used = self.used0 | pat_bit0;
+            self.used0 = new_used;
+            self.used[0] = new_used;
+            self.used_ov_count += added;
+            self.chosen[slot_idx] = pat_idx;
+            frame.placed = Some(pat_idx);
+            let assigned_mask = frame.assigned_slots_mask;
+
+            if depth + 1 == target_depth {
+                // Exactly 2 unassigned slots remain -> hand off to GPU!
+                let mut rem_slots = [0usize; 2];
+                let mut ri = 0usize;
+                for s2 in 0..slot_count {
+                    if (assigned_mask & (1u64 << s2)) == 0 {
+                        rem_slots[ri] = s2;
+                        ri += 1;
+                    }
+                }
+                // Pick the slot with fewer patterns as `last_slot_a` to minimize Y workgroups.
+                let (sa, sb) = if self.slot_patterns[rem_slots[0]].len()
+                    <= self.slot_patterns[rem_slots[1]].len()
+                {
+                    (rem_slots[0], rem_slots[1])
+                } else {
+                    (rem_slots[1], rem_slots[0])
+                };
+                let mut ch = [0u32; 8];
+                for s in 0..slot_count {
+                    if (assigned_mask & (1u64 << s)) != 0 {
+                        ch[s] = self.chosen[s] as u32;
+                    }
+                }
+                let mut la = [0u32; 24];
+                let orbit_id = if let Some((oi, _)) = active_orb {
+                    // Pack orbit bitmasks directly into `lock_adj[0..8]`!
+                    la[0] = orb_s_used as u32;
+                    la[1] = (orb_s_used >> 32) as u32;
+                    la[2] = orb_ns_used as u32;
+                    la[3] = (orb_ns_used >> 32) as u32;
+                    la[4] = orb_s_sh as u32;
+                    la[5] = (orb_s_sh >> 32) as u32;
+                    la[6] = orb_ns_sh as u32;
+                    la[7] = (orb_ns_sh >> 32) as u32;
+                    oi as u32
+                } else {
+                    for ax in 0..3 {
+                        for s in 0..slot_count {
+                            la[ax * 8 + s] = new_lock_adj[ax][s] as u32;
+                        }
+                    }
+                    u32::MAX
+                };
+                out.push(crate::gpu_gen::GpuExactCoverTask {
+                    chosen: ch,
+                    used_lo: new_used as u32,
+                    used_hi: (new_used >> 32) as u32,
+                    used_ov_count: self.used_ov_count as u32,
+                    placed_min: new_min as u32,
+                    placed_max: new_max as u32,
+                    last_slot_a: sa as u32,
+                    last_slot_b: sb as u32,
+                    orbit_idx: orbit_id,
+                    lock_adj: la,
+                });
+                continue;
+            }
+
+            // Forward-check remaining unassigned slots and pick MRV slot for depth + 1.
+            let canon_filter_d0 = active_orb.is_none() && depth == 0 && self.canonical_tree_pruning;
+            let mut next_cands: Vec<Vec<usize>> = if let Some(mut recycled) = self.free_cands.pop() {
+                for v in &mut recycled {
+                    v.clear();
+                }
+                recycled
+            } else {
+                vec![Vec::new(); slot_count]
+            };
+            let mut rem_union = 0u64;
+            let mut sum_rem_min_bits = 0usize;
+            let mut sum_rem_max_bits = 0usize;
+            let mut possible = true;
+            let mut best_next_slot = 0usize;
+            let mut best_next_len = usize::MAX;
+            {
+                let parent_cands = &self.stack.last().unwrap().slot_cands;
+                let root_bit0 = if canon_filter_d0 {
+                    self.slot_patterns[self.root_slot][self.chosen[self.root_slot]].bit0
+                } else {
+                    0
+                };
+                for s2 in 0..slot_count {
+                    if (assigned_mask & (1u64 << s2)) != 0 {
+                        continue;
+                    }
+                    let pats = &self.slot_patterns[s2];
+                    let fixed_len = self.slot_fixed[s2].len();
+                    let dst = &mut next_cands[s2];
+                    let mut s_min_b = usize::MAX;
+                    let mut s_max_b = 0usize;
+                    let orb_s2 = active_orb.as_ref().map(|(_, orb)| {
+                        let in_s = (orb.smask & (1u8 << s2)) != 0;
+                        let ax = (orb.dir / 2) as usize;
+                        let is_neg = (orb.dir & 1) != 0;
+                        (in_s, ax, is_neg)
+                    });
+                    for &pi in &parent_cands[s2] {
+                        let pat = &pats[pi];
+                        let b = pat.bit0;
+                        if (b & new_used) == 0 {
+                            if let Some((in_s, ax, is_neg)) = orb_s2 {
+                                let clash = if in_s {
+                                    if !is_neg {
+                                        (pat.shifted_bit0[ax] & orb_ns_used) != 0
+                                    } else {
+                                        (orb_ns_sh & b) != 0
+                                    }
+                                } else if !is_neg {
+                                    (orb_s_sh & b) != 0
+                                } else {
+                                    (pat.shifted_bit0[ax] & orb_s_used) != 0
+                                };
+                                if clash {
+                                    continue;
+                                }
+                            }
+                            if canon_filter_d0 {
+                                let rt = self.fast_rot.as_ref().unwrap();
+                                if self.rot_to_root[s2]
+                                    .iter()
+                                    .any(|&r| rotate_bits_u64(b, &rt.bit_perm[r], ov_count) < root_bit0)
+                                {
+                                    continue;
+                                }
+                            }
+                            if balanced {
+                                let v2 = fixed_len + pat.bit_count;
+                                if v2.max(new_max) - v2.min(new_min) > max_diff {
+                                    continue;
+                                }
+                            }
+                            dst.push(pi);
+                            rem_union |= b;
+                            s_min_b = s_min_b.min(pat.bit_count);
+                            s_max_b = s_max_b.max(pat.bit_count);
+                        }
+                    }
+                    let len = dst.len();
+                    if len == 0 {
+                        possible = false;
+                        break;
+                    }
+                    sum_rem_min_bits += s_min_b;
+                    sum_rem_max_bits += s_max_b;
+                    if len < best_next_len {
+                        best_next_len = len;
+                        best_next_slot = s2;
+                    }
+                }
+            }
+
+            if possible {
+                let req_ok = ((new_used | rem_union) & req_mask) == req_mask;
+                let max_possible = self.used_ov_count
+                    + ((rem_union & !new_used).count_ones() as usize).min(sum_rem_max_bits);
+                let min_possible = self.used_ov_count + sum_rem_min_bits;
+                if req_ok && max_possible >= min_filled && min_possible <= max_filled {
+                    let child_end = next_cands[best_next_slot].len();
+                    self.stack.push(ExactCoverFrame {
+                        depth: depth + 1,
+                        slot_idx: best_next_slot,
+                        next_idx: 0,
+                        end_idx: child_end,
+                        slot_cands: next_cands,
+                        assigned_slots_mask: assigned_mask | (1u64 << best_next_slot),
+                        placed_min: new_min,
+                        placed_max: new_max,
+                        dim_only_counts: [0; 8],
+                        dim_touch_counts: [0; 8],
+                        lock_adj: new_lock_adj,
+                        placed: None,
+                    });
+                } else {
+                    self.free_cands.push(next_cands);
+                    self.stats.pruned += 1;
+                }
+            } else {
+                self.free_cands.push(next_cands);
+                self.stats.pruned += 1;
+            }
+        }
+        StepStatus::Running
+    }
+
+    /// Record aggregate checked / duplicate / locked counts already computed by a GPU batch.
+    pub fn apply_gpu_batch_counts(&mut self, checked: u64, dups: u64, locked: u64) {
+        self.stats.checked += checked;
+        self.stats.valid_connected += checked;
+        self.stats.duplicates_skipped += dups;
+        self.stats.pruned += locked;
+    }
+
+    /// Evaluate a single surviving unlocked, canonical-min leaf tuple returned by the GPU.
+    /// Runs disassembly and top-N retention without redoing GPU-completed lock/canonical checks,
+    /// and without mutating DFS traversal state (`self.chosen` / `self.used_ov_count`).
+    pub fn evaluate_gpu_survivor(&mut self, chosen_u16: &[u16; 8]) {
+        let n = self.slot_count;
+        let mut local_chosen = [0usize; MAX_PIECES];
+        let mut used_ov = 0usize;
+        for si in 0..n {
+            let pi = chosen_u16[si] as usize;
+            local_chosen[si] = pi;
+            used_ov += self.slot_patterns[si][pi].bit_count;
+        }
+
+        // If canonical_tree_pruning was NOT active on GPU, run seen_fast dedup on CPU if applicable.
+        if self.options.deduplicate && self.use_fast_dedup && !self.canonical_tree_pruning {
+            let rt = self.fast_rot.as_ref().unwrap();
+            let mut cur = [0u64; 8];
+            for si in 0..n {
+                cur[si] = self.slot_patterns[si][local_chosen[si]].bit0;
+            }
+            let ov_len = self.ov_offsets.len();
+            let mut best = [u64::MAX; 8];
+            for v in &mut best[n..] {
+                *v = 0;
+            }
+            for r in 0..rt.rots.len() {
+                let sperm = &rt.slot_perm[r];
+                let bperm = &rt.bit_perm[r];
+                let mut tmp = [0u64; 8];
+                for si in 0..n {
+                    tmp[sperm[si]] = rotate_bits_u64(cur[si], bperm, ov_len);
+                }
+                if tmp[..n] < best[..n] {
+                    best[..n].copy_from_slice(&tmp[..n]);
+                }
+            }
+            if !self.seen_fast.insert(best) {
+                self.stats.duplicates_skipped += 1;
+                return;
+            }
+        }
+
+        let (shifts, dlevel) = if self.options.disassemble_only {
+            let mut was_cached = [false; MAX_PIECES];
+            for si in 0..n {
+                let pi = local_chosen[si];
+                let ro = if let Some(cached) = self.slot_patterns[si][pi].ro.take() {
+                    was_cached[si] = true;
+                    cached
+                } else {
+                    build_pattern_ro(
+                        self.max,
+                        &self.slot_fixed[si],
+                        &self.slot_patterns[si][pi].bits,
+                        &self.ov_offsets,
+                    )
+                };
+                self.direct_analysis.pieces[si].block_count = ro.offsets.len();
+                self.direct_analysis.pieces[si].rotations[0] = Some(ro);
+            }
+            let mut dummy_stats = PuzzleStats::default();
+            let maybe_sh = self.disasm.disassemble_cancellable(
+                &self.direct_analysis,
+                &self.direct_placements,
+                n,
+                &mut dummy_stats,
+                None,
+            );
+            for si in 0..n {
+                let pi = local_chosen[si];
+                let ro = self.direct_analysis.pieces[si].rotations[0].take();
+                if was_cached[si] {
+                    self.slot_patterns[si][pi].ro = ro;
+                } else if self.cached_ro_count < MAX_CACHED_PATTERN_ROS {
+                    self.slot_patterns[si][pi].ro = ro;
+                    self.cached_ro_count += 1;
+                }
+            }
+            let Some(sh) = maybe_sh else {
+                return;
+            };
+            self.stats.valid_disassemblable += 1;
+            let dl = disassembly_level_of_shifts(&sh, self.max);
+            (sh, dl)
+        } else {
+            (
+                vec![ShiftEntry {
+                    delta: Int3D::ZERO,
+                    pieces: Vec::new(),
+                    camera: None,
+                }],
+                crate::types::DisassemblyLevel::default(),
+            )
+        };
+
+        let level = dlevel.first_separation;
+        let move_count = dlevel.total_moves;
+
+        if self.options.deduplicate && self.use_fast_dedup {
+            self.stats.unique_disassemblable += 1;
+            if self.options.disassemble_only {
+                self.stats.level_counts[level.min(15)] += 1;
+                let holes = self.ov_offsets.len().saturating_sub(used_ov);
+                self.stats.hole_counts[holes.min(32)] += 1;
+            }
+        }
+        if level > self.stats.best_level
+            || (level == self.stats.best_level && move_count > self.stats.best_moves)
+        {
+            self.stats.best_level = level;
+            self.stats.best_split_pieces = dlevel.first_split_pieces;
+            self.stats.best_moves = move_count;
+        } else if move_count > self.stats.best_moves {
+            self.stats.best_moves = move_count;
+        }
+
+        let cap = self.options.max_saved.max(1);
+        let mut total_faces = 0usize;
+        let mut total_filled = 0usize;
+        for si in 0..n {
+            let pat = &self.slot_patterns[si][local_chosen[si]];
+            total_faces += pat.face_count as usize;
+            total_filled += self.slot_fixed[si].len() + pat.bit_count;
+        }
+        if self.options.disassemble_only {
+            if level < self.options.min_move_level {
+                return;
+            }
+            if self.options.verify_unique
+                && primary_sort_metric(self.options.sort_by, level, move_count)
+                    < self.options.verify_unique_min_level
+            {
+                return;
+            }
+        }
+        let rank = pack_solution_rank_by(
+            self.options.sort_by,
+            level,
+            shifts.len(),
+            total_faces,
+            total_filled,
+        );
+        if rank <= self.min_retain_rank {
+            return;
+        }
+
+        let mut sol_grid = VoxelGrid::new(self.max);
+        for si in 0..n {
+            let color = (si + 1) as u8;
+            for &off in &self.slot_fixed[si] {
+                sol_grid.data[off] = color;
+            }
+            let pat = &self.slot_patterns[si][local_chosen[si]];
+            for (bit, &off) in self.ov_offsets.iter().enumerate() {
+                if (pat.bits[bit / 64] & (1u64 << (bit % 64))) != 0 {
+                    sol_grid.data[off] = color;
+                }
+            }
+        }
+
+        let need_fallback_dedup = self.options.deduplicate && !self.use_fast_dedup;
+        if need_fallback_dedup {
+            let key = canonical_piece_set_key(&sol_grid, n);
+            if !self.seen_keys.insert(key) {
+                self.stats.duplicates_skipped += 1;
+                return;
+            }
+            if self.seen_keys.len() > cap.saturating_mul(8).max(4_096) {
+                self.seen_keys.clear();
+                for s in &self.solutions {
+                    self.seen_keys
+                        .insert(canonical_piece_set_key(&s.grid, n));
+                }
+                self.seen_keys
+                    .insert(canonical_piece_set_key(&sol_grid, n));
+            }
+            if self.options.disassemble_only {
+                self.stats.unique_disassemblable += 1;
+            }
+        }
+
+        let placements: Vec<PiecePlacement> = (0..n)
+            .map(|_| PiecePlacement {
+                offset: 0,
+                rotation: 0,
+            })
+            .collect();
+        let mut sol = PuzzleSolution::new(sol_grid, placements, shifts);
+        if !self.maybe_verify_uniqueness(&mut sol, level, move_count) {
+            return;
+        }
+        self.retain_solution(sol, cap);
+    }
+
     /// Pre-initialize all solid first-move tasks once on `self` and return fine-grained
     /// `(task_idx, s_start, s_end)` work slices plus the total leaf count.
     /// Once prepared, `clone_fresh_worker()` shares `first_move_tasks` via `Arc` with zero cloning!
@@ -2103,11 +4403,35 @@ impl IncrementalGenerator {
         let mut total_leaves = 0u64;
         for (ti, t) in tasks.iter_mut().enumerate() {
             if !t.initialized {
-                let s_combos = enumerate_exact_cover_u64(&self.slot_patterns, &t.s_slots, t.s_target);
+                let balance = self
+                    .options
+                    .balanced_pieces
+                    .then_some((self.slot_fixed.as_slice(), self.options.max_piece_diff));
+                let active_dims = self.puzzle_bounds.active_dims_mask();
+                let dim_cap = (self.options.equal_per_dimension
+                    && active_dims.count_ones() >= 2
+                    && self.slot_count > 1)
+                    .then_some((
+                        active_dims,
+                        self.slot_count.div_ceil(active_dims.count_ones() as usize),
+                    ));
+                let s_combos = enumerate_exact_cover_u64(
+                    &self.slot_patterns,
+                    &t.s_slots,
+                    t.s_target,
+                    balance,
+                    dim_cap,
+                );
                 let ns_combos = if s_combos.is_empty() {
                     Vec::new()
                 } else {
-                    enumerate_exact_cover_u64(&self.slot_patterns, &t.ns_slots, t.ns_target)
+                    enumerate_exact_cover_u64(
+                        &self.slot_patterns,
+                        &t.ns_slots,
+                        t.ns_target,
+                        balance,
+                        dim_cap,
+                    )
                 };
                 t.s_combos = s_combos;
                 t.ns_combos = ns_combos;
@@ -2176,6 +4500,10 @@ impl IncrementalGenerator {
                 n_end: 0,
                 weight: w,
             });
+        }
+        if self.options.randomized && items.len() > 1 {
+            let mut rng = Rng::new(self.options.seed ^ 0x517c_c1b7_2722_0a95);
+            rng.shuffle(&mut items);
         }
         (items, total_leaves)
     }
@@ -2314,7 +4642,19 @@ impl IncrementalGenerator {
     }
 
     /// Build weighted initial `ExactCoverWorkItem`s summing to `CHECKPOINT_TOTAL_WEIGHT`.
+    ///
+    /// For single-word exact-cover trees with up to 8,192 roots, each root is probed 1 step to
+    /// drop immediately-pruned roots, estimate each surviving root's combinatorial subtree size
+    /// from its forward-checked depth-1 candidate counts, shard heavy roots into fine-grained
+    /// depth-1 work items proportionally to their estimated size, and weight every item
+    /// proportionally so progress and ETA track real work instead of raw root count.
+    ///
+    /// When `options.randomized` is enabled, the resulting work items are deterministically
+    /// shuffled so heavy and light subtrees are interleaved uniformly across `0%..100%`.
     pub fn initial_exact_cover_work_items(&self) -> Vec<ExactCoverWorkItem> {
+        if self.voxel_exhaustive.is_some() {
+            return self.initial_voxel_exhaustive_work_items();
+        }
         if self.slot_patterns.is_empty() || self.first_move_tasks.is_some() {
             return Vec::new();
         }
@@ -2322,15 +4662,47 @@ impl IncrementalGenerator {
         if root_count == 0 {
             return Vec::new();
         }
-        let mut items = Vec::new();
-        if self.supports_depth1_sharding() && root_count <= 256 {
+        const MAX_PROBE_ROOTS: usize = 8_192;
+        const TARGET_SHARDS: usize = 4_096;
+
+        let mut items: Vec<ExactCoverWorkItem> = Vec::new();
+        let mut item_ests: Vec<f64> = Vec::new();
+
+        if self.supports_depth1_sharding() && self.slot_count >= 2 && root_count <= MAX_PROBE_ROOTS
+        {
             let mut probe = self.clone_fresh_worker();
+            // (root_idx, depth1_slot, depth1_cand_count, estimated_subtree_volume)
+            let mut roots: Vec<(usize, u8, usize, f64)> = Vec::new();
+            let mut total_cc: usize = 0;
+            let mut total_est: f64 = 0.0;
+
             for r in 0..root_count {
                 probe.reset_to_root_range(r, r + 1);
                 let _ = probe.step_budget_u64(1);
                 if let Some(f1) = probe.stack.get(1) {
                     let s1 = f1.slot_idx as u8;
                     let cc = f1.slot_cands[f1.slot_idx].len();
+                    if cc == 0 {
+                        continue;
+                    }
+                    let mut est = 1.0f64;
+                    for s in 0..self.slot_count {
+                        if s != self.root_slot {
+                            est *= (f1.slot_cands[s].len().max(1)) as f64;
+                        }
+                    }
+                    let est = est.clamp(1.0, 1e200);
+                    total_cc = total_cc.saturating_add(cc);
+                    total_est += est;
+                    roots.push((r, s1, cc, est));
+                }
+            }
+
+            if total_cc <= TARGET_SHARDS {
+                items.reserve(total_cc);
+                item_ests.reserve(total_cc);
+                for (r, s1, cc, est) in roots {
+                    let per_child = est / (cc as f64);
                     for c in 0..cc {
                         items.push(ExactCoverWorkItem {
                             prefix: vec![(self.root_slot as u8, r)],
@@ -2339,10 +4711,43 @@ impl IncrementalGenerator {
                             end_idx: c + 1,
                             weight: 0,
                         });
+                        item_ests.push(per_child);
+                    }
+                }
+            } else {
+                let inv_total = if total_est > 0.0 {
+                    1.0 / total_est
+                } else {
+                    0.0
+                };
+                for (r, s1, cc, est) in roots {
+                    let target_chunks = if inv_total > 0.0 {
+                        ((est * inv_total) * (TARGET_SHARDS as f64)).round() as usize
+                    } else {
+                        1
+                    };
+                    let chunks = target_chunks.clamp(1, cc);
+                    let base = cc / chunks;
+                    let rem = cc % chunks;
+                    let mut cur = 0usize;
+                    for k in 0..chunks {
+                        let len = base + usize::from(k < rem);
+                        let end = cur + len;
+                        items.push(ExactCoverWorkItem {
+                            prefix: vec![(self.root_slot as u8, r)],
+                            slot_idx: s1,
+                            start_idx: cur,
+                            end_idx: end,
+                            weight: 0,
+                        });
+                        item_ests.push(est * (len as f64 / cc as f64));
+                        cur = end;
                     }
                 }
             }
         } else {
+            items.reserve(root_count);
+            item_ests.reserve(root_count);
             for r in 0..root_count {
                 items.push(ExactCoverWorkItem {
                     prefix: Vec::new(),
@@ -2351,14 +4756,19 @@ impl IncrementalGenerator {
                     end_idx: r + 1,
                     weight: 0,
                 });
+                item_ests.push(1.0);
             }
         }
+
         if !items.is_empty() {
-            let n = items.len() as u64;
-            let base = CHECKPOINT_TOTAL_WEIGHT / n;
-            let rem = CHECKPOINT_TOTAL_WEIGHT % n;
-            for (i, it) in items.iter_mut().enumerate() {
-                it.weight = base + u64::from((i as u64) < rem);
+            let mut weights = vec![0u64; items.len()];
+            assign_proportional_weights(&mut weights, &item_ests);
+            for (it, w) in items.iter_mut().zip(weights) {
+                it.weight = w;
+            }
+            if self.options.randomized && items.len() > 1 {
+                let mut rng = Rng::new(self.options.seed ^ 0x517c_c1b7_2722_0a95);
+                rng.shuffle(&mut items);
             }
         }
         items
@@ -2367,6 +4777,9 @@ impl IncrementalGenerator {
     /// Reset this exact-cover worker (`u64` or `multi`) to execute a single `ExactCoverWorkItem`
     /// (from initial sharding, dynamic work-stealing, or a resumed `.puz` checkpoint).
     pub fn reset_to_exact_cover_item(&mut self, item: &ExactCoverWorkItem) -> bool {
+        if self.voxel_exhaustive.is_some() {
+            return self.reset_to_voxel_work_item(item);
+        }
         if self.slot_patterns.is_empty() || self.first_move_tasks.is_some() {
             self.finished = true;
             return false;
@@ -2376,6 +4789,7 @@ impl IncrementalGenerator {
         self.used_ov_count = 0;
         self.stack.clear();
         self.base_prefix.clear();
+        self.active_holey_orbit = None;
         self.stats = GeneratorStats::default();
         self.solutions.clear();
         self.retained_keys.clear();
@@ -2386,8 +4800,47 @@ impl IncrementalGenerator {
             return false;
         }
 
+        // Optional leading orbit tag `(0x80 | orbit_idx, 0)` for Holey First-Move Closure GPU items.
+        let (active_orb, slot_prefix): (Option<(usize, HoleyFirstMoveOrbit)>, &[(u8, usize)]) =
+            if let Some(&(tag, _)) = item.prefix.first() {
+                if (tag & 0x80) != 0 {
+                    let oi = (tag & 0x7F) as usize;
+                    let Some(orb) = self.holey_orbits.get(oi).cloned() else {
+                        self.finished = true;
+                        return false;
+                    };
+                    self.active_holey_orbit = Some(oi);
+                    (Some((oi, orb)), &item.prefix[1..])
+                } else {
+                    (None, &item.prefix[..])
+                }
+            } else {
+                (None, &item.prefix[..])
+            };
+
         let mut assigned_mask = 0u64;
-        for &(s_u8, pat_idx) in &item.prefix {
+        let mut placed_min = usize::MAX;
+        let mut placed_max = 0usize;
+        let active_dims = self.puzzle_bounds.active_dims_mask();
+        let active_dim_cnt = active_dims.count_ones() as usize;
+        let check_eq_dim =
+            self.options.equal_per_dimension && active_dim_cnt >= 2 && self.slot_count > 1;
+        let dim_hi = if check_eq_dim {
+            self.slot_count.div_ceil(active_dim_cnt)
+        } else {
+            self.slot_count
+        };
+        let mut dim_only_counts = [0u8; 8];
+        let mut dim_touch_counts = [0u8; 8];
+        let mut lock_adj = self
+            .lock_table
+            .as_deref()
+            .map_or([[0u16; MAX_LOCK_SLOTS]; 3], |lt| lt.fixed_blocks);
+        let mut orb_s_used = 0u64;
+        let mut orb_ns_used = 0u64;
+        let mut orb_s_sh = 0u64;
+        let mut orb_ns_sh = 0u64;
+        for &(s_u8, pat_idx) in slot_prefix {
             let s = s_u8 as usize;
             if s >= self.slot_count || pat_idx >= self.slot_patterns[s].len() {
                 self.finished = true;
@@ -2416,6 +4869,83 @@ impl IncrementalGenerator {
                     self.used[w] |= pat.bits[w];
                 }
             }
+            if let Some((_, ref orb)) = active_orb {
+                let ax = (orb.dir / 2) as usize;
+                let is_neg = (orb.dir & 1) != 0;
+                let in_s = (orb.smask & (1u8 << s)) != 0;
+                let forb = if in_s { orb.forbidden_s } else { orb.forbidden_ns };
+                if (pat.bit0 & forb) != 0 {
+                    self.finished = true;
+                    return false;
+                }
+                if in_s {
+                    orb_s_used |= pat.bit0;
+                    orb_s_sh |= pat.shifted_bit0[ax];
+                } else {
+                    orb_ns_used |= pat.bit0;
+                    orb_ns_sh |= pat.shifted_bit0[ax];
+                }
+                let blocked = if !is_neg {
+                    (orb_s_sh & orb_ns_used) != 0
+                } else {
+                    (orb_ns_sh & orb_s_used) != 0
+                };
+                if blocked {
+                    self.finished = true;
+                    return false;
+                }
+            }
+            let v = self.slot_fixed[s].len() + pat.bit_count;
+            placed_min = placed_min.min(v);
+            placed_max = placed_max.max(v);
+            if self.options.balanced_pieces
+                && placed_max.saturating_sub(placed_min) > self.options.max_piece_diff
+            {
+                self.finished = true;
+                return false;
+            }
+            if check_eq_dim {
+                let dm = pat.dim_mask & active_dims;
+                if dm == 0 {
+                    self.finished = true;
+                    return false;
+                }
+                for sub in 1u8..8 {
+                    if (sub & active_dims) != sub {
+                        continue;
+                    }
+                    if (dm & sub) == dm {
+                        dim_only_counts[sub as usize] =
+                            dim_only_counts[sub as usize].saturating_add(1);
+                        if dim_only_counts[sub as usize] as usize
+                            > (sub.count_ones() as usize) * dim_hi
+                        {
+                            self.finished = true;
+                            return false;
+                        }
+                    }
+                    if (dm & sub) != 0 {
+                        dim_touch_counts[sub as usize] =
+                            dim_touch_counts[sub as usize].saturating_add(1);
+                    }
+                }
+            }
+            if active_orb.is_none() {
+                if let Some(ref lt) = self.lock_table {
+                    lt.apply_placed(
+                        &mut lock_adj,
+                        s,
+                        pat,
+                        assigned_mask,
+                        &self.slot_patterns,
+                        &self.chosen,
+                    );
+                    if lt.is_all_locked(&lock_adj) {
+                        self.finished = true;
+                        return false;
+                    }
+                }
+            }
             self.used_ov_count += pat.bit_count;
             self.chosen[s] = pat_idx;
             assigned_mask |= 1u64 << s;
@@ -2426,18 +4956,78 @@ impl IncrementalGenerator {
         }
 
         // Reconstruct exact forward-checked candidate lists for every unassigned slot (always
-        // identical to incremental parent filtering because compatibility is purely `bits & used == 0`).
+        // identical to incremental parent filtering).
+        let check_bal = self.options.balanced_pieces && !slot_prefix.is_empty();
+        let max_diff = self.options.max_piece_diff;
+        let sat_bits = if check_eq_dim && !slot_prefix.is_empty() {
+            dim_saturated_subsets(&dim_only_counts, active_dims, dim_hi)
+        } else {
+            0u8
+        };
+        let canon_root_bit =
+            if active_orb.is_none() && self.canonical_tree_pruning && !slot_prefix.is_empty() {
+                Some(self.slot_patterns[self.root_slot][self.chosen[self.root_slot]].bit0)
+            } else {
+                None
+            };
+        let ov_count = self.ov_offsets.len();
         let mut slot_cands: Vec<Vec<usize>> = vec![Vec::new(); self.slot_count];
         for s2 in 0..self.slot_count {
             if (assigned_mask & (1u64 << s2)) != 0 {
                 continue;
             }
             let pats = &self.slot_patterns[s2];
+            let fixed_len = self.slot_fixed[s2].len();
             let dst = &mut slot_cands[s2];
             if self.single_word {
                 let u = self.used0;
+                let orb_s2 = active_orb.as_ref().map(|(_, orb)| {
+                    let in_s = (orb.smask & (1u8 << s2)) != 0;
+                    let forb = if in_s { orb.forbidden_s } else { orb.forbidden_ns };
+                    let ax = (orb.dir / 2) as usize;
+                    let is_neg = (orb.dir & 1) != 0;
+                    (in_s, forb, ax, is_neg)
+                });
                 for (pi, p) in pats.iter().enumerate() {
                     if (p.bit0 & u) == 0 {
+                        if let Some((in_s, forb, ax, is_neg)) = orb_s2 {
+                            if (p.bit0 & forb) != 0 {
+                                continue;
+                            }
+                            let clash = if in_s {
+                                if !is_neg {
+                                    (p.shifted_bit0[ax] & orb_ns_used) != 0
+                                } else {
+                                    (orb_ns_sh & p.bit0) != 0
+                                }
+                            } else if !is_neg {
+                                (orb_s_sh & p.bit0) != 0
+                            } else {
+                                (p.shifted_bit0[ax] & orb_s_used) != 0
+                            };
+                            if clash {
+                                continue;
+                            }
+                        }
+                        if let Some(rb) = canon_root_bit {
+                            let rt = self.fast_rot.as_ref().unwrap();
+                            if self.rot_to_root[s2]
+                                .iter()
+                                .any(|&r| rotate_bits_u64(p.bit0, &rt.bit_perm[r], ov_count) < rb)
+                            {
+                                continue;
+                            }
+                        }
+                        if check_bal {
+                            let v = fixed_len + p.bit_count;
+                            if v.max(placed_max) - v.min(placed_min) > max_diff {
+                                continue;
+                            }
+                        }
+                        if sat_bits != 0 && dim_mask_hits_saturated(p.dim_mask & active_dims, sat_bits)
+                        {
+                            continue;
+                        }
                         dst.push(pi);
                     }
                 }
@@ -2451,6 +5041,16 @@ impl IncrementalGenerator {
                         }
                     }
                     if !clash {
+                        if check_bal {
+                            let v = fixed_len + p.bit_count;
+                            if v.max(placed_max) - v.min(placed_min) > max_diff {
+                                continue;
+                            }
+                        }
+                        if sat_bits != 0 && dim_mask_hits_saturated(p.dim_mask & active_dims, sat_bits)
+                        {
+                            continue;
+                        }
                         dst.push(pi);
                     }
                 }
@@ -2466,19 +5066,24 @@ impl IncrementalGenerator {
         }
 
         self.base_prefix = item.prefix.clone();
-        self.root_range = if item.prefix.is_empty() {
+        self.root_range = if slot_prefix.is_empty() {
             (start, end)
         } else {
-            let r = item.prefix[0].1;
+            let r = slot_prefix[0].1;
             (r, r + 1)
         };
         self.stack.push(ExactCoverFrame {
-            depth: item.prefix.len(),
+            depth: slot_prefix.len(),
             slot_idx,
             next_idx: start,
             end_idx: end,
             slot_cands,
             assigned_slots_mask: assigned_mask | (1u64 << slot_idx),
+            placed_min,
+            placed_max,
+            dim_only_counts,
+            dim_touch_counts,
+            lock_adj,
             placed: None,
         });
         self.finished = false;
@@ -2491,6 +5096,12 @@ impl IncrementalGenerator {
         &mut self,
         cur_weight: u64,
     ) -> Option<(ExactCoverWorkItem, u64)> {
+        if let Some(ref mut vex) = self.voxel_exhaustive {
+            if self.finished {
+                return None;
+            }
+            return vex.try_split_work(cur_weight);
+        }
         if self.finished || self.stack.is_empty() || self.first_move_tasks.is_some() {
             return None;
         }
@@ -2549,6 +5160,12 @@ impl IncrementalGenerator {
     /// Export all remaining unvisited subtrees on this exact-cover worker's DFS stack for
     /// lossless pause/save checkpointing.
     pub fn export_remaining_exact_cover_work(&self, cur_weight: u64) -> Vec<ExactCoverWorkItem> {
+        if let Some(ref vex) = self.voxel_exhaustive {
+            if self.finished {
+                return Vec::new();
+            }
+            return vex.export_remaining_work(cur_weight);
+        }
         if self.finished || self.stack.is_empty() || self.first_move_tasks.is_some() {
             return Vec::new();
         }
@@ -2734,6 +5351,7 @@ impl IncrementalGenerator {
         let mut worker = Self {
             options: self.options.clone(),
             max: self.max,
+            puzzle_bounds: self.puzzle_bounds,
             slot_count: self.slot_count,
             ov_offsets: self.ov_offsets.clone(),
             ov_words: self.ov_words,
@@ -2757,8 +5375,11 @@ impl IncrementalGenerator {
             used0: 0,
             chosen: vec![0usize; self.slot_count],
             used_ov_count: 0,
+            min_empty_ov: self.min_empty_ov,
             max_empty_ov: self.max_empty_ov,
             stack: Vec::with_capacity(self.slot_count + 1),
+            free_cands: Vec::with_capacity(self.slot_count + 1),
+            lock_table: self.lock_table.clone(),
             disasm: Disassembler::new(),
             seen_fast: HashSet::with_hasher(GenFxBuildHasher),
             seen_keys: HashSet::with_hasher(GenFxBuildHasher),
@@ -2766,6 +5387,8 @@ impl IncrementalGenerator {
             use_fast_dedup: self.use_fast_dedup,
             canonical_tree_pruning: self.canonical_tree_pruning,
             rot_to_root: self.rot_to_root.clone(),
+            holey_orbits: self.holey_orbits.clone(),
+            active_holey_orbit: None,
             min_retain_rank: 0,
             direct_analysis: self.direct_analysis.clone(),
             direct_placements: self.direct_placements.clone(),
@@ -2785,6 +5408,7 @@ impl IncrementalGenerator {
                 stagnation: 0,
                 slot_order: (0..self.slot_count).collect(),
             }),
+            voxel_exhaustive: self.voxel_exhaustive.as_ref().map(VoxelExhaustiveState::clone_fresh),
             stats: GeneratorStats {
                 is_sampled: self.hill_climb.is_some(),
                 is_hill_climb: self.hill_climb.is_some(),
@@ -2824,6 +5448,10 @@ impl IncrementalGenerator {
             let all_cands: Vec<Vec<usize>> = (0..self.slot_count)
                 .map(|si| (0..self.slot_patterns[si].len()).collect())
                 .collect();
+            let init_lock_adj = self
+                .lock_table
+                .as_deref()
+                .map_or([[0u16; MAX_LOCK_SLOTS]; 3], |lt| lt.fixed_blocks);
             self.stack.push(ExactCoverFrame {
                 depth: 0,
                 slot_idx: self.root_slot,
@@ -2831,6 +5459,11 @@ impl IncrementalGenerator {
                 end_idx: e,
                 slot_cands: all_cands,
                 assigned_slots_mask: 1u64 << self.root_slot,
+                placed_min: usize::MAX,
+                placed_max: 0,
+                dim_only_counts: [0; 8],
+                dim_touch_counts: [0; 8],
+                lock_adj: init_lock_adj,
                 placed: None,
             });
         }
@@ -3026,6 +5659,8 @@ impl IncrementalGenerator {
             self.step_budget_constructive(max_steps)
         } else if self.hill_climb.is_some() {
             self.step_budget_hill_climb(max_steps)
+        } else if self.voxel_exhaustive.is_some() {
+            self.step_budget_voxel_exhaustive(max_steps)
         } else if self.first_move_tasks.is_some() {
             self.step_budget_first_move(max_steps)
         } else if self.single_word {
@@ -3039,6 +5674,7 @@ impl IncrementalGenerator {
         let batch = max_steps.max(1);
         let ov_count = self.ov_offsets.len();
         let req_mask = self.required_bit0;
+        let min_empty = self.min_empty_ov;
         let max_empty = self.max_empty_ov;
         let slot_count = self.slot_count;
 
@@ -3102,26 +5738,70 @@ impl IncrementalGenerator {
 
                 if do_restart {
                 // Sample a random valid non-overlapping pattern combination across all slots.
+                let balanced = self.options.balanced_pieces;
+                let max_diff = self.options.max_piece_diff;
+                let active_dims = self.puzzle_bounds.active_dims_mask();
+                let eq_dim = self.options.equal_per_dimension
+                    && active_dims.count_ones() >= 2
+                    && slot_count > 1;
+                let dim_hi = if eq_dim {
+                    slot_count.div_ceil(active_dims.count_ones() as usize)
+                } else {
+                    slot_count
+                };
                 'restart: for _ in 0..16 {
                     hc.rng.shuffle(&mut hc.slot_order);
                     let mut used0 = 0u64;
                     let mut used_cnt = 0usize;
+                    let mut cur_min = usize::MAX;
+                    let mut cur_max = 0usize;
+                    let mut only_cnt = [0u8; 8];
+                    let mut placed_dmasks = [0u8; MAX_PIECES];
                     let mut ok = true;
                     for (step_i, &si) in hc.slot_order.iter().enumerate() {
                         let pats = &self.slot_patterns[si];
+                        let fixed_len = self.slot_fixed[si].len();
                         let is_last = step_i + 1 == slot_count;
+                        let sat_bits = if eq_dim && step_i > 0 {
+                            dim_saturated_subsets(&only_cnt, active_dims, dim_hi)
+                        } else {
+                            0u8
+                        };
                         let mut picked: Option<usize> = None;
                         let mut seen = 0u64;
                         for (pi, pat) in pats.iter().enumerate() {
                             if (pat.bit0 & used0) != 0 {
                                 continue;
                             }
+                            if balanced && step_i > 0 {
+                                let v = fixed_len + pat.bit_count;
+                                if v.max(cur_max) - v.min(cur_min) > max_diff {
+                                    continue;
+                                }
+                            }
+                            if eq_dim {
+                                let dm = pat.dim_mask & active_dims;
+                                if dm == 0 || (sat_bits != 0 && dim_mask_hits_saturated(dm, sat_bits))
+                                {
+                                    continue;
+                                }
+                                if is_last {
+                                    placed_dmasks[step_i] = dm;
+                                    if !dim_masks_can_be_equal(
+                                        &placed_dmasks[..slot_count],
+                                        active_dims,
+                                    ) {
+                                        continue;
+                                    }
+                                }
+                            }
                             if is_last {
                                 let nu = used0 | pat.bit0;
                                 if (nu & req_mask) != req_mask {
                                     continue;
                                 }
-                                if ov_count.saturating_sub(used_cnt + pat.bit_count) > max_empty {
+                                let emp = ov_count.saturating_sub(used_cnt + pat.bit_count);
+                                if emp < min_empty || emp > max_empty {
                                     continue;
                                 }
                             }
@@ -3134,6 +5814,19 @@ impl IncrementalGenerator {
                             self.chosen[si] = pi;
                             used0 |= pats[pi].bit0;
                             used_cnt += pats[pi].bit_count;
+                            let v = fixed_len + pats[pi].bit_count;
+                            cur_min = cur_min.min(v);
+                            cur_max = cur_max.max(v);
+                            if eq_dim {
+                                let dm = pats[pi].dim_mask & active_dims;
+                                placed_dmasks[step_i] = dm;
+                                for sub in 1u8..8 {
+                                    if (sub & active_dims) == sub && (dm & sub) == dm {
+                                        only_cnt[sub as usize] =
+                                            only_cnt[sub as usize].saturating_add(1);
+                                    }
+                                }
+                            }
                         } else {
                             ok = false;
                             break;
@@ -3193,6 +5886,19 @@ impl IncrementalGenerator {
                     64
                 };
 
+                let balanced = self.options.balanced_pieces;
+                let max_diff = self.options.max_piece_diff;
+                let active_dims = self.puzzle_bounds.active_dims_mask();
+                let eq_dim = self.options.equal_per_dimension
+                    && active_dims.count_ones() >= 2
+                    && slot_count > 1;
+                let mut cur_dmasks = [0u8; MAX_PIECES];
+                if eq_dim {
+                    for si in 0..slot_count {
+                        cur_dmasks[si] = self.slot_patterns[si][self.chosen[si]].dim_mask;
+                    }
+                }
+
                 if !two_slot {
                     // 1-slot mutation: prefer small Hamming-distance notch tweaks, and ~35% of the
                     // time prefer cleaner patterns (fewer exposed faces/notches) to actively polish!
@@ -3204,6 +5910,20 @@ impl IncrementalGenerator {
                     let prefer_cleaner = hc.rng.next_u64() % 100 < if has_seed { 40 } else { 20 };
                     let other_used = parent_used0 ^ old_bit0;
                     let other_cnt = parent_used_cnt.saturating_sub(old_pat.bit_count);
+                    let mut other_min = usize::MAX;
+                    let mut other_max = 0usize;
+                    if balanced && slot_count > 1 {
+                        for si in 0..slot_count {
+                            if si == s {
+                                continue;
+                            }
+                            let v = self.slot_fixed[si].len()
+                                + self.slot_patterns[si][self.chosen[si]].bit_count;
+                            other_min = other_min.min(v);
+                            other_max = other_max.max(v);
+                        }
+                    }
+                    let s_fixed = self.slot_fixed[s].len();
                     let pats = &self.slot_patterns[s];
                     let mut picked_clean: Option<usize> = None;
                     let mut seen_clean = 0u64;
@@ -3215,11 +5935,28 @@ impl IncrementalGenerator {
                         if pi == old_pi || (pat.bit0 & other_used) != 0 {
                             continue;
                         }
+                        if balanced && slot_count > 1 {
+                            let v = s_fixed + pat.bit_count;
+                            if v.max(other_max) - v.min(other_min) > max_diff {
+                                continue;
+                            }
+                        }
+                        if eq_dim {
+                            let saved_dm = cur_dmasks[s];
+                            cur_dmasks[s] = pat.dim_mask;
+                            let dm_ok =
+                                dim_masks_can_be_equal(&cur_dmasks[..slot_count], active_dims);
+                            cur_dmasks[s] = saved_dm;
+                            if !dm_ok {
+                                continue;
+                            }
+                        }
                         let nu = other_used | pat.bit0;
                         if (nu & req_mask) != req_mask {
                             continue;
                         }
-                        if ov_count.saturating_sub(other_cnt + pat.bit_count) > max_empty {
+                        let emp = ov_count.saturating_sub(other_cnt + pat.bit_count);
+                        if emp < min_empty || emp > max_empty {
                             continue;
                         }
                         if prefer_cleaner && pat.face_count < old_faces {
@@ -3264,6 +6001,21 @@ impl IncrementalGenerator {
                     let other_cnt = parent_used_cnt
                         .saturating_sub(p1_old.bit_count)
                         .saturating_sub(p2_old.bit_count);
+                    let mut other_min = usize::MAX;
+                    let mut other_max = 0usize;
+                    if balanced && slot_count > 2 {
+                        for si in 0..slot_count {
+                            if si == s1 || si == s2 {
+                                continue;
+                            }
+                            let v = self.slot_fixed[si].len()
+                                + self.slot_patterns[si][self.chosen[si]].bit_count;
+                            other_min = other_min.min(v);
+                            other_max = other_max.max(v);
+                        }
+                    }
+                    let s1_fixed = self.slot_fixed[s1].len();
+                    let s2_fixed = self.slot_fixed[s2].len();
 
                     let pats1 = &self.slot_patterns[s1];
                     let mut pick1_local: Option<usize> = None;
@@ -3273,6 +6025,12 @@ impl IncrementalGenerator {
                     for (pi, pat) in pats1.iter().enumerate() {
                         if (pat.bit0 & other_used) != 0 {
                             continue;
+                        }
+                        if balanced && slot_count > 2 {
+                            let v1 = s1_fixed + pat.bit_count;
+                            if v1.max(other_max) - v1.min(other_min) > max_diff {
+                                continue;
+                            }
                         }
                         if (pat.bit0 ^ old1_b).count_ones() <= max_hamming {
                             seen1_local += 1;
@@ -3288,6 +6046,9 @@ impl IncrementalGenerator {
                     if let Some(pi1) = pick1_local.or(pick1_any) {
                         let u1 = other_used | pats1[pi1].bit0;
                         let c1 = other_cnt + pats1[pi1].bit_count;
+                        let v1 = s1_fixed + pats1[pi1].bit_count;
+                        let m1_min = other_min.min(v1);
+                        let m1_max = other_max.max(v1);
                         let pats2 = &self.slot_patterns[s2];
                         let mut pick2_local: Option<usize> = None;
                         let mut seen2_local = 0u64;
@@ -3297,11 +6058,31 @@ impl IncrementalGenerator {
                             if (pi1 == old1 && pi == old2) || (pat.bit0 & u1) != 0 {
                                 continue;
                             }
+                            if balanced {
+                                let v2 = s2_fixed + pat.bit_count;
+                                if v2.max(m1_max) - v2.min(m1_min) > max_diff {
+                                    continue;
+                                }
+                            }
+                            if eq_dim {
+                                let saved1 = cur_dmasks[s1];
+                                let saved2 = cur_dmasks[s2];
+                                cur_dmasks[s1] = pats1[pi1].dim_mask;
+                                cur_dmasks[s2] = pat.dim_mask;
+                                let dm_ok =
+                                    dim_masks_can_be_equal(&cur_dmasks[..slot_count], active_dims);
+                                cur_dmasks[s1] = saved1;
+                                cur_dmasks[s2] = saved2;
+                                if !dm_ok {
+                                    continue;
+                                }
+                            }
                             let nu = u1 | pat.bit0;
                             if (nu & req_mask) != req_mask {
                                 continue;
                             }
-                            if ov_count.saturating_sub(c1 + pat.bit_count) > max_empty {
+                            let emp = ov_count.saturating_sub(c1 + pat.bit_count);
+                            if emp < min_empty || emp > max_empty {
                                 continue;
                             }
                             if (pat.bit0 ^ old2_b).count_ones() <= max_hamming {
@@ -3459,9 +6240,11 @@ impl IncrementalGenerator {
                             let (ok, plvl) = try_mutate_constructive(
                                 state,
                                 self.max,
+                                self.puzzle_bounds,
                                 self.slot_count,
                                 &self.slot_fixed,
                                 &self.ov_offsets,
+                                self.min_empty_ov,
                                 self.max_empty_ov,
                                 &self.options,
                             );
@@ -3480,9 +6263,11 @@ impl IncrementalGenerator {
                                     try_construct_notchable(
                                         state,
                                         self.max,
+                                        self.puzzle_bounds,
                                         self.slot_count,
                                         &self.slot_fixed,
                                         &self.ov_offsets,
+                                        self.min_empty_ov,
                                         self.max_empty_ov,
                                         &self.options,
                                     )
@@ -3490,9 +6275,11 @@ impl IncrementalGenerator {
                                     try_construct_general(
                                         state,
                                         self.max,
+                                        self.puzzle_bounds,
                                         self.slot_count,
                                         &self.slot_fixed,
                                         &self.ov_offsets,
+                                        self.min_empty_ov,
                                         self.max_empty_ov,
                                         &self.options,
                                     )
@@ -3630,6 +6417,7 @@ impl IncrementalGenerator {
             let Some(u) = try_construct_general_skeleton(
                 state,
                 self.max,
+                self.puzzle_bounds,
                 self.slot_count,
                 &self.slot_fixed,
                 &self.ov_offsets,
@@ -3652,7 +6440,43 @@ impl IncrementalGenerator {
             }
             u
         };
+        if unassigned.len() < self.min_empty_ov {
+            return false;
+        }
         if unassigned.len() <= self.max_empty_ov {
+            let state = self.constructive.as_ref().unwrap();
+            if (self.options.piece_fills_dimension || self.options.equal_per_dimension)
+                && (0..self.slot_count).any(|si| {
+                    !fills_dimension_offsets(
+                        self.max,
+                        self.puzzle_bounds,
+                        &[],
+                        &state.piece_voxels[si],
+                    )
+                })
+            {
+                return false;
+            }
+            if self.options.equal_per_dimension {
+                let dmasks: Vec<u8> = (0..self.slot_count)
+                    .map(|si| {
+                        bridged_dims_mask(
+                            self.max,
+                            self.puzzle_bounds,
+                            &[],
+                            &state.piece_voxels[si],
+                        )
+                    })
+                    .collect();
+                if !dim_masks_can_be_equal(&dmasks, self.puzzle_bounds.active_dims_mask()) {
+                    return false;
+                }
+            }
+            if self.options.balanced_pieces
+                && !piece_voxels_are_balanced(&state.piece_voxels, self.options.max_piece_diff)
+            {
+                return false;
+            }
             return true;
         }
         if !self.is_current_constructed_disassemblable() {
@@ -3701,6 +6525,9 @@ impl IncrementalGenerator {
                         }
                     }
                     state.rng.shuffle(&mut cands);
+                    if self.options.balanced_pieces {
+                        cands.sort_by_key(|&si| state.piece_voxels[si].len());
+                    }
                     cands
                 };
                 let mut placed = false;
@@ -3734,7 +6561,43 @@ impl IncrementalGenerator {
                 }
             }
         }
-        pool.len() <= max_empty
+        if pool.len() > max_empty || pool.len() < self.min_empty_ov {
+            return false;
+        }
+        let state = self.constructive.as_ref().unwrap();
+        if (self.options.piece_fills_dimension || self.options.equal_per_dimension)
+            && (0..self.slot_count).any(|si| {
+                !fills_dimension_offsets(
+                    self.max,
+                    self.puzzle_bounds,
+                    &[],
+                    &state.piece_voxels[si],
+                )
+            })
+        {
+            return false;
+        }
+        if self.options.equal_per_dimension {
+            let dmasks: Vec<u8> = (0..self.slot_count)
+                .map(|si| {
+                    bridged_dims_mask(
+                        self.max,
+                        self.puzzle_bounds,
+                        &[],
+                        &state.piece_voxels[si],
+                    )
+                })
+                .collect();
+            if !dim_masks_can_be_equal(&dmasks, self.puzzle_bounds.active_dims_mask()) {
+                return false;
+            }
+        }
+        if self.options.balanced_pieces
+            && !piece_voxels_are_balanced(&state.piece_voxels, self.options.max_piece_diff)
+        {
+            return false;
+        }
+        true
     }
 
     fn evaluate_constructed(&mut self) -> Option<(usize, usize, usize)> {
@@ -3939,7 +6802,12 @@ impl IncrementalGenerator {
                 require_connected: self.options.require_connected,
                 notchable_only: self.options.notchable_only,
                 no_overhang_only: self.options.no_overhang_only,
+                balanced_pieces: self.options.balanced_pieces,
+                max_piece_diff: self.options.max_piece_diff,
+                piece_fills_dimension: self.options.piece_fills_dimension,
+                equal_per_dimension: self.options.equal_per_dimension,
                 allow_empty: self.options.allow_empty,
+                min_empty_voxels: self.options.min_empty_voxels,
                 max_empty_voxels: self.options.max_empty_voxels,
                 max_edits: 2,
                 require_strictly_unique: true,
@@ -4013,11 +6881,35 @@ impl IncrementalGenerator {
                         t.ns_target,
                     )
                 };
-                let s_combos = enumerate_exact_cover_u64(&self.slot_patterns, &s_slots, s_target);
+                let balance = self
+                    .options
+                    .balanced_pieces
+                    .then_some((self.slot_fixed.as_slice(), self.options.max_piece_diff));
+                let active_dims = self.puzzle_bounds.active_dims_mask();
+                let dim_cap = (self.options.equal_per_dimension
+                    && active_dims.count_ones() >= 2
+                    && self.slot_count > 1)
+                    .then_some((
+                        active_dims,
+                        self.slot_count.div_ceil(active_dims.count_ones() as usize),
+                    ));
+                let s_combos = enumerate_exact_cover_u64(
+                    &self.slot_patterns,
+                    &s_slots,
+                    s_target,
+                    balance,
+                    dim_cap,
+                );
                 let ns_combos = if s_combos.is_empty() {
                     Vec::new()
                 } else {
-                    enumerate_exact_cover_u64(&self.slot_patterns, &ns_slots, ns_target)
+                    enumerate_exact_cover_u64(
+                        &self.slot_patterns,
+                        &ns_slots,
+                        ns_target,
+                        balance,
+                        dim_cap,
+                    )
                 };
                 if let Some(ref mut tasks_arc) = self.first_move_tasks {
                     let t = &mut std::sync::Arc::make_mut(tasks_arc)[ti];
@@ -4076,6 +6968,35 @@ impl IncrementalGenerator {
                     self.chosen[slot] = nc[k];
                 }
             }
+            if self.options.balanced_pieces && self.slot_count > 1 {
+                let mut lo = usize::MAX;
+                let mut hi = 0usize;
+                for s in 0..self.slot_count {
+                    let v = self.slot_fixed[s].len()
+                        + self.slot_patterns[s][self.chosen[s]].bit_count;
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+                if hi.saturating_sub(lo) > self.options.max_piece_diff {
+                    self.stats.pruned += 1;
+                    steps += 1;
+                    continue;
+                }
+            }
+            if self.options.equal_per_dimension && self.slot_count > 1 {
+                let mut dmasks = [0u8; MAX_PIECES];
+                for s in 0..self.slot_count {
+                    dmasks[s] = self.slot_patterns[s][self.chosen[s]].dim_mask;
+                }
+                if !dim_masks_can_be_equal(
+                    &dmasks[..self.slot_count],
+                    self.puzzle_bounds.active_dims_mask(),
+                ) {
+                    self.stats.pruned += 1;
+                    steps += 1;
+                    continue;
+                }
+            }
             self.evaluate_leaf();
             steps += 1;
         }
@@ -4102,7 +7023,10 @@ impl IncrementalGenerator {
         let mut steps = 0usize;
         let ov_count = self.ov_offsets.len();
         let req_mask = self.required_bit0;
+        let min_empty = self.min_empty_ov;
         let max_empty = self.max_empty_ov;
+        let max_filled = ov_count.saturating_sub(min_empty);
+        let min_filled = ov_count.saturating_sub(max_empty);
         let slot_count = self.slot_count;
         let root_end = self.root_range.1;
 
@@ -4134,7 +7058,9 @@ impl IncrementalGenerator {
 
             let limit = frame.end_idx.min(frame.slot_cands[slot_idx].len());
             if frame.next_idx >= limit {
-                self.stack.pop();
+                if let Some(popped) = self.stack.pop() {
+                    self.free_cands.push(popped.slot_cands);
+                }
                 continue;
             }
 
@@ -4170,6 +7096,87 @@ impl IncrementalGenerator {
             }
 
             let added = self.slot_patterns[slot_idx][pat_idx].bit_count;
+            if self.used_ov_count + added > max_filled {
+                self.stats.pruned += 1;
+                continue;
+            }
+            let piece_voxels = self.slot_fixed[slot_idx].len() + added;
+            let prev_min = frame.placed_min;
+            let prev_max = frame.placed_max;
+            let new_min = prev_min.min(piece_voxels);
+            let new_max = prev_max.max(piece_voxels);
+            if self.options.balanced_pieces
+                && new_max.saturating_sub(new_min) > self.options.max_piece_diff
+            {
+                self.stats.pruned += 1;
+                continue;
+            }
+            let mut new_lock_adj = frame.lock_adj;
+            if let Some(ref lt) = self.lock_table {
+                let prev_placed_mask = frame.assigned_slots_mask & !(1u64 << slot_idx);
+                lt.apply_placed(
+                    &mut new_lock_adj,
+                    slot_idx,
+                    &self.slot_patterns[slot_idx][pat_idx],
+                    prev_placed_mask,
+                    &self.slot_patterns,
+                    &self.chosen,
+                );
+                if lt.is_all_locked(&new_lock_adj) {
+                    self.stats.pruned += 1;
+                    continue;
+                }
+            }
+            let active_dims = self.puzzle_bounds.active_dims_mask();
+            let active_dim_cnt = active_dims.count_ones() as usize;
+            let eq_dim =
+                self.options.equal_per_dimension && active_dim_cnt >= 2 && slot_count > 1;
+            let dim_lo = if eq_dim {
+                slot_count / active_dim_cnt
+            } else {
+                0
+            };
+            let dim_hi = if eq_dim {
+                slot_count.div_ceil(active_dim_cnt)
+            } else {
+                slot_count
+            };
+            let mut new_only = frame.dim_only_counts;
+            let mut new_touch = frame.dim_touch_counts;
+            let prev_sat = if eq_dim {
+                dim_saturated_subsets(&frame.dim_only_counts, active_dims, dim_hi)
+            } else {
+                0u8
+            };
+            let mut new_sat = 0u8;
+            if eq_dim {
+                let dm = self.slot_patterns[slot_idx][pat_idx].dim_mask & active_dims;
+                if dm == 0 {
+                    self.stats.pruned += 1;
+                    continue;
+                }
+                let mut dim_over = false;
+                for sub in 1u8..8 {
+                    if (sub & active_dims) != sub {
+                        continue;
+                    }
+                    if (dm & sub) == dm {
+                        new_only[sub as usize] = new_only[sub as usize].saturating_add(1);
+                        if new_only[sub as usize] as usize > (sub.count_ones() as usize) * dim_hi {
+                            dim_over = true;
+                            break;
+                        }
+                    }
+                    if (dm & sub) != 0 {
+                        new_touch[sub as usize] = new_touch[sub as usize].saturating_add(1);
+                    }
+                }
+                if dim_over {
+                    self.stats.pruned += 1;
+                    continue;
+                }
+                new_sat = dim_saturated_subsets(&new_only, active_dims, dim_hi);
+            }
             let new_used = self.used0 | pat_bit0;
             self.used0 = new_used;
             self.used[0] = new_used;
@@ -4179,7 +7186,17 @@ impl IncrementalGenerator {
 
             if depth + 1 == slot_count {
                 let empty_ov = ov_count.saturating_sub(self.used_ov_count);
-                if (new_used & req_mask) == req_mask && empty_ov <= max_empty {
+                let dim_ok = !eq_dim
+                    || (1u8..8).all(|sub| {
+                        (sub & active_dims) != sub
+                            || new_touch[sub as usize] as usize
+                                >= (sub.count_ones() as usize) * dim_lo
+                    });
+                if dim_ok
+                    && (new_used & req_mask) == req_mask
+                    && empty_ov >= min_empty
+                    && empty_ov <= max_empty
+                {
                     self.evaluate_leaf();
                 } else {
                     self.stats.pruned += 1;
@@ -4190,8 +7207,23 @@ impl IncrementalGenerator {
             // Forward-check ONLY the parent's already-filtered candidate lists, and pick the
             // remaining slot with the fewest compatible candidates (MRV!).
             let assigned_mask = frame.assigned_slots_mask;
-            let mut next_cands: Vec<Vec<usize>> = vec![Vec::new(); slot_count];
+            let balanced = self.options.balanced_pieces;
+            let max_diff = self.options.max_piece_diff;
+            let bounds_changed = balanced && (new_min != prev_min || new_max != prev_max);
+            let sat_changed = eq_dim && (new_sat != prev_sat);
+            let canon_filter_d0 = depth == 0 && self.canonical_tree_pruning;
+            let mut next_cands: Vec<Vec<usize>> =
+                self.free_cands.pop().unwrap_or_else(|| vec![Vec::new(); slot_count]);
+            if next_cands.len() != slot_count {
+                next_cands.resize_with(slot_count, Vec::new);
+            }
+            for v in &mut next_cands {
+                v.clear();
+            }
             let mut rem_union = 0u64;
+            let mut sum_rem_min_bits = 0usize;
+            let mut sum_rem_max_bits = 0usize;
+            let mut rem_touch = [0u8; 8];
             let mut best_next_slot = 0usize;
             let mut best_next_len = usize::MAX;
             let mut possible = true;
@@ -4201,38 +7233,98 @@ impl IncrementalGenerator {
                     continue;
                 }
                 let src = &frame.slot_cands[s2];
-                // Fast skip: if slot `s2` does not intersect the slot we just placed, reuse its
-                // exact candidate list without re-scanning!
-                if (self.slot_ov_mask0[s2] & pat_bit0) == 0 {
+                // Fast skip: if slot `s2` does not intersect the slot we just placed and neither
+                // balance bounds, saturated dimension subsets, nor depth-0 canonical filter apply,
+                // reuse its exact candidate list without re-scanning!
+                if (self.slot_ov_mask0[s2] & pat_bit0) == 0
+                    && !bounds_changed
+                    && !sat_changed
+                    && !canon_filter_d0
+                {
                     if src.is_empty() {
                         possible = false;
                         break;
                     }
                     let pats = &self.slot_patterns[s2];
+                    let mut slot_dm_union = 0u8;
+                    let mut s_min_b = usize::MAX;
+                    let mut s_max_b = 0usize;
                     for &pi in src {
-                        rem_union |= pats[pi].bit0;
+                        let pat = &pats[pi];
+                        rem_union |= pat.bit0;
+                        s_min_b = s_min_b.min(pat.bit_count);
+                        s_max_b = s_max_b.max(pat.bit_count);
+                        if eq_dim {
+                            slot_dm_union |= pat.dim_mask & active_dims;
+                        }
+                    }
+                    sum_rem_min_bits += s_min_b;
+                    sum_rem_max_bits += s_max_b;
+                    if eq_dim {
+                        for sub in 1u8..8 {
+                            if (sub & active_dims) == sub && (slot_dm_union & sub) != 0 {
+                                rem_touch[sub as usize] = rem_touch[sub as usize].saturating_add(1);
+                            }
+                        }
                     }
                     let len = src.len();
                     if len < best_next_len {
                         best_next_len = len;
                         best_next_slot = s2;
                     }
-                    next_cands[s2] = src.clone();
+                    next_cands[s2].extend_from_slice(src);
                 } else {
                     let pats = &self.slot_patterns[s2];
+                    let fixed_len = self.slot_fixed[s2].len();
                     let dst = &mut next_cands[s2];
-                    dst.reserve(src.len().min(64));
+                    let mut slot_dm_union = 0u8;
+                    let mut s_min_b = usize::MAX;
+                    let mut s_max_b = 0usize;
+                    let rt_opt = canon_filter_d0.then(|| self.fast_rot.as_ref().unwrap());
                     for &pi in src {
-                        let b = pats[pi].bit0;
+                        let pat = &pats[pi];
+                        let b = pat.bit0;
                         if (b & new_used) == 0 {
+                            if let Some(rt) = rt_opt {
+                                if self.rot_to_root[s2]
+                                    .iter()
+                                    .any(|&r| rotate_bits_u64(b, &rt.bit_perm[r], ov_count) < pat_bit0)
+                                {
+                                    continue;
+                                }
+                            }
+                            if balanced {
+                                let v2 = fixed_len + pat.bit_count;
+                                if v2.max(new_max) - v2.min(new_min) > max_diff {
+                                    continue;
+                                }
+                            }
+                            if eq_dim {
+                                let dm = pat.dim_mask & active_dims;
+                                if new_sat != 0 && dim_mask_hits_saturated(dm, new_sat) {
+                                    continue;
+                                }
+                                slot_dm_union |= dm;
+                            }
                             dst.push(pi);
                             rem_union |= b;
+                            s_min_b = s_min_b.min(pat.bit_count);
+                            s_max_b = s_max_b.max(pat.bit_count);
                         }
                     }
                     let len = dst.len();
                     if len == 0 {
                         possible = false;
                         break;
+                    }
+                    sum_rem_min_bits += s_min_b;
+                    sum_rem_max_bits += s_max_b;
+                    if eq_dim {
+                        for sub in 1u8..8 {
+                            if (sub & active_dims) == sub && (slot_dm_union & sub) != 0 {
+                                rem_touch[sub as usize] = rem_touch[sub as usize].saturating_add(1);
+                            }
+                        }
                     }
                     if len < best_next_len {
                         best_next_len = len;
@@ -4241,12 +7333,24 @@ impl IncrementalGenerator {
                 }
             }
 
+            if possible && eq_dim {
+                for sub in 1u8..8 {
+                    if (sub & active_dims) == sub
+                        && (new_touch[sub as usize] as usize + rem_touch[sub as usize] as usize)
+                            < (sub.count_ones() as usize) * dim_lo
+                    {
+                        possible = false;
+                        break;
+                    }
+                }
+            }
+
             if possible {
                 let req_ok = ((new_used | rem_union) & req_mask) == req_mask;
-                let max_possible =
-                    self.used_ov_count + (rem_union & !new_used).count_ones() as usize;
-                let min_empty = ov_count.saturating_sub(max_possible);
-                if req_ok && min_empty <= max_empty {
+                let max_possible = self.used_ov_count
+                    + ((rem_union & !new_used).count_ones() as usize).min(sum_rem_max_bits);
+                let min_possible = self.used_ov_count + sum_rem_min_bits;
+                if req_ok && max_possible >= min_filled && min_possible <= max_filled {
                     let child_end = next_cands[best_next_slot].len();
                     self.stack.push(ExactCoverFrame {
                         depth: depth + 1,
@@ -4255,12 +7359,19 @@ impl IncrementalGenerator {
                         end_idx: child_end,
                         slot_cands: next_cands,
                         assigned_slots_mask: assigned_mask | (1u64 << best_next_slot),
+                        placed_min: new_min,
+                        placed_max: new_max,
+                        dim_only_counts: new_only,
+                        dim_touch_counts: new_touch,
+                        lock_adj: new_lock_adj,
                         placed: None,
                     });
                 } else {
+                    self.free_cands.push(next_cands);
                     self.stats.pruned += 1;
                 }
             } else {
+                self.free_cands.push(next_cands);
                 self.stats.pruned += 1;
             }
         }
@@ -4281,7 +7392,10 @@ impl IncrementalGenerator {
     fn step_budget_multi(&mut self, max_steps: usize) -> StepStatus {
         let mut steps = 0usize;
         let ov_count = self.ov_offsets.len();
+        let min_empty = self.min_empty_ov;
         let max_empty = self.max_empty_ov;
+        let max_filled = ov_count.saturating_sub(min_empty);
+        let min_filled = ov_count.saturating_sub(max_empty);
         let slot_count = self.slot_count;
         let root_end = self.root_range.1;
         let mut rem_union = vec![0u64; self.ov_words];
@@ -4316,7 +7430,9 @@ impl IncrementalGenerator {
 
             let limit = frame.end_idx.min(frame.slot_cands[slot_idx].len());
             if frame.next_idx >= limit {
-                self.stack.pop();
+                if let Some(popped) = self.stack.pop() {
+                    self.free_cands.push(popped.slot_cands);
+                }
                 continue;
             }
 
@@ -4335,10 +7451,65 @@ impl IncrementalGenerator {
                 continue;
             }
 
+            let added = self.slot_patterns[slot_idx][pat_idx].bit_count;
+            let piece_voxels = self.slot_fixed[slot_idx].len() + added;
+            let new_min = frame.placed_min.min(piece_voxels);
+            let new_max = frame.placed_max.max(piece_voxels);
+            if self.options.balanced_pieces
+                && new_max.saturating_sub(new_min) > self.options.max_piece_diff
+            {
+                self.stats.pruned += 1;
+                continue;
+            }
+            let active_dims = self.puzzle_bounds.active_dims_mask();
+            let active_dim_cnt = active_dims.count_ones() as usize;
+            let eq_dim =
+                self.options.equal_per_dimension && active_dim_cnt >= 2 && slot_count > 1;
+            let dim_lo = if eq_dim {
+                slot_count / active_dim_cnt
+            } else {
+                0
+            };
+            let dim_hi = if eq_dim {
+                slot_count.div_ceil(active_dim_cnt)
+            } else {
+                slot_count
+            };
+            let mut new_only = frame.dim_only_counts;
+            let mut new_touch = frame.dim_touch_counts;
+            let mut new_sat = 0u8;
+            if eq_dim {
+                let dm = self.slot_patterns[slot_idx][pat_idx].dim_mask & active_dims;
+                if dm == 0 {
+                    self.stats.pruned += 1;
+                    continue;
+                }
+                let mut dim_over = false;
+                for sub in 1u8..8 {
+                    if (sub & active_dims) != sub {
+                        continue;
+                    }
+                    if (dm & sub) == dm {
+                        new_only[sub as usize] = new_only[sub as usize].saturating_add(1);
+                        if new_only[sub as usize] as usize > (sub.count_ones() as usize) * dim_hi {
+                            dim_over = true;
+                            break;
+                        }
+                    }
+                    if (dm & sub) != 0 {
+                        new_touch[sub as usize] = new_touch[sub as usize].saturating_add(1);
+                    }
+                }
+                if dim_over {
+                    self.stats.pruned += 1;
+                    continue;
+                }
+                new_sat = dim_saturated_subsets(&new_only, active_dims, dim_hi);
+            }
             for w in 0..self.ov_words {
                 self.used[w] |= pat_bits[w];
             }
-            self.used_ov_count += self.slot_patterns[slot_idx][pat_idx].bit_count;
+            self.used_ov_count += added;
             self.chosen[slot_idx] = pat_idx;
             frame.placed = Some(pat_idx);
 
@@ -4346,7 +7517,13 @@ impl IncrementalGenerator {
                 let req_ok = (0..self.ov_words)
                     .all(|w| (self.used[w] & self.required_mask[w]) == self.required_mask[w]);
                 let empty_ov = ov_count.saturating_sub(self.used_ov_count);
-                if req_ok && empty_ov <= max_empty {
+                let dim_ok = !eq_dim
+                    || (1u8..8).all(|sub| {
+                        (sub & active_dims) != sub
+                            || new_touch[sub as usize] as usize
+                                >= (sub.count_ones() as usize) * dim_lo
+                    });
+                if dim_ok && req_ok && empty_ov >= min_empty && empty_ov <= max_empty {
                     self.evaluate_leaf();
                 } else {
                     self.stats.pruned += 1;
@@ -4355,8 +7532,20 @@ impl IncrementalGenerator {
             }
 
             let assigned_mask = frame.assigned_slots_mask;
-            let mut next_cands: Vec<Vec<usize>> = vec![Vec::new(); slot_count];
+            let balanced = self.options.balanced_pieces;
+            let max_diff = self.options.max_piece_diff;
+            let mut next_cands: Vec<Vec<usize>> =
+                self.free_cands.pop().unwrap_or_else(|| vec![Vec::new(); slot_count]);
+            if next_cands.len() != slot_count {
+                next_cands.resize_with(slot_count, Vec::new);
+            }
+            for v in &mut next_cands {
+                v.clear();
+            }
             rem_union.fill(0);
+            let mut sum_rem_min_bits = 0usize;
+            let mut sum_rem_max_bits = 0usize;
+            let mut rem_touch = [0u8; 8];
             let mut best_next_slot = 0usize;
             let mut best_next_len = usize::MAX;
             let mut possible = true;
@@ -4367,9 +7556,14 @@ impl IncrementalGenerator {
                 }
                 let src = &frame.slot_cands[s2];
                 let pats = &self.slot_patterns[s2];
+                let fixed_len = self.slot_fixed[s2].len();
                 let dst = &mut next_cands[s2];
+                let mut slot_dm_union = 0u8;
+                let mut s_min_b = usize::MAX;
+                let mut s_max_b = 0usize;
                 for &pi in src {
-                    let pb = &pats[pi].bits;
+                    let pat = &pats[pi];
+                    let pb = &pat.bits;
                     let mut c = false;
                     for w in 0..self.ov_words {
                         if (pb[w] & self.used[w]) != 0 {
@@ -4378,7 +7572,22 @@ impl IncrementalGenerator {
                         }
                     }
                     if !c {
+                        if balanced {
+                            let v2 = fixed_len + pat.bit_count;
+                            if v2.max(new_max) - v2.min(new_min) > max_diff {
+                                continue;
+                            }
+                        }
+                        if eq_dim {
+                            let dm = pat.dim_mask & active_dims;
+                            if new_sat != 0 && dim_mask_hits_saturated(dm, new_sat) {
+                                continue;
+                            }
+                            slot_dm_union |= dm;
+                        }
                         dst.push(pi);
+                        s_min_b = s_min_b.min(pat.bit_count);
+                        s_max_b = s_max_b.max(pat.bit_count);
                         for w in 0..self.ov_words {
                             rem_union[w] |= pb[w];
                         }
@@ -4389,9 +7598,30 @@ impl IncrementalGenerator {
                     possible = false;
                     break;
                 }
+                sum_rem_min_bits += s_min_b;
+                sum_rem_max_bits += s_max_b;
+                if eq_dim {
+                    for sub in 1u8..8 {
+                        if (sub & active_dims) == sub && (slot_dm_union & sub) != 0 {
+                            rem_touch[sub as usize] = rem_touch[sub as usize].saturating_add(1);
+                        }
+                    }
+                }
                 if len < best_next_len {
                     best_next_len = len;
                     best_next_slot = s2;
+                }
+            }
+
+            if possible && eq_dim {
+                for sub in 1u8..8 {
+                    if (sub & active_dims) == sub
+                        && (new_touch[sub as usize] as usize + rem_touch[sub as usize] as usize)
+                            < (sub.count_ones() as usize) * dim_lo
+                    {
+                        possible = false;
+                        break;
+                    }
                 }
             }
 
@@ -4399,12 +7629,12 @@ impl IncrementalGenerator {
                 let req_ok = (0..self.ov_words).all(|w| {
                     ((self.used[w] | rem_union[w]) & self.required_mask[w]) == self.required_mask[w]
                 });
-                let max_possible = self.used_ov_count
-                    + (0..self.ov_words)
-                        .map(|w| (rem_union[w] & !self.used[w]).count_ones() as usize)
-                        .sum::<usize>();
-                let min_empty = ov_count.saturating_sub(max_possible);
-                if req_ok && min_empty <= max_empty {
+                let rem_union_bits: usize = (0..self.ov_words)
+                    .map(|w| (rem_union[w] & !self.used[w]).count_ones() as usize)
+                    .sum();
+                let max_possible = self.used_ov_count + rem_union_bits.min(sum_rem_max_bits);
+                let min_possible = self.used_ov_count + sum_rem_min_bits;
+                if req_ok && max_possible >= min_filled && min_possible <= max_filled {
                     let child_end = next_cands[best_next_slot].len();
                     self.stack.push(ExactCoverFrame {
                         depth: depth + 1,
@@ -4413,12 +7643,19 @@ impl IncrementalGenerator {
                         end_idx: child_end,
                         slot_cands: next_cands,
                         assigned_slots_mask: assigned_mask | (1u64 << best_next_slot),
+                        placed_min: new_min,
+                        placed_max: new_max,
+                        dim_only_counts: new_only,
+                        dim_touch_counts: new_touch,
+                        lock_adj: [[0; MAX_LOCK_SLOTS]; 3],
                         placed: None,
                     });
                 } else {
+                    self.free_cands.push(next_cands);
                     self.stats.pruned += 1;
                 }
             } else {
+                self.free_cands.push(next_cands);
                 self.stats.pruned += 1;
             }
         }
@@ -4432,6 +7669,33 @@ impl IncrementalGenerator {
     }
 
     fn evaluate_leaf(&mut self) -> Option<(usize, usize, usize)> {
+        if self.options.balanced_pieces && self.slot_count > 1 {
+            let mut lo = usize::MAX;
+            let mut hi = 0usize;
+            for si in 0..self.slot_count {
+                let v = self.slot_fixed[si].len()
+                    + self.slot_patterns[si][self.chosen[si]].bit_count;
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+            if hi.saturating_sub(lo) > self.options.max_piece_diff {
+                self.stats.pruned += 1;
+                return None;
+            }
+        }
+        if self.options.equal_per_dimension && self.slot_count > 1 {
+            let mut dmasks = [0u8; MAX_PIECES];
+            for si in 0..self.slot_count {
+                dmasks[si] = self.slot_patterns[si][self.chosen[si]].dim_mask;
+            }
+            if !dim_masks_can_be_equal(
+                &dmasks[..self.slot_count],
+                self.puzzle_bounds.active_dims_mask(),
+            ) {
+                self.stats.pruned += 1;
+                return None;
+            }
+        }
         self.stats.checked += 1;
         self.stats.valid_connected += 1;
 
@@ -4483,6 +7747,15 @@ impl IncrementalGenerator {
                 if self.hill_climb.is_some() && self.seen_fast.len() > 250_000 {
                     self.seen_fast.clear();
                     self.seen_fast.insert(best);
+                }
+            }
+        }
+
+        // O(1) bitmask first-move reject BEFORE touching Disassembler or RotationOffsets!
+        if self.options.disassemble_only && self.first_move_tasks.is_none() {
+            if let Some(ref lt) = self.lock_table {
+                if lt.is_full_assignment_locked(&self.slot_patterns, &self.chosen) {
+                    return None;
                 }
             }
         }
@@ -4655,6 +7928,830 @@ impl IncrementalGenerator {
         self.retain_solution(sol, cap);
         Some((final_level, final_moves, final_faces))
     }
+
+    /// Try applying choice `choice` (`0..slot_count` for a piece, `slot_count` for Empty) at voxel
+    /// `depth` to `frame`. Returns `Some(child_frame)` if all incremental constraints remain feasible,
+    /// or `None` if the subtree is pruned immediately.
+    ///
+    /// Const-generic specialization lets LLVM bake active constraints directly into tight native loops
+    /// with dead-code elimination on disabled checks (works identically on native and wasm32).
+    #[inline(always)]
+    fn voxel_try_advance_frame<
+        const TWO_SLOTS: bool,
+        const ALLOW_EMPTY: bool,
+        const CHECK_LOCK: bool,
+        const CHECK_NO_OVERHANG: bool,
+    >(
+        tables: &VoxelExhaustiveTables,
+        opts: &GeneratorOptions,
+        min_empty: usize,
+        max_empty: usize,
+        frame: &VoxelExhaustiveFrame,
+        choice: usize,
+    ) -> Option<VoxelExhaustiveFrame> {
+        let depth = frame.depth as usize;
+        let slot_count = if TWO_SLOTS { 2 } else { tables.slot_count };
+        let bit = 1u64 << depth;
+        let rem_after = tables.rem_after[depth];
+
+        // 1. Piece-index symmetry breaking for identical placement slots (when deduplicate is on).
+        if choice < slot_count {
+            let prev = tables.ident_prev[choice];
+            if prev != 255 && frame.placed[choice] == 0 && frame.placed[prev as usize] == 0 {
+                return None;
+            }
+            // Exact first-move `+X` forcing (for 2- and 3-piece 6-direction-symmetric cubes):
+            // Piece 0 must never have another piece immediately at `+X`.
+            if tables.force_p0_move_px {
+                if choice == 0 {
+                    let nb_px = tables.nbr_dir[depth][0];
+                    if nb_px < 64 {
+                        let mut other_hit = ((frame.placed[1] >> nb_px) & 1) != 0;
+                        if !TWO_SLOTS && slot_count > 2 {
+                            other_hit |= ((frame.placed[2] >> nb_px) & 1) != 0;
+                        }
+                        if other_hit {
+                            return None;
+                        }
+                    }
+                } else {
+                    let nb_nx = tables.nbr_dir[depth][1];
+                    if nb_nx < 64 && ((frame.placed[0] >> nb_nx) & 1) != 0 {
+                        return None;
+                    }
+                }
+            }
+        }
+
+        // 2. Empty-voxel bounds (compiled away when ALLOW_EMPTY == false).
+        let new_empty = if ALLOW_EMPTY {
+            let ne = frame.empty_cnt as usize + usize::from(choice == slot_count);
+            if ne > max_empty {
+                return None;
+            }
+            let max_future_empty = (rem_after & !tables.required_mask).count_ones() as usize;
+            if ne + max_future_empty < min_empty {
+                return None;
+            }
+            ne as u8
+        } else {
+            0u8
+        };
+
+        let mut placed = frame.placed;
+        let mut placed_cnt = frame.placed_cnt;
+        let mut two_blocked = frame.two_blocked;
+        let mut lock_adj = frame.lock_adj;
+
+        if choice < slot_count {
+            placed[choice] |= bit;
+            placed_cnt[choice] += 1;
+
+            // 3. Incremental 3-axis lock pruning (compiled away when CHECK_LOCK == false).
+            if CHECK_LOCK {
+                if TWO_SLOTS {
+                    let other = 1 - choice;
+                    let other_m = placed[other];
+                    if (other_m & tables.nbr_mask[depth]) != 0 || tables.fixed_touch_any[depth] != 0
+                    {
+                        let dirs = &tables.nbr_dir[depth];
+                        let fdirs = &tables.fixed_touch_dir[depth];
+                        let other_bit = 1u16 << other;
+                        for d in 0..6 {
+                            let nb = dirs[d];
+                            let hit = (nb < 64 && ((other_m >> nb) & 1) != 0)
+                                || (fdirs[d] & other_bit) != 0;
+                            if hit {
+                                let bdir = if choice == 0 { d } else { d ^ 1 };
+                                two_blocked |= 1u8 << bdir;
+                            }
+                        }
+                        if two_blocked == 0x3F {
+                            return None;
+                        }
+                    }
+                } else {
+                    let mut all_other = 0u64;
+                    for s in 0..slot_count {
+                        if s != choice {
+                            all_other |= placed[s];
+                        }
+                    }
+                    let my_bit = 1u16 << choice;
+                    if (all_other & tables.nbr_mask[depth]) != 0
+                        || (tables.fixed_touch_any[depth] & !my_bit) != 0
+                    {
+                        let dirs = &tables.nbr_dir[depth];
+                        let fdirs = &tables.fixed_touch_dir[depth];
+                        for ax in 0..3 {
+                            let nb_pos = dirs[ax * 2];
+                            if nb_pos < 64 && ((all_other >> nb_pos) & 1) != 0 {
+                                for o in 0..slot_count {
+                                    if o != choice && ((placed[o] >> nb_pos) & 1) != 0 {
+                                        lock_adj[ax][choice] |= 1u16 << o;
+                                        break;
+                                    }
+                                }
+                            }
+                            lock_adj[ax][choice] |= fdirs[ax * 2] & !my_bit;
+
+                            let nb_neg = dirs[ax * 2 + 1];
+                            if nb_neg < 64 && ((all_other >> nb_neg) & 1) != 0 {
+                                for o in 0..slot_count {
+                                    if o != choice && ((placed[o] >> nb_neg) & 1) != 0 {
+                                        lock_adj[ax][o] |= my_bit;
+                                        break;
+                                    }
+                                }
+                            }
+                            let mut fm = fdirs[ax * 2 + 1] & !my_bit;
+                            while fm != 0 {
+                                let o = fm.trailing_zeros() as usize;
+                                fm &= fm - 1;
+                                lock_adj[ax][o] |= my_bit;
+                            }
+                        }
+                        let all_mask = (1u16 << slot_count) - 1;
+                        if is_dir_strongly_connected(&lock_adj[0], slot_count, all_mask)
+                            && is_dir_strongly_connected(&lock_adj[1], slot_count, all_mask)
+                            && is_dir_strongly_connected(&lock_adj[2], slot_count, all_mask)
+                        {
+                            return None;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Piece size, balanced_pieces, connectivity, no_overhang_only, and piece_fills_dimension.
+        let min_pv = opts.min_piece_voxels;
+        let check_bal = opts.balanced_pieces && slot_count > 1;
+        let check_conn = opts.require_connected;
+        let check_fills = opts.piece_fills_dimension;
+        let mut hi_min = 0usize;
+        let mut lo_max = usize::MAX;
+
+        for s in 0..slot_count {
+            let avail_s = tables.slot_mask[s] & rem_after;
+            let cur_sz = tables.fixed_cnt[s] as usize + placed_cnt[s] as usize;
+            let max_sz = cur_sz + avail_s.count_ones() as usize;
+            if max_sz < min_pv {
+                return None;
+            }
+            if check_bal {
+                hi_min = hi_min.max(cur_sz);
+                lo_max = lo_max.min(max_sz);
+            }
+            let lost_voxel = s != choice && (tables.slot_mask[s] & bit) != 0;
+            if check_conn && (lost_voxel || depth + 1 == tables.ov_count) {
+                let possible = placed[s] | avail_s;
+                if !tables.slot_connectivity_feasible(s, placed[s], possible) {
+                    return None;
+                }
+            }
+            if CHECK_NO_OVERHANG
+                && (s == choice || lost_voxel)
+                && placed[s] != 0
+            {
+                let possible = placed[s] | avail_s;
+                if !tables.slot_no_overhang_feasible(s, placed[s], possible) {
+                    return None;
+                }
+            }
+            if check_fills && lost_voxel {
+                let possible = placed[s] | avail_s;
+                if tables.slot_dim_mask(s, possible) == 0 {
+                    return None;
+                }
+            }
+        }
+        if check_bal && hi_min > lo_max.saturating_add(opts.max_piece_diff) {
+            return None;
+        }
+
+        let next_depth = depth + 1;
+        let end_ci = if next_depth < tables.ov_count {
+            tables.choice_len[next_depth]
+        } else {
+            0
+        };
+        Some(VoxelExhaustiveFrame {
+            depth: next_depth as u8,
+            next_ci: 0,
+            end_ci,
+            placed,
+            placed_cnt,
+            empty_cnt: new_empty,
+            two_blocked,
+            lock_adj,
+        })
+    }
+
+    #[inline]
+    fn voxel_try_advance_dyn(
+        tables: &VoxelExhaustiveTables,
+        opts: &GeneratorOptions,
+        min_empty: usize,
+        max_empty: usize,
+        frame: &VoxelExhaustiveFrame,
+        choice: usize,
+    ) -> Option<VoxelExhaustiveFrame> {
+        match (
+            tables.slot_count == 2,
+            opts.allow_empty,
+            tables.check_lock,
+            opts.no_overhang_only,
+        ) {
+            (true, false, false, false) => Self::voxel_try_advance_frame::<true, false, false, false>(
+                tables, opts, min_empty, max_empty, frame, choice,
+            ),
+            (true, false, false, true) => Self::voxel_try_advance_frame::<true, false, false, true>(
+                tables, opts, min_empty, max_empty, frame, choice,
+            ),
+            (true, false, true, false) => Self::voxel_try_advance_frame::<true, false, true, false>(
+                tables, opts, min_empty, max_empty, frame, choice,
+            ),
+            (true, false, true, true) => Self::voxel_try_advance_frame::<true, false, true, true>(
+                tables, opts, min_empty, max_empty, frame, choice,
+            ),
+            (true, true, false, false) => Self::voxel_try_advance_frame::<true, true, false, false>(
+                tables, opts, min_empty, max_empty, frame, choice,
+            ),
+            (true, true, false, true) => Self::voxel_try_advance_frame::<true, true, false, true>(
+                tables, opts, min_empty, max_empty, frame, choice,
+            ),
+            (true, true, true, false) => Self::voxel_try_advance_frame::<true, true, true, false>(
+                tables, opts, min_empty, max_empty, frame, choice,
+            ),
+            (true, true, true, true) => Self::voxel_try_advance_frame::<true, true, true, true>(
+                tables, opts, min_empty, max_empty, frame, choice,
+            ),
+            (false, false, false, false) => Self::voxel_try_advance_frame::<false, false, false, false>(
+                tables, opts, min_empty, max_empty, frame, choice,
+            ),
+            (false, false, false, true) => Self::voxel_try_advance_frame::<false, false, false, true>(
+                tables, opts, min_empty, max_empty, frame, choice,
+            ),
+            (false, false, true, false) => Self::voxel_try_advance_frame::<false, false, true, false>(
+                tables, opts, min_empty, max_empty, frame, choice,
+            ),
+            (false, false, true, true) => Self::voxel_try_advance_frame::<false, false, true, true>(
+                tables, opts, min_empty, max_empty, frame, choice,
+            ),
+            (false, true, false, false) => Self::voxel_try_advance_frame::<false, true, false, false>(
+                tables, opts, min_empty, max_empty, frame, choice,
+            ),
+            (false, true, false, true) => Self::voxel_try_advance_frame::<false, true, false, true>(
+                tables, opts, min_empty, max_empty, frame, choice,
+            ),
+            (false, true, true, false) => Self::voxel_try_advance_frame::<false, true, true, false>(
+                tables, opts, min_empty, max_empty, frame, choice,
+            ),
+            (false, true, true, true) => Self::voxel_try_advance_frame::<false, true, true, true>(
+                tables, opts, min_empty, max_empty, frame, choice,
+            ),
+        }
+    }
+
+    fn initial_voxel_exhaustive_work_items(&self) -> Vec<ExactCoverWorkItem> {
+        let Some(ref vex) = self.voxel_exhaustive else {
+            return Vec::new();
+        };
+        let tables = &vex.tables;
+        if tables.ov_count == 0 {
+            return Vec::new();
+        }
+        let root = VoxelExhaustiveFrame {
+            depth: 0,
+            next_ci: 0,
+            end_ci: tables.choice_len[0],
+            placed: [0u64; MAX_VOX_SLOTS],
+            placed_cnt: [0u16; MAX_VOX_SLOTS],
+            empty_cnt: 0,
+            two_blocked: tables.fixed_two_blocked,
+            lock_adj: tables.fixed_lock_adj,
+        };
+        // Expand breadth-first from depth 0 until we have 512..=4096 surviving frontier prefixes.
+        const TARGET_MIN_SHARDS: usize = 512;
+        const TARGET_MAX_SHARDS: usize = 4_096;
+
+        let mut frontier: Vec<(Vec<(u8, usize)>, VoxelExhaustiveFrame)> = vec![(Vec::new(), root)];
+        while !frontier.is_empty()
+            && frontier.len() < TARGET_MIN_SHARDS
+            && (frontier[0].1.depth as usize) + 1 < tables.ov_count
+        {
+            let mut next_frontier = Vec::with_capacity(frontier.len() * 3);
+            let mut overflowed = false;
+            for (prefix, frame) in &frontier {
+                let d = frame.depth as usize;
+                let len = tables.choice_len[d] as usize;
+                for ci in 0..len {
+                    let choice = tables.choices[d][ci] as usize;
+                    let child = Self::voxel_try_advance_dyn(
+                        tables,
+                        &self.options,
+                        self.min_empty_ov,
+                        self.max_empty_ov,
+                        frame,
+                        choice,
+                    );
+                    if let Some(cf) = child {
+                        let mut p = prefix.clone();
+                        p.push((d as u8, ci));
+                        next_frontier.push((p, cf));
+                        if next_frontier.len() > TARGET_MAX_SHARDS {
+                            overflowed = true;
+                            break;
+                        }
+                    }
+                }
+                if overflowed {
+                    break;
+                }
+            }
+            if overflowed || next_frontier.is_empty() {
+                break;
+            }
+            frontier = next_frontier;
+        }
+
+        let mut items: Vec<ExactCoverWorkItem> = frontier
+            .into_iter()
+            .map(|(prefix, f)| ExactCoverWorkItem {
+                prefix,
+                slot_idx: f.depth,
+                start_idx: 0,
+                end_idx: f.end_ci as usize,
+                weight: 0,
+            })
+            .collect();
+        if !items.is_empty() {
+            let n = items.len() as u64;
+            let base = CHECKPOINT_TOTAL_WEIGHT / n;
+            let rem = CHECKPOINT_TOTAL_WEIGHT % n;
+            for (i, it) in items.iter_mut().enumerate() {
+                it.weight = base + u64::from((i as u64) < rem);
+            }
+            if self.options.randomized && items.len() > 1 {
+                let mut rng = Rng::new(self.options.seed ^ 0x517c_c1b7_2722_0a95);
+                rng.shuffle(&mut items);
+            }
+        }
+        items
+    }
+
+    fn reset_to_voxel_work_item(&mut self, item: &ExactCoverWorkItem) -> bool {
+        let Some(ref mut vex) = self.voxel_exhaustive else {
+            self.finished = true;
+            return false;
+        };
+        let tables = vex.tables.clone();
+        self.stats = GeneratorStats::default();
+        self.solutions.clear();
+        self.retained_keys.clear();
+        vex.stack.clear();
+        vex.base_prefix.clear();
+
+        let mut frame = VoxelExhaustiveFrame {
+            depth: 0,
+            next_ci: 0,
+            end_ci: tables.choice_len[0],
+            placed: [0u64; MAX_VOX_SLOTS],
+            placed_cnt: [0u16; MAX_VOX_SLOTS],
+            empty_cnt: 0,
+            two_blocked: tables.fixed_two_blocked,
+            lock_adj: tables.fixed_lock_adj,
+        };
+        for &(d_u8, ci) in &item.prefix {
+            let d = d_u8 as usize;
+            if d != frame.depth as usize || d >= tables.ov_count || ci >= tables.choice_len[d] as usize {
+                self.finished = true;
+                return false;
+            }
+            let choice = tables.choices[d][ci] as usize;
+            let next = Self::voxel_try_advance_dyn(
+                &tables,
+                &self.options,
+                self.min_empty_ov,
+                self.max_empty_ov,
+                &frame,
+                choice,
+            );
+            let Some(nf) = next else {
+                self.finished = true;
+                return false;
+            };
+            frame = nf;
+        }
+
+        let target_depth = item.slot_idx as usize;
+        if target_depth != frame.depth as usize || target_depth >= tables.ov_count {
+            self.finished = true;
+            return false;
+        }
+        let max_ci = tables.choice_len[target_depth] as usize;
+        let start = item.start_idx.min(max_ci);
+        let end = item.end_idx.min(max_ci);
+        if start >= end {
+            self.finished = true;
+            return false;
+        }
+        frame.next_ci = start as u8;
+        frame.end_ci = end as u8;
+        vex.base_prefix = item.prefix.clone();
+        vex.stack.push(frame);
+        self.finished = false;
+        true
+    }
+
+    fn step_budget_voxel_exhaustive(&mut self, max_steps: usize) -> StepStatus {
+        let (two_slots, allow_empty, check_lock, check_no_ovh) = {
+            let Some(ref vex) = self.voxel_exhaustive else {
+                self.finished = true;
+                return StepStatus::Finished;
+            };
+            (
+                vex.tables.slot_count == 2,
+                self.options.allow_empty,
+                vex.tables.check_lock,
+                self.options.no_overhang_only,
+            )
+        };
+        match (two_slots, allow_empty, check_lock, check_no_ovh) {
+            (true, false, false, false) => self.step_voxel_dfs_impl::<true, false, false, false>(max_steps),
+            (true, false, false, true) => self.step_voxel_dfs_impl::<true, false, false, true>(max_steps),
+            (true, false, true, false) => self.step_voxel_dfs_impl::<true, false, true, false>(max_steps),
+            (true, false, true, true) => self.step_voxel_dfs_impl::<true, false, true, true>(max_steps),
+            (true, true, false, false) => self.step_voxel_dfs_impl::<true, true, false, false>(max_steps),
+            (true, true, false, true) => self.step_voxel_dfs_impl::<true, true, false, true>(max_steps),
+            (true, true, true, false) => self.step_voxel_dfs_impl::<true, true, true, false>(max_steps),
+            (true, true, true, true) => self.step_voxel_dfs_impl::<true, true, true, true>(max_steps),
+            (false, false, false, false) => self.step_voxel_dfs_impl::<false, false, false, false>(max_steps),
+            (false, false, false, true) => self.step_voxel_dfs_impl::<false, false, false, true>(max_steps),
+            (false, false, true, false) => self.step_voxel_dfs_impl::<false, false, true, false>(max_steps),
+            (false, false, true, true) => self.step_voxel_dfs_impl::<false, false, true, true>(max_steps),
+            (false, true, false, false) => self.step_voxel_dfs_impl::<false, true, false, false>(max_steps),
+            (false, true, false, true) => self.step_voxel_dfs_impl::<false, true, false, true>(max_steps),
+            (false, true, true, false) => self.step_voxel_dfs_impl::<false, true, true, false>(max_steps),
+            (false, true, true, true) => self.step_voxel_dfs_impl::<false, true, true, true>(max_steps),
+        }
+    }
+
+    fn step_voxel_dfs_impl<
+        const TWO_SLOTS: bool,
+        const ALLOW_EMPTY: bool,
+        const CHECK_LOCK: bool,
+        const CHECK_NO_OVERHANG: bool,
+    >(
+        &mut self,
+        max_steps: usize,
+    ) -> StepStatus {
+        let tables = self.voxel_exhaustive.as_ref().unwrap().tables.clone();
+        let ov_count = tables.ov_count;
+        let min_empty = self.min_empty_ov;
+        let max_empty = self.max_empty_ov;
+        let mut steps = 0usize;
+
+        while steps < max_steps {
+            let (frame, choice) = {
+                let vex = self.voxel_exhaustive.as_mut().unwrap();
+                let Some(top) = vex.stack.last_mut() else {
+                    self.stats.progress = 100_000;
+                    self.finished = true;
+                    return StepStatus::Finished;
+                };
+                if top.next_ci >= top.end_ci {
+                    vex.stack.pop();
+                    continue;
+                }
+                let ci = top.next_ci as usize;
+                top.next_ci += 1;
+                let c = tables.choices[top.depth as usize][ci] as usize;
+                (*top, c)
+            };
+            steps += 1;
+
+            let Some(child) = Self::voxel_try_advance_frame::<
+                TWO_SLOTS,
+                ALLOW_EMPTY,
+                CHECK_LOCK,
+                CHECK_NO_OVERHANG,
+            >(
+                &tables,
+                &self.options,
+                min_empty,
+                max_empty,
+                &frame,
+                choice,
+            ) else {
+                self.stats.pruned += 1;
+                continue;
+            };
+
+            if child.depth as usize == ov_count {
+                self.evaluate_voxel_leaf(&tables, &child.placed, &child.placed_cnt, child.empty_cnt as usize);
+            } else {
+                self.voxel_exhaustive.as_mut().unwrap().stack.push(child);
+            }
+        }
+
+        if let Some(root) = self.voxel_exhaustive.as_ref().and_then(|v| v.stack.first()) {
+            let span = (root.end_ci as usize).max(1) as f64;
+            let done = root.next_ci.saturating_sub(1) as f64;
+            self.stats.progress = ((done / span) * 100_000.0).clamp(0.0, 99_999.0) as i32;
+        }
+        StepStatus::Running
+    }
+
+    fn evaluate_voxel_leaf(
+        &mut self,
+        tables: &VoxelExhaustiveTables,
+        placed: &[u64; MAX_VOX_SLOTS],
+        placed_cnt: &[u16; MAX_VOX_SLOTS],
+        empty_ov: usize,
+    ) {
+        let n = tables.slot_count;
+        let ov_count = tables.ov_count;
+
+        // Exact leaf checks for constraints that couldn't be fully decided incrementally.
+        if self.options.equal_per_dimension && n > 1 {
+            let mut dmasks = [0u8; MAX_VOX_SLOTS];
+            for s in 0..n {
+                dmasks[s] = tables.slot_dim_mask(s, placed[s]);
+            }
+            if !dim_masks_can_be_equal(&dmasks[..n], tables.active_dims) {
+                self.stats.pruned += 1;
+                return;
+            }
+        }
+        if let Some(ref slot_slices) = tables.notchable_slot_slices {
+            for s in 0..n {
+                let m = placed[s];
+                for (sm, opts) in &slot_slices[s] {
+                    let masked = m & *sm;
+                    if !opts.contains(&masked) {
+                        self.stats.pruned += 1;
+                        return;
+                    }
+                }
+            }
+        }
+        if self.options.no_overhang_only {
+            let vex = self.voxel_exhaustive.as_mut().unwrap();
+            for s in 0..n {
+                if tables.fixed_cnt[s] > 0 || tables.uniform_grid.is_none() {
+                    vex.kept_ov_scratch.clear();
+                    let mut m = placed[s];
+                    while m != 0 {
+                        let b = m.trailing_zeros() as usize;
+                        m &= m - 1;
+                        vex.kept_ov_scratch.push(self.ov_offsets[b]);
+                    }
+                    if !has_no_overhang_offsets(
+                        self.max,
+                        &self.slot_fixed[s],
+                        &vex.kept_ov_scratch,
+                        &mut vex.occ_scratch,
+                        &mut vex.occ_stamp,
+                    ) {
+                        self.stats.pruned += 1;
+                        return;
+                    }
+                }
+            }
+        }
+
+        self.stats.checked += 1;
+        self.stats.valid_connected += 1;
+
+        // Zero-RAM exact canonical-min deduplication when all slots are identical (e.g. 2-piece 4x4x4 cube).
+        let mut fast_dedup_done = false;
+        if self.options.deduplicate && tables.all_slots_identical && !tables.rot_bit_perms.is_empty() {
+            if tables.force_p0_move_px {
+                // Only representatives whose Piece 0 is unblocked in `+X` are visited by the search;
+                // accept iff `(placed[0], sorted(placed[1..n]))` is lexicographically smallest among
+                // ALL visited `(rot, p0_cand)` representatives in the G-orbit!
+                let mut cur = [0u64; MAX_VOX_SLOTS];
+                cur[..n].copy_from_slice(&placed[..n]);
+                cur[1..n].sort_unstable();
+                for bp in &tables.rot_bit_perms {
+                    let mut rot_m = [0u64; MAX_VOX_SLOTS];
+                    let mut all_m = 0u64;
+                    for s in 0..n {
+                        let rm = rotate_bits_u64(placed[s], &bp[..ov_count], ov_count);
+                        rot_m[s] = rm;
+                        all_m |= rm;
+                    }
+                    for p0_cand in 0..n {
+                        let p0 = rot_m[p0_cand];
+                        let others = all_m & !p0;
+                        if !tables.is_unblocked_px(p0, others) {
+                            continue;
+                        }
+                        let mut cand = [0u64; MAX_VOX_SLOTS];
+                        cand[0] = p0;
+                        let mut idx = 1usize;
+                        for s in 0..n {
+                            if s != p0_cand {
+                                cand[idx] = rot_m[s];
+                                idx += 1;
+                            }
+                        }
+                        cand[1..n].sort_unstable();
+                        if cand[..n] < cur[..n] {
+                            self.stats.duplicates_skipped += 1;
+                            return;
+                        }
+                    }
+                }
+            } else {
+                let mut cur = [0u64; MAX_VOX_SLOTS];
+                cur[..n].copy_from_slice(&placed[..n]);
+                cur[..n].sort_unstable();
+                for bp in &tables.rot_bit_perms {
+                    let mut tmp = [0u64; MAX_VOX_SLOTS];
+                    for s in 0..n {
+                        tmp[s] = rotate_bits_u64(placed[s], &bp[..ov_count], ov_count);
+                    }
+                    tmp[..n].sort_unstable();
+                    if tmp[..n] < cur[..n] {
+                        self.stats.duplicates_skipped += 1;
+                        return;
+                    }
+                }
+            }
+            fast_dedup_done = true;
+        } else if self.options.deduplicate && self.use_fast_dedup {
+            let rt = self.fast_rot.as_ref().unwrap();
+            let mut best = [u64::MAX; 8];
+            for v in &mut best[n..] {
+                *v = 0;
+            }
+            for r in 0..rt.rots.len() {
+                let sperm = &rt.slot_perm[r];
+                let bperm = &rt.bit_perm[r];
+                let mut tmp = [0u64; 8];
+                for si in 0..n {
+                    tmp[sperm[si]] = rotate_bits_u64(placed[si], bperm, ov_count);
+                }
+                if tmp[..n] < best[..n] {
+                    best[..n].copy_from_slice(&tmp[..n]);
+                }
+            }
+            if !self.seen_fast.insert(best) {
+                self.stats.duplicates_skipped += 1;
+                return;
+            }
+            if self.seen_fast.len() > 250_000 {
+                self.seen_fast.clear();
+                self.seen_fast.insert(best);
+            }
+            fast_dedup_done = true;
+        }
+
+        // Disassemble directly from the u64 piece bitmasks.
+        let (shifts, dlevel) = if self.options.disassemble_only {
+            for si in 0..n {
+                let ro = build_pattern_ro(
+                    self.max,
+                    &self.slot_fixed[si],
+                    &[placed[si]],
+                    &self.ov_offsets,
+                );
+                self.direct_analysis.pieces[si].block_count = ro.offsets.len();
+                self.direct_analysis.pieces[si].rotations[0] = Some(ro);
+            }
+            let mut dummy_stats = PuzzleStats::default();
+            let maybe_sh = self.disasm.disassemble_cancellable(
+                &self.direct_analysis,
+                &self.direct_placements,
+                n,
+                &mut dummy_stats,
+                None,
+            );
+            for si in 0..n {
+                let _ = self.direct_analysis.pieces[si].rotations[0].take();
+            }
+            let Some(sh) = maybe_sh else {
+                return;
+            };
+            self.stats.valid_disassemblable += 1;
+            let dl = disassembly_level_of_shifts(&sh, self.max);
+            (sh, dl)
+        } else {
+            (
+                vec![ShiftEntry {
+                    delta: Int3D::ZERO,
+                    pieces: Vec::new(),
+                    camera: None,
+                }],
+                crate::types::DisassemblyLevel::default(),
+            )
+        };
+
+        let level = dlevel.first_separation;
+        let move_count = dlevel.total_moves;
+        if fast_dedup_done {
+            self.stats.unique_disassemblable += 1;
+            if self.options.disassemble_only {
+                self.stats.level_counts[level.min(15)] += 1;
+                self.stats.hole_counts[empty_ov.min(32)] += 1;
+            }
+        }
+        if level > self.stats.best_level
+            || (level == self.stats.best_level && move_count > self.stats.best_moves)
+        {
+            self.stats.best_level = level;
+            self.stats.best_split_pieces = dlevel.first_split_pieces;
+            self.stats.best_moves = move_count;
+        } else if move_count > self.stats.best_moves {
+            self.stats.best_moves = move_count;
+        }
+
+        let cap = self.options.max_saved.max(1);
+        let mut total_filled = 0usize;
+        for s in 0..n {
+            total_filled += tables.fixed_cnt[s] as usize + placed_cnt[s] as usize;
+        }
+        if self.options.disassemble_only {
+            if level < self.options.min_move_level {
+                return;
+            }
+            if self.options.verify_unique
+                && primary_sort_metric(self.options.sort_by, level, move_count)
+                    < self.options.verify_unique_min_level
+            {
+                return;
+            }
+        }
+        // Conservative upper-bound rank check (0 faces) before allocating VoxelGrid.
+        let optimistic_rank = pack_solution_rank_by(
+            self.options.sort_by,
+            level,
+            shifts.len(),
+            0,
+            total_filled,
+        );
+        if optimistic_rank <= self.min_retain_rank {
+            return;
+        }
+
+        let mut sol_grid = VoxelGrid::new(self.max);
+        for si in 0..n {
+            let color = (si + 1) as u8;
+            for &off in &self.slot_fixed[si] {
+                sol_grid.data[off] = color;
+            }
+            let mut m = placed[si];
+            while m != 0 {
+                let b = m.trailing_zeros() as usize;
+                m &= m - 1;
+                sol_grid.data[self.ov_offsets[b]] = color;
+            }
+        }
+
+        let total_faces = solution_piece_faces(&sol_grid);
+        let exact_rank = pack_solution_rank_by(
+            self.options.sort_by,
+            level,
+            shifts.len(),
+            total_faces,
+            total_filled,
+        );
+        if exact_rank <= self.min_retain_rank {
+            return;
+        }
+
+        if self.options.deduplicate && !fast_dedup_done {
+            let key = canonical_piece_set_key(&sol_grid, n);
+            if !self.seen_keys.insert(key) {
+                self.stats.duplicates_skipped += 1;
+                return;
+            }
+            if self.seen_keys.len() > cap.saturating_mul(8).max(4_096) {
+                self.seen_keys.clear();
+                for s in &self.solutions {
+                    self.seen_keys.insert(canonical_piece_set_key(&s.grid, n));
+                }
+                self.seen_keys.insert(canonical_piece_set_key(&sol_grid, n));
+            }
+            if self.options.disassemble_only {
+                self.stats.unique_disassemblable += 1;
+            }
+        }
+
+        let placements: Vec<PiecePlacement> = (0..n)
+            .map(|_| PiecePlacement {
+                offset: 0,
+                rotation: 0,
+            })
+            .collect();
+        let mut sol = PuzzleSolution::new(sol_grid, placements, shifts);
+        if !self.maybe_verify_uniqueness(&mut sol, level, move_count) {
+            return;
+        }
+        self.retain_solution(sol, cap);
+    }
 }
 
 #[inline]
@@ -4680,6 +8777,7 @@ fn try_build_fast_rot_table(
     ov_index: &[u32],
     max: Int3D,
     cage: Option<&VoxelGrid>,
+    include_mirrors: bool,
 ) -> Option<FastRotTable> {
     let n = active.len();
     if n > MAX_PIECES || ov_offsets.len() > 64 {
@@ -4691,95 +8789,145 @@ fn try_build_fast_rot_table(
     let mut slot_perm = Vec::new();
     let mut bit_perm = Vec::new();
 
-    for rot in 0..24u8 {
-        if let Some(cg) = cage {
-            if !crate::analysis::grid_invariant_under_rot(cg, max, rot) {
+    let apply_sym = |rot: u8, mirror: bool, p: Int3D| -> Int3D {
+        let pm = if mirror {
+            Int3D::new(max.x - 1 - p.x, p.y, p.z)
+        } else {
+            p
+        };
+        do_rot(rot, pm, rot_max).0
+    };
+
+    let mirror_modes: &[bool] = if include_mirrors {
+        &[false, true]
+    } else {
+        &[false]
+    };
+    for &mirror in mirror_modes {
+        for rot in 0..24u8 {
+            if let Some(cg) = cage {
+                if !mirror {
+                    if !crate::analysis::grid_invariant_under_rot(cg, max, rot) {
+                        continue;
+                    }
+                } else {
+                    let mut cg_ok = true;
+                    for z in 0..max.z {
+                        for y in 0..max.y {
+                            for x in 0..max.x {
+                                if cg.get(x, y, z) != 0 {
+                                    let np = apply_sym(rot, true, Int3D::new(x, y, z));
+                                    if np.x < 0
+                                        || np.x >= max.x
+                                        || np.y < 0
+                                        || np.y >= max.y
+                                        || np.z < 0
+                                        || np.z >= max.z
+                                        || cg.get(np.x, np.y, np.z) == 0
+                                    {
+                                        cg_ok = false;
+                                        break;
+                                    }
+                                }
+                            }
+                            if !cg_ok {
+                                break;
+                            }
+                        }
+                        if !cg_ok {
+                            break;
+                        }
+                    }
+                    if !cg_ok {
+                        continue;
+                    }
+                }
+            }
+            let mut bp = vec![0u8; ov_offsets.len()];
+            let mut ok = true;
+            for (bi, &off) in ov_offsets.iter().enumerate() {
+                let p = xyz_from_offset(max, off);
+                let np = apply_sym(rot, mirror, p);
+                if np.x < 0 || np.x >= max.x || np.y < 0 || np.y >= max.y || np.z < 0 || np.z >= max.z
+                {
+                    ok = false;
+                    break;
+                }
+                let noff = offset_for_max(max, np);
+                let nbi = ov_index[noff];
+                if nbi == u32::MAX {
+                    ok = false;
+                    break;
+                }
+                bp[bi] = nbi as u8;
+            }
+            if !ok {
                 continue;
             }
-        }
-        let mut bp = vec![0u8; ov_offsets.len()];
-        let mut ok = true;
-        for (bi, &off) in ov_offsets.iter().enumerate() {
-            let p = xyz_from_offset(max, off);
-            let (np, _) = do_rot(rot, p, rot_max);
-            if np.x < 0 || np.x >= max.x || np.y < 0 || np.y >= max.y || np.z < 0 || np.z >= max.z {
-                ok = false;
-                break;
-            }
-            let noff = offset_for_max(max, np);
-            let nbi = ov_index[noff];
-            if nbi == u32::MAX {
-                ok = false;
-                break;
-            }
-            bp[bi] = nbi as u8;
-        }
-        if !ok {
-            continue;
-        }
 
-        let mut sp = [0usize; MAX_PIECES];
-        for si in 0..n {
-            let pv = active[si];
-            let pv_cnt = pv.count_nonzero();
-            let mut found = None;
-            'cand: for sj in 0..n {
-                let target = active[sj];
-                if target.count_nonzero() != pv_cnt {
-                    continue;
-                }
-                for z in 0..max.z {
-                    for y in 0..max.y {
-                        for x in 0..max.x {
-                            if pv.get(x, y, z) != 0 {
-                                let (np, _) = do_rot(rot, Int3D::new(x, y, z), rot_max);
-                                if np.x < 0
-                                    || np.x >= max.x
-                                    || np.y < 0
-                                    || np.y >= max.y
-                                    || np.z < 0
-                                    || np.z >= max.z
-                                    || target.get(np.x, np.y, np.z) == 0
-                                {
-                                    continue 'cand;
+            let mut sp = [0usize; MAX_PIECES];
+            for si in 0..n {
+                let pv = active[si];
+                let pv_cnt = pv.count_nonzero();
+                let mut found = None;
+                'cand: for sj in 0..n {
+                    let target = active[sj];
+                    if target.count_nonzero() != pv_cnt {
+                        continue;
+                    }
+                    for z in 0..max.z {
+                        for y in 0..max.y {
+                            for x in 0..max.x {
+                                if pv.get(x, y, z) != 0 {
+                                    let np = apply_sym(rot, mirror, Int3D::new(x, y, z));
+                                    if np.x < 0
+                                        || np.x >= max.x
+                                        || np.y < 0
+                                        || np.y >= max.y
+                                        || np.z < 0
+                                        || np.z >= max.z
+                                        || target.get(np.x, np.y, np.z) == 0
+                                    {
+                                        continue 'cand;
+                                    }
                                 }
                             }
                         }
                     }
+                    found = Some(sj);
+                    break;
                 }
-                found = Some(sj);
-                break;
+                let Some(sj) = found else {
+                    ok = false;
+                    break;
+                };
+                sp[si] = sj;
             }
-            let Some(sj) = found else {
-                ok = false;
-                break;
-            };
-            sp[si] = sj;
-        }
-        if !ok {
-            continue;
-        }
+            if !ok {
+                continue;
+            }
 
-        // Compute mapped direction permutation for the 6 axis directions.
-        let (p0, _) = do_rot(rot, Int3D::new(0, 0, 0), rot_max);
-        let mut dp = [0u8; 6];
-        for (di, &(dx, dy, dz)) in DIRS_6.iter().enumerate() {
-            let (p1, _) = do_rot(rot, Int3D::new(dx, dy, dz), rot_max);
-            let dd = (p1.x - p0.x, p1.y - p0.y, p1.z - p0.z);
-            let Some(mapped) = DIRS_6.iter().position(|&v| v == dd) else {
-                ok = false;
-                break;
-            };
-            dp[di] = mapped as u8;
-        }
-        if !ok {
-            continue;
-        }
+            // Compute mapped direction permutation for the 6 axis directions.
+            let p0 = apply_sym(rot, mirror, Int3D::new(0, 0, 0));
+            let mut dp = [0u8; 6];
+            for (di, &(dx, dy, dz)) in DIRS_6.iter().enumerate() {
+                let p1 = apply_sym(rot, mirror, Int3D::new(dx, dy, dz));
+                let dd = (p1.x - p0.x, p1.y - p0.y, p1.z - p0.z);
+                let Some(mapped) = DIRS_6.iter().position(|&v| v == dd) else {
+                    ok = false;
+                    break;
+                };
+                dp[di] = mapped as u8;
+            }
+            if !ok {
+                continue;
+            }
 
-        rots.push(rot);
-        dir_perm.push(dp);
-        slot_perm.push(sp);
-        bit_perm.push(bp);
+            rots.push(if mirror { rot + 24 } else { rot });
+            dir_perm.push(dp);
+            slot_perm.push(sp);
+            bit_perm.push(bp);
+        }
     }
 
     if rots.is_empty() {
@@ -4831,6 +8979,8 @@ fn enumerate_exact_cover_u64(
     slot_patterns: &[Vec<SlotPattern>],
     slots: &[usize],
     target: u64,
+    balance: Option<(&[Vec<usize>], usize)>,
+    dim_cap: Option<(u8, usize)>,
 ) -> Vec<Vec<usize>> {
     let n = slots.len();
     if n == 0 {
@@ -4858,10 +9008,16 @@ fn enumerate_exact_cover_u64(
     let mut out = Vec::new();
     let mut chosen = vec![0usize; n];
 
+    #[allow(clippy::too_many_arguments)]
     fn rec(
         slot_patterns: &[Vec<SlotPattern>],
         slots: &[usize],
         target: u64,
+        balance: Option<(&[Vec<usize>], usize)>,
+        dim_cap: Option<(u8, usize)>,
+        placed_min: usize,
+        placed_max: usize,
+        only_counts: [u8; 8],
         rem_mask: u32,
         used: u64,
         cands: &[Vec<usize>],
@@ -4895,9 +9051,36 @@ fn enumerate_exact_cover_u64(
             return;
         }
         if rem_count == 1 {
-            let pats = &slot_patterns[slots[best_local]];
+            let slot_id = slots[best_local];
+            let pats = &slot_patterns[slot_id];
             for &pi in &cands[best_local] {
                 if (used | pats[pi].bit0) == target {
+                    if let Some((slot_fixed, max_diff)) = balance {
+                        let v = slot_fixed[slot_id].len() + pats[pi].bit_count;
+                        if v.max(placed_max).saturating_sub(v.min(placed_min)) > max_diff {
+                            continue;
+                        }
+                    }
+                    if let Some((active_dims, dim_hi)) = dim_cap {
+                        let dm = pats[pi].dim_mask & active_dims;
+                        if dm == 0 {
+                            continue;
+                        }
+                        let mut over = false;
+                        for sub in 1u8..8 {
+                            if (sub & active_dims) == sub
+                                && (dm & sub) == dm
+                                && (only_counts[sub as usize] as usize + 1)
+                                    > (sub.count_ones() as usize) * dim_hi
+                            {
+                                over = true;
+                                break;
+                            }
+                        }
+                        if over {
+                            continue;
+                        }
+                    }
                     chosen[best_local] = pi;
                     out.push(chosen.to_vec());
                 }
@@ -4906,9 +9089,43 @@ fn enumerate_exact_cover_u64(
         }
 
         let nmask = rem_mask & !(1u32 << best_local);
-        let pats = &slot_patterns[slots[best_local]];
+        let slot_id = slots[best_local];
+        let pats = &slot_patterns[slot_id];
         for &pi in &cands[best_local] {
             let b = pats[pi].bit0;
+            let (new_min, new_max) = if let Some((slot_fixed, max_diff)) = balance {
+                let v = slot_fixed[slot_id].len() + pats[pi].bit_count;
+                let lo = placed_min.min(v);
+                let hi = placed_max.max(v);
+                if hi.saturating_sub(lo) > max_diff {
+                    continue;
+                }
+                (lo, hi)
+            } else {
+                (placed_min, placed_max)
+            };
+            let mut next_only = only_counts;
+            let mut sat_bits = 0u8;
+            if let Some((active_dims, dim_hi)) = dim_cap {
+                let dm = pats[pi].dim_mask & active_dims;
+                if dm == 0 {
+                    continue;
+                }
+                let mut over = false;
+                for sub in 1u8..8 {
+                    if (sub & active_dims) == sub && (dm & sub) == dm {
+                        next_only[sub as usize] = next_only[sub as usize].saturating_add(1);
+                        if next_only[sub as usize] as usize > (sub.count_ones() as usize) * dim_hi {
+                            over = true;
+                            break;
+                        }
+                    }
+                }
+                if over {
+                    continue;
+                }
+                sat_bits = dim_saturated_subsets(&next_only, active_dims, dim_hi);
+            }
             let nu = used | b;
             chosen[best_local] = pi;
             let mut next_cands: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -4917,10 +9134,24 @@ fn enumerate_exact_cover_u64(
                 if (nmask & (1u32 << i)) == 0 {
                     continue;
                 }
-                let sp = &slot_patterns[slots[i]];
+                let s_i = slots[i];
+                let sp = &slot_patterns[s_i];
                 let dst = &mut next_cands[i];
                 for &qj in &cands[i] {
                     if (sp[qj].bit0 & nu) == 0 {
+                        if let Some((slot_fixed, max_diff)) = balance {
+                            let v2 = slot_fixed[s_i].len() + sp[qj].bit_count;
+                            if v2.max(new_max) - v2.min(new_min) > max_diff {
+                                continue;
+                            }
+                        }
+                        if let Some((active_dims, _)) = dim_cap {
+                            if sat_bits != 0
+                                && dim_mask_hits_saturated(sp[qj].dim_mask & active_dims, sat_bits)
+                            {
+                                continue;
+                            }
+                        }
                         dst.push(qj);
                     }
                 }
@@ -4930,7 +9161,21 @@ fn enumerate_exact_cover_u64(
                 }
             }
             if ok {
-                rec(slot_patterns, slots, target, nmask, nu, &next_cands, chosen, out);
+                rec(
+                    slot_patterns,
+                    slots,
+                    target,
+                    balance,
+                    dim_cap,
+                    new_min,
+                    new_max,
+                    next_only,
+                    nmask,
+                    nu,
+                    &next_cands,
+                    chosen,
+                    out,
+                );
             }
         }
     }
@@ -4939,6 +9184,11 @@ fn enumerate_exact_cover_u64(
         slot_patterns,
         slots,
         target,
+        balance,
+        dim_cap,
+        usize::MAX,
+        0,
+        [0u8; 8],
         (1u32 << n) - 1,
         0,
         &init_cands,
@@ -4951,6 +9201,150 @@ fn enumerate_exact_cover_u64(
 /// Decompose a solid disassemblable puzzle into independent `(dir, S, s_target, ns_target)`
 /// exact-cover tasks by requiring a valid first 1-unit rigid shift move `S` along some axis.
 /// Uses the frame's exact proper-rotation symmetry subgroup to collapse equivalent `(dir, S)` orbits.
+/// Build canonical first-move orbits `(dir, smask)` for holey (`allow_empty == true`) exact-cover
+/// GPU search. Each orbit forbids fixed-voxel collisions (`forbidden_s`, `forbidden_ns`) and
+/// guarantees every surviving leaf can make at least the 1-step move `(smask, dir)`.
+fn build_holey_first_move_orbits(
+    max: Int3D,
+    slot_count: usize,
+    slot_fixed: &[Vec<usize>],
+    slot_patterns: &[Vec<SlotPattern>],
+    ov_offsets: &[usize],
+    ov_index: &[u32],
+    fast_rot: &FastRotTable,
+) -> Vec<HoleyFirstMoveOrbit> {
+    let ov_count = ov_offsets.len();
+    if ov_count == 0 || ov_count > 64 || !(3..=8).contains(&slot_count) {
+        return Vec::new();
+    }
+    let all_slots = (1u64 << slot_count) - 1;
+    let total = VoxelGrid::calc_size(max);
+    let mut fixed_owner = vec![u8::MAX; total];
+    for (si, fvs) in slot_fixed.iter().enumerate() {
+        for &off in fvs {
+            fixed_owner[off] = si as u8;
+        }
+    }
+    let step_off = |off: usize, dx: i16, dy: i16, dz: i16| -> Option<usize> {
+        let p = xyz_from_offset(max, off);
+        let nx = p.x + dx;
+        let ny = p.y + dy;
+        let nz = p.z + dz;
+        if nx < 0 || nx >= max.x || ny < 0 || ny >= max.y || nz < 0 || nz >= max.z {
+            None
+        } else {
+            Some(offset_for_max(max, Int3D::new(nx, ny, nz)))
+        }
+    };
+
+    let mut seen_orbits: HashSet<(u8, u64)> = HashSet::new();
+    let mut orbits = Vec::new();
+
+    for (di, &(dx, dy, dz)) in DIRS_6.iter().enumerate() {
+        let mut block_mask = vec![0u64; slot_count];
+        for (si, fvs) in slot_fixed.iter().enumerate() {
+            for &off in fvs {
+                if let Some(noff) = step_off(off, dx, dy, dz) {
+                    let owner = fixed_owner[noff];
+                    if owner != u8::MAX && owner as usize != si {
+                        block_mask[si] |= 1u64 << owner;
+                    }
+                }
+            }
+        }
+
+        for smask in 1..all_slots {
+            let sz = smask.count_ones() as usize;
+            if sz * 2 > slot_count {
+                continue;
+            }
+            let mut closed = true;
+            for si in 0..slot_count {
+                if (smask & (1u64 << si)) != 0 && (block_mask[si] & !smask) != 0 {
+                    closed = false;
+                    break;
+                }
+            }
+            if !closed {
+                continue;
+            }
+
+            let opp_di = di ^ 1;
+            let mut canon = (di as u8, smask);
+            for r in 0..fast_rot.rots.len() {
+                let dp = &fast_rot.dir_perm[r];
+                let sp = &fast_rot.slot_perm[r];
+                let mut m1 = 0u64;
+                let mut m2 = 0u64;
+                for si in 0..slot_count {
+                    if (smask & (1u64 << si)) != 0 {
+                        m1 |= 1u64 << sp[si];
+                    } else {
+                        m2 |= 1u64 << sp[si];
+                    }
+                }
+                let c1 = (dp[di], m1);
+                if c1 < canon {
+                    canon = c1;
+                }
+                let c2 = (dp[opp_di], m2);
+                if c2 < canon {
+                    canon = c2;
+                }
+            }
+            if !seen_orbits.insert(canon) {
+                continue;
+            }
+
+            // Static fixed-voxel bans for this orbit:
+            // - `forbidden_ns`: overlap bit `bi` where `bi - d` is a fixed voxel of `S`
+            // - `forbidden_s`: overlap bit `bi` where `bi + d` is a fixed voxel of `NS`
+            let mut forbidden_ns = 0u64;
+            let mut forbidden_s = 0u64;
+            for si in 0..slot_count {
+                if (smask & (1u64 << si)) != 0 {
+                    for &off in &slot_fixed[si] {
+                        if let Some(noff) = step_off(off, dx, dy, dz) {
+                            let bi = ov_index[noff];
+                            if bi != u32::MAX {
+                                forbidden_ns |= 1u64 << bi;
+                            }
+                        }
+                    }
+                } else {
+                    for &off in &slot_fixed[si] {
+                        if let Some(noff) = step_off(off, -dx, -dy, -dz) {
+                            let bi = ov_index[noff];
+                            if bi != u32::MAX {
+                                forbidden_s |= 1u64 << bi;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Verify every slot has at least 1 allowed pattern in this orbit.
+            let feasible = (0..slot_count).all(|si| {
+                let forb = if (smask & (1u64 << si)) != 0 {
+                    forbidden_s
+                } else {
+                    forbidden_ns
+                };
+                slot_patterns[si].iter().any(|p| (p.bit0 & forb) == 0)
+            });
+            if feasible {
+                orbits.push(HoleyFirstMoveOrbit {
+                    dir: di as u8,
+                    smask: smask as u8,
+                    forbidden_s,
+                    forbidden_ns,
+                });
+            }
+        }
+    }
+    orbits
+}
+
 fn build_first_move_tasks(
     max: Int3D,
     slot_count: usize,
@@ -5315,6 +9709,7 @@ fn make_slot_pattern(
     ov_index: &[u32],
     words: usize,
     precompute_ro: bool,
+    dim_mask: u8,
     occ_buf: &mut [u32],
     stamp: &mut u32,
 ) -> SlotPattern {
@@ -5343,8 +9738,84 @@ fn make_slot_pattern(
         bit0,
         bit_count,
         face_count,
+        dim_mask,
+        shifted_bit0: [0; 3],
         ro,
     }
+}
+
+fn build_fast_lock_table(
+    max: Int3D,
+    slot_count: usize,
+    slot_fixed: &[Vec<usize>],
+    ov_offsets: &[usize],
+    ov_index: &[u32],
+) -> (FastLockTable, [[u8; 3]; 64]) {
+    let total = VoxelGrid::calc_size(max);
+    let mut fixed_owner = vec![u8::MAX; total];
+    for (si, fvs) in slot_fixed.iter().enumerate() {
+        for &off in fvs {
+            fixed_owner[off] = si as u8;
+        }
+    }
+
+    let step_off = |off: usize, dx: i16, dy: i16, dz: i16| -> Option<usize> {
+        let p = xyz_from_offset(max, off);
+        let nx = p.x + dx;
+        let ny = p.y + dy;
+        let nz = p.z + dz;
+        if nx < 0 || nx >= max.x || ny < 0 || ny >= max.y || nz < 0 || nz >= max.z {
+            None
+        } else {
+            Some(offset_for_max(max, Int3D::new(nx, ny, nz)))
+        }
+    };
+
+    const POS_DIRS: [(i16, i16, i16); 3] = [(1, 0, 0), (0, 1, 0), (0, 0, 1)];
+    let mut fixed_blocks = [[0u16; MAX_LOCK_SLOTS]; 3];
+    let mut ov_to_fixed_block = [[0u64; MAX_LOCK_SLOTS]; 3];
+    let mut fixed_to_ov_block = [[0u64; MAX_LOCK_SLOTS]; 3];
+    let mut ov_shift_next = [[64u8; 3]; 64];
+
+    for (ax, &(dx, dy, dz)) in POS_DIRS.iter().enumerate() {
+        for (si, fvs) in slot_fixed.iter().enumerate() {
+            for &off in fvs {
+                if let Some(noff) = step_off(off, dx, dy, dz) {
+                    let fo = fixed_owner[noff];
+                    if fo != u8::MAX && (fo as usize) != si {
+                        fixed_blocks[ax][si] |= 1u16 << (fo as usize);
+                    }
+                    let obi = ov_index[noff];
+                    if obi != u32::MAX {
+                        fixed_to_ov_block[ax][si] |= 1u64 << (obi as u32);
+                    }
+                }
+            }
+        }
+        for (bi, &off) in ov_offsets.iter().enumerate() {
+            if let Some(noff) = step_off(off, dx, dy, dz) {
+                let fo = fixed_owner[noff];
+                if fo != u8::MAX {
+                    ov_to_fixed_block[ax][fo as usize] |= 1u64 << bi;
+                }
+                let obi = ov_index[noff];
+                if obi != u32::MAX {
+                    ov_shift_next[bi][ax] = obi as u8;
+                }
+            }
+        }
+    }
+
+    (
+        FastLockTable {
+            slot_count,
+            all_slots: ((1u32 << slot_count) - 1) as u16,
+            fixed_blocks,
+            ov_to_fixed_block,
+            fixed_to_ov_block,
+        },
+        ov_shift_next,
+    )
 }
 
 /// Check every pair of overlapping slots `(i, j)` to verify at least one disjoint pair of valid
@@ -5638,6 +10109,7 @@ fn build_notchable_slice_choices(
 /// Enumerate all valid notchable piece patterns for a slot from its precomputed `slice_choices`.
 fn build_notchable_slot_patterns(
     max: Int3D,
+    puzzle_bounds: PuzzleBounds,
     slot_voxels: &[usize],
     fixed: &[usize],
     slice_choices: &[Vec<Vec<usize>>],
@@ -5664,7 +10136,13 @@ fn build_notchable_slot_patterns(
             kept_ov.extend_from_slice(&slice_choices[si][ci]);
         }
         let voxel_count = fixed.len() + kept_ov.len();
+        let dim_mask = bridged_dims_mask(max, puzzle_bounds, fixed, &kept_ov);
+        let need_fill = options.piece_fills_dimension || options.equal_per_dimension;
+        let fill_ok = !need_fill
+            || puzzle_bounds.active_dims_mask() == 0
+            || (dim_mask & puzzle_bounds.active_dims_mask()) != 0;
         if voxel_count >= options.min_piece_voxels
+            && fill_ok
             && (!options.require_connected
                 || is_connected_offsets(
                     max,
@@ -5684,6 +10162,7 @@ fn build_notchable_slot_patterns(
                 ov_index,
                 words,
                 precompute_ro,
+                dim_mask,
                 &mut occ_buf,
                 &mut stamp,
             ));
@@ -5708,6 +10187,7 @@ fn build_notchable_slot_patterns(
 /// Enumerate all valid general (non-notchable) piece patterns for a slot (`rem.len() <= 16`).
 fn build_general_slot_patterns(
     max: Int3D,
+    puzzle_bounds: PuzzleBounds,
     slot_voxels: &[usize],
     fixed: &[usize],
     rem: &[usize],
@@ -5735,6 +10215,13 @@ fn build_general_slot_patterns(
                 kept_ov.push(off);
             }
         }
+        let dim_mask = bridged_dims_mask(max, puzzle_bounds, fixed, &kept_ov);
+        if (options.piece_fills_dimension || options.equal_per_dimension)
+            && puzzle_bounds.active_dims_mask() != 0
+            && (dim_mask & puzzle_bounds.active_dims_mask()) == 0
+        {
+            continue;
+        }
         if options.require_connected
             && !is_connected_offsets(max, fixed, &kept_ov, &mut occ_buf, &mut queue, &mut stamp)
         {
@@ -5752,6 +10239,7 @@ fn build_general_slot_patterns(
             ov_index,
             words,
             precompute_ro,
+            dim_mask,
             &mut occ_buf,
             &mut stamp,
         ));
@@ -5815,9 +10303,11 @@ fn has_adjacent_with_owner(max: Int3D, off: usize, occ: &[u8], owner: u8) -> boo
 
 /// Construct a thin connected skeleton covering all fixed voxels and required outer-limit
 /// overlap voxels, returning the remaining optional unassigned overlap voxels without filling them.
+#[allow(clippy::too_many_arguments)]
 fn try_construct_general_skeleton(
     state: &mut ConstructiveState,
     max: Int3D,
+    puzzle_bounds: PuzzleBounds,
     slot_count: usize,
     slot_fixed: &[Vec<usize>],
     ov_offsets: &[usize],
@@ -5832,6 +10322,17 @@ fn try_construct_general_skeleton(
             state.piece_voxels[si].push(off);
         }
     }
+
+    let slot_target_axis = if options.equal_per_dimension {
+        Some(assign_balanced_slot_axes(
+            state,
+            max,
+            puzzle_bounds,
+            slot_count,
+        )?)
+    } else {
+        None
+    };
 
     state.rng.shuffle(&mut state.order);
     let mut dir_order = [0usize, 1, 2, 3, 4, 5];
@@ -5972,6 +10473,18 @@ fn try_construct_general_skeleton(
                 state.occ[off] = id;
                 state.piece_voxels[si].push(off);
             }
+            if let Some(ref axes) = slot_target_axis {
+                if let Some(ax) = axes[si] {
+                    if !grow_piece_to_bridge_axis(state, max, puzzle_bounds, si, ax, true) {
+                        return None;
+                    }
+                }
+            } else if options.piece_fills_dimension
+                && !fills_dimension_offsets(max, puzzle_bounds, &[], &state.piece_voxels[si])
+                && !grow_piece_to_bridge_dimension(state, max, puzzle_bounds, si, true)
+            {
+                return None;
+            }
         } else {
             while state.piece_voxels[si].len() < options.min_piece_voxels {
                 let mut pick = None;
@@ -5984,6 +10497,18 @@ fn try_construct_general_skeleton(
                 let off = pick?;
                 state.occ[off] = id;
                 state.piece_voxels[si].push(off);
+            }
+            if let Some(ref axes) = slot_target_axis {
+                if let Some(ax) = axes[si] {
+                    if !grow_piece_to_bridge_axis(state, max, puzzle_bounds, si, ax, false) {
+                        return None;
+                    }
+                }
+            } else if options.piece_fills_dimension
+                && !fills_dimension_offsets(max, puzzle_bounds, &[], &state.piece_voxels[si])
+                && !grow_piece_to_bridge_dimension(state, max, puzzle_bounds, si, false)
+            {
+                return None;
             }
         }
     }
@@ -6011,6 +10536,7 @@ fn try_construct_general_skeleton(
                 let mask = state.slot_membership[off];
                 let mut pick = None;
                 let mut seen = 0usize;
+                let mut best_sz = usize::MAX;
                 for si in 0..slot_count {
                     if (mask & (1u32 << si)) == 0 {
                         continue;
@@ -6033,9 +10559,23 @@ fn try_construct_general_skeleton(
                                 continue;
                             }
                         }
-                        seen += 1;
-                        if (state.rng.next_u64() as usize) % seen == 0 {
-                            pick = Some(si);
+                        if options.balanced_pieces {
+                            let sz = state.piece_voxels[si].len();
+                            if sz < best_sz {
+                                best_sz = sz;
+                                seen = 1;
+                                pick = Some(si);
+                            } else if sz == best_sz {
+                                seen += 1;
+                                if (state.rng.next_u64() as usize) % seen == 0 {
+                                    pick = Some(si);
+                                }
+                            }
+                        } else {
+                            seen += 1;
+                            if (state.rng.next_u64() as usize) % seen == 0 {
+                                pick = Some(si);
+                            }
                         }
                     }
                 }
@@ -6056,12 +10596,15 @@ fn try_construct_general_skeleton(
     Some(unassigned)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn try_construct_general(
     state: &mut ConstructiveState,
     max: Int3D,
+    puzzle_bounds: PuzzleBounds,
     slot_count: usize,
     slot_fixed: &[Vec<usize>],
     ov_offsets: &[usize],
+    min_empty_ov: usize,
     max_empty_ov: usize,
     options: &GeneratorOptions,
 ) -> bool {
@@ -6074,6 +10617,15 @@ fn try_construct_general(
             state.piece_voxels[si].push(off);
         }
     }
+
+    let slot_target_axis = if options.equal_per_dimension {
+        let Some(axes) = assign_balanced_slot_axes(state, max, puzzle_bounds, slot_count) else {
+            return false;
+        };
+        Some(axes)
+    } else {
+        None
+    };
 
     state.rng.shuffle(&mut state.order);
     let mut dir_order = [0usize, 1, 2, 3, 4, 5];
@@ -6204,6 +10756,19 @@ fn try_construct_general(
                 }
             }
 
+            if let Some(ref axes) = slot_target_axis {
+                if let Some(ax) = axes[si] {
+                    if !grow_piece_to_bridge_axis(state, max, puzzle_bounds, si, ax, true) {
+                        return false;
+                    }
+                }
+            } else if options.piece_fills_dimension
+                && !fills_dimension_offsets(max, puzzle_bounds, &[], &state.piece_voxels[si])
+                && !grow_piece_to_bridge_dimension(state, max, puzzle_bounds, si, true)
+            {
+                return false;
+            }
+
             // Grow up to a few optional teeth/voxels for shape variety, and ensure min_piece_voxels.
             let extra_target = if (state.rng.next_u64() & 1) == 0 {
                 (state.rng.next_u64() % 4) as usize
@@ -6254,6 +10819,18 @@ fn try_construct_general(
                 state.occ[off] = id;
                 state.piece_voxels[si].push(off);
             }
+            if let Some(ref axes) = slot_target_axis {
+                if let Some(ax) = axes[si] {
+                    if !grow_piece_to_bridge_axis(state, max, puzzle_bounds, si, ax, false) {
+                        return false;
+                    }
+                }
+            } else if options.piece_fills_dimension
+                && !fills_dimension_offsets(max, puzzle_bounds, &[], &state.piece_voxels[si])
+                && !grow_piece_to_bridge_dimension(state, max, puzzle_bounds, si, false)
+            {
+                return false;
+            }
         }
     }
 
@@ -6284,6 +10861,7 @@ fn try_construct_general(
                 let mask = state.slot_membership[off];
                 let mut pick = None;
                 let mut seen = 0usize;
+                let mut best_sz = usize::MAX;
                 for si in 0..slot_count {
                     if (mask & (1u32 << si)) == 0 {
                         continue;
@@ -6306,9 +10884,23 @@ fn try_construct_general(
                                 continue;
                             }
                         }
-                        seen += 1;
-                        if (state.rng.next_u64() as usize) % seen == 0 {
-                            pick = Some(si);
+                        if options.balanced_pieces {
+                            let sz = state.piece_voxels[si].len();
+                            if sz < best_sz {
+                                best_sz = sz;
+                                seen = 1;
+                                pick = Some(si);
+                            } else if sz == best_sz {
+                                seen += 1;
+                                if (state.rng.next_u64() as usize) % seen == 0 {
+                                    pick = Some(si);
+                                }
+                            }
+                        } else {
+                            seen += 1;
+                            if (state.rng.next_u64() as usize) % seen == 0 {
+                                pick = Some(si);
+                            }
                         }
                     }
                 }
@@ -6328,7 +10920,20 @@ fn try_construct_general(
     if !req_unassigned.is_empty() && !assign_pool(&mut req_unassigned, 0, state) {
         return false;
     }
-    if unassigned.len() > max_empty_ov && !assign_pool(&mut unassigned, max_empty_ov, state) {
+    if unassigned.len() < min_empty_ov {
+        return false;
+    }
+    let target_empty = if max_empty_ov > min_empty_ov {
+        min_empty_ov + (state.rng.next_u64() as usize) % (max_empty_ov - min_empty_ov + 1)
+    } else {
+        min_empty_ov
+    };
+    if unassigned.len() > target_empty && !assign_pool(&mut unassigned, target_empty, state) {
+        if unassigned.len() > max_empty_ov {
+            return false;
+        }
+    }
+    if unassigned.len() < min_empty_ov || unassigned.len() > max_empty_ov {
         return false;
     }
     if options.no_overhang_only {
@@ -6343,6 +10948,26 @@ fn try_construct_general(
                 return false;
             }
         }
+    }
+    if options.piece_fills_dimension || options.equal_per_dimension {
+        for si in 0..slot_count {
+            if !fills_dimension_offsets(max, puzzle_bounds, &[], &state.piece_voxels[si]) {
+                return false;
+            }
+        }
+    }
+    if options.equal_per_dimension {
+        let dmasks: Vec<u8> = (0..slot_count)
+            .map(|si| bridged_dims_mask(max, puzzle_bounds, &[], &state.piece_voxels[si]))
+            .collect();
+        if !dim_masks_can_be_equal(&dmasks, puzzle_bounds.active_dims_mask()) {
+            return false;
+        }
+    }
+    if options.balanced_pieces
+        && !piece_voxels_are_balanced(&state.piece_voxels, options.max_piece_diff)
+    {
+        return false;
     }
     true
 }
@@ -6362,12 +10987,15 @@ fn slices_touch(max: Int3D, a: &[usize], b: &[usize]) -> bool {
     false
 }
 
+#[allow(clippy::too_many_arguments)]
 fn try_construct_notchable(
     state: &mut ConstructiveState,
     max: Int3D,
+    puzzle_bounds: PuzzleBounds,
     slot_count: usize,
     slot_fixed: &[Vec<usize>],
     ov_offsets: &[usize],
+    min_empty_ov: usize,
     max_empty_ov: usize,
     options: &GeneratorOptions,
 ) -> bool {
@@ -6633,6 +11261,9 @@ fn try_construct_notchable(
             return false;
         }
         state.rng.shuffle(&mut cands);
+        if options.balanced_pieces {
+            cands.sort_by_key(|&(si, _, _)| state.piece_voxels[si].len());
+        }
         for (si, s, new_oi) in cands {
             let id = (si + 1) as u8;
             let new_opt = state.notchable_slices.as_ref().unwrap()[si][s][new_oi].clone();
@@ -6704,7 +11335,543 @@ fn try_construct_notchable(
             return false;
         }
     }
+    if cur_empty < min_empty_ov || cur_empty > max_empty_ov {
+        return false;
+    }
+    if options.piece_fills_dimension || options.equal_per_dimension {
+        for si in 0..slot_count {
+            if !fills_dimension_offsets(max, puzzle_bounds, &[], &state.piece_voxels[si]) {
+                return false;
+            }
+        }
+    }
+    if options.equal_per_dimension {
+        let dmasks: Vec<u8> = (0..slot_count)
+            .map(|si| bridged_dims_mask(max, puzzle_bounds, &[], &state.piece_voxels[si]))
+            .collect();
+        if !dim_masks_can_be_equal(&dmasks, puzzle_bounds.active_dims_mask()) {
+            return false;
+        }
+    }
+    if options.balanced_pieces
+        && !piece_voxels_are_balanced(&state.piece_voxels, options.max_piece_diff)
+    {
+        return false;
+    }
     true
+}
+
+/// Check whether piece voxel counts differ by at most `max_diff`.
+#[inline]
+pub(crate) fn counts_are_balanced(counts: &[usize], max_diff: usize) -> bool {
+    if counts.len() <= 1 {
+        return true;
+    }
+    let mut lo = usize::MAX;
+    let mut hi = 0usize;
+    for &c in counts {
+        if c < lo {
+            lo = c;
+        }
+        if c > hi {
+            hi = c;
+        }
+    }
+    hi.saturating_sub(lo) <= max_diff
+}
+
+#[inline]
+fn piece_voxels_are_balanced(piece_voxels: &[Vec<usize>], max_diff: usize) -> bool {
+    if piece_voxels.len() <= 1 {
+        return true;
+    }
+    let mut lo = usize::MAX;
+    let mut hi = 0usize;
+    for pv in piece_voxels {
+        let c = pv.len();
+        if c < lo {
+            lo = c;
+        }
+        if c > hi {
+            hi = c;
+        }
+    }
+    hi.saturating_sub(lo) <= max_diff
+}
+
+/// Return the 3-bit mask (`bit0=X, bit1=Y, bit2=Z`) of non-degenerate dimensions of `bounds`
+/// bridged by `fixed ∪ kept_ov`.
+#[inline]
+pub(crate) fn bridged_dims_mask(
+    max: Int3D,
+    bounds: PuzzleBounds,
+    fixed: &[usize],
+    kept_ov: &[usize],
+) -> u8 {
+    let mut min_x = i16::MAX;
+    let mut max_x = i16::MIN;
+    let mut min_y = i16::MAX;
+    let mut max_y = i16::MIN;
+    let mut min_z = i16::MAX;
+    let mut max_z = i16::MIN;
+    let mut any = false;
+    for &off in fixed.iter().chain(kept_ov.iter()) {
+        let p = xyz_from_offset(max, off);
+        min_x = min_x.min(p.x);
+        max_x = max_x.max(p.x);
+        min_y = min_y.min(p.y);
+        max_y = max_y.max(p.y);
+        min_z = min_z.min(p.z);
+        max_z = max_z.max(p.z);
+        any = true;
+    }
+    if !any {
+        return 0;
+    }
+    let mut mask = 0u8;
+    if bounds.max_x > bounds.min_x && min_x <= bounds.min_x && max_x >= bounds.max_x {
+        mask |= 1;
+    }
+    if bounds.max_y > bounds.min_y && min_y <= bounds.min_y && max_y >= bounds.max_y {
+        mask |= 2;
+    }
+    if bounds.max_z > bounds.min_z && min_z <= bounds.min_z && max_z >= bounds.max_z {
+        mask |= 4;
+    }
+    mask
+}
+
+/// Exact O(1) Hall's Marriage Theorem check over `<= 3` active dimensions: returns `true` iff
+/// every piece can be assigned to one of its bridged dimensions in `active_dims` so that all
+/// active dimensions receive the same count of pieces (within 1 when `masks.len()` is not
+/// divisible by `active_dims.count_ones()`).
+#[inline]
+pub(crate) fn dim_masks_can_be_equal(masks: &[u8], active_dims: u8) -> bool {
+    let d = active_dims.count_ones() as usize;
+    let k = masks.len();
+    if d <= 1 || k <= 1 {
+        return true;
+    }
+    let lo = k / d;
+    let hi = k.div_ceil(d);
+    let mut only_in = [0usize; 8];
+    let mut touching = [0usize; 8];
+    for &raw_m in masks {
+        let m = raw_m & active_dims;
+        if m == 0 {
+            return false;
+        }
+        for sub in 1u8..8 {
+            if (sub & active_dims) != sub {
+                continue;
+            }
+            if (m & sub) == m {
+                only_in[sub as usize] += 1;
+            }
+            if (m & sub) != 0 {
+                touching[sub as usize] += 1;
+            }
+        }
+    }
+    for sub in 1u8..8 {
+        if (sub & active_dims) != sub {
+            continue;
+        }
+        let sz = sub.count_ones() as usize;
+        if only_in[sub as usize] > sz * hi || touching[sub as usize] < sz * lo {
+            return false;
+        }
+    }
+    true
+}
+
+/// Bitmask of non-empty dimension subsets `sub ∈ 1..8` whose `only_in` quota `|sub| * hi` is
+/// already saturated by ancestor placements (bit `sub` set in returned `u8`).
+#[inline]
+fn dim_saturated_subsets(only_counts: &[u8; 8], active_dims: u8, dim_hi: usize) -> u8 {
+    let mut sat = 0u8;
+    for sub in 1u8..8 {
+        if (sub & active_dims) == sub
+            && only_counts[sub as usize] as usize >= (sub.count_ones() as usize) * dim_hi
+        {
+            sat |= 1u8 << sub;
+        }
+    }
+    sat
+}
+
+/// Returns `true` if `dm` is a subset of any saturated dimension subset in `sat_bits`.
+#[inline]
+fn dim_mask_hits_saturated(dm: u8, sat_bits: u8) -> bool {
+    if dm == 0 {
+        return true;
+    }
+    for sub in 1u8..8 {
+        if (sat_bits & (1u8 << sub)) != 0 && (dm & sub) == dm {
+            return true;
+        }
+    }
+    false
+}
+
+/// Check whether the piece formed by `fixed ∪ kept_ov` bridges at least one full dimension
+/// (`X`, `Y`, or `Z`) of `bounds` (ignoring degenerate 1-voxel-thick axes unless all axes are 1).
+pub(crate) fn fills_dimension_offsets(
+    max: Int3D,
+    bounds: PuzzleBounds,
+    fixed: &[usize],
+    kept_ov: &[usize],
+) -> bool {
+    if fixed.is_empty() && kept_ov.is_empty() {
+        return false;
+    }
+    let active = bounds.active_dims_mask();
+    if active == 0 {
+        return true;
+    }
+    (bridged_dims_mask(max, bounds, fixed, kept_ov) & active) != 0
+}
+
+/// Assign a balanced target dimension axis (`Some(0|1|2)`) to each slot in constructive mode so
+/// pieces naturally distribute equally across all active dimensions from the start.
+fn assign_balanced_slot_axes(
+    state: &mut ConstructiveState,
+    max: Int3D,
+    bounds: PuzzleBounds,
+    slot_count: usize,
+) -> Option<Vec<Option<u8>>> {
+    let active = bounds.active_dims_mask();
+    let mut axes = Vec::with_capacity(3);
+    for ax in 0..3u8 {
+        if (active & (1u8 << ax)) != 0 {
+            axes.push(ax);
+        }
+    }
+    if axes.is_empty() {
+        return Some(vec![None; slot_count]);
+    }
+    let slot_masks: Vec<u8> = (0..slot_count)
+        .map(|si| bridged_dims_mask(max, bounds, &state.slot_voxels[si], &[]))
+        .collect();
+    if !dim_masks_can_be_equal(&slot_masks, active) {
+        return None;
+    }
+    let d = axes.len();
+    let lo = slot_count / d;
+    let rem = slot_count % d;
+    state.rng.shuffle(&mut axes);
+    let mut quotas = [0usize; 3];
+    for (i, &ax) in axes.iter().enumerate() {
+        quotas[ax as usize] = lo + usize::from(i < rem);
+    }
+
+    // Assign constrained slots (fewer bridgeable axes) first with randomized tie-breaking.
+    let mut order: Vec<usize> = (0..slot_count).collect();
+    state.rng.shuffle(&mut order);
+    order.sort_by_key(|&si| (slot_masks[si] & active).count_ones());
+
+    let mut assigned = vec![None; slot_count];
+    fn backtrack(
+        pos: usize,
+        order: &[usize],
+        slot_masks: &[u8],
+        quotas: &mut [usize; 3],
+        axes_order: &[u8],
+        assigned: &mut [Option<u8>],
+    ) -> bool {
+        if pos == order.len() {
+            return true;
+        }
+        let si = order[pos];
+        let m = slot_masks[si];
+        for &ax in axes_order {
+            if (m & (1u8 << ax)) != 0 && quotas[ax as usize] > 0 {
+                quotas[ax as usize] -= 1;
+                assigned[si] = Some(ax);
+                if backtrack(pos + 1, order, slot_masks, quotas, axes_order, assigned) {
+                    return true;
+                }
+                assigned[si] = None;
+                quotas[ax as usize] += 1;
+            }
+        }
+        false
+    }
+
+    if backtrack(0, &order, &slot_masks, &mut quotas, &axes, &mut assigned) {
+        Some(assigned)
+    } else {
+        None
+    }
+}
+
+/// Constructively grow `state.piece_voxels[si]` so that it bridges `axis` (`0=X, 1=Y, 2=Z`) of `bounds`.
+fn grow_piece_to_bridge_axis(
+    state: &mut ConstructiveState,
+    max: Int3D,
+    bounds: PuzzleBounds,
+    si: usize,
+    axis: u8,
+    require_connected: bool,
+) -> bool {
+    let (lo, hi) = match axis {
+        0 => (bounds.min_x, bounds.max_x),
+        1 => (bounds.min_y, bounds.max_y),
+        _ => (bounds.min_z, bounds.max_z),
+    };
+    if hi <= lo {
+        return true;
+    }
+    let id = (si + 1) as u8;
+    let bit = 1u32 << si;
+    let mut dir_order = [0usize, 1, 2, 3, 4, 5];
+    let coord_of = |p: Int3D, ax: u8| -> i16 {
+        match ax {
+            0 => p.x,
+            1 => p.y,
+            _ => p.z,
+        }
+    };
+
+    for &(is_hi, target_c) in &[(false, lo), (true, hi)] {
+        let already = state.piece_voxels[si].iter().any(|&off| {
+            let c = coord_of(xyz_from_offset(max, off), axis);
+            if is_hi { c >= target_c } else { c <= target_c }
+        });
+        if already {
+            continue;
+        }
+        if !require_connected {
+            let mut pick = None;
+            let mut seen = 0usize;
+            for &off in &state.slot_voxels[si] {
+                if state.occ[off] == 0 {
+                    let c = coord_of(xyz_from_offset(max, off), axis);
+                    if (is_hi && c >= target_c) || (!is_hi && c <= target_c) {
+                        seen += 1;
+                        if (state.rng.next_u64() as usize) % seen == 0 {
+                            pick = Some(off);
+                        }
+                    }
+                }
+            }
+            let Some(off) = pick else {
+                return false;
+            };
+            state.occ[off] = id;
+            state.piece_voxels[si].push(off);
+            continue;
+        }
+
+        state.parent.fill(u32::MAX);
+        state.bfs_queue.clear();
+        let mut seeds = state.piece_voxels[si].clone();
+        state.rng.shuffle(&mut seeds);
+        for &v in &seeds {
+            state.parent[v] = v as u32;
+            state.bfs_queue.push(v);
+        }
+        let mut found = None;
+        let mut head = 0usize;
+        while head < state.bfs_queue.len() && found.is_none() {
+            let u = state.bfs_queue[head];
+            head += 1;
+            let p = xyz_from_offset(max, u);
+            state.rng.shuffle(&mut dir_order);
+            for &di in &dir_order {
+                let (dx, dy, dz) = DIRS_6[di];
+                let (nx, ny, nz) = (p.x + dx, p.y + dy, p.z + dz);
+                if nx < 0 || nx >= max.x || ny < 0 || ny >= max.y || nz < 0 || nz >= max.z {
+                    continue;
+                }
+                let nv = offset_for_max(max, Int3D::new(nx, ny, nz));
+                if (state.slot_membership[nv] & bit) == 0 {
+                    continue;
+                }
+                if state.occ[nv] != 0 && state.occ[nv] != id {
+                    continue;
+                }
+                if state.parent[nv] != u32::MAX {
+                    continue;
+                }
+                state.parent[nv] = u as u32;
+                let c = coord_of(Int3D::new(nx, ny, nz), axis);
+                if (is_hi && c >= target_c) || (!is_hi && c <= target_c) {
+                    found = Some(nv);
+                    break;
+                }
+                state.bfs_queue.push(nv);
+            }
+        }
+        let Some(mut v) = found else {
+            return false;
+        };
+        loop {
+            if state.occ[v] == 0 {
+                state.occ[v] = id;
+                state.piece_voxels[si].push(v);
+            }
+            let pv = state.parent[v] as usize;
+            if pv == v {
+                break;
+            }
+            v = pv;
+        }
+    }
+    true
+}
+
+/// Constructively grow `state.piece_voxels[si]` so that it bridges at least one full dimension
+/// of `bounds` (using shortest randomized BFS paths when `require_connected` is true).
+fn grow_piece_to_bridge_dimension(
+    state: &mut ConstructiveState,
+    max: Int3D,
+    bounds: PuzzleBounds,
+    si: usize,
+    require_connected: bool,
+) -> bool {
+    let id = (si + 1) as u8;
+    let bit = 1u32 << si;
+    let mut axes: Vec<(u8, i16, i16)> = Vec::with_capacity(3);
+    if bounds.max_x > bounds.min_x {
+        axes.push((0, bounds.min_x, bounds.max_x));
+    }
+    if bounds.max_y > bounds.min_y {
+        axes.push((1, bounds.min_y, bounds.max_y));
+    }
+    if bounds.max_z > bounds.min_z {
+        axes.push((2, bounds.min_z, bounds.max_z));
+    }
+    if axes.is_empty() {
+        return true;
+    }
+    state.rng.shuffle(&mut axes);
+    let mut dir_order = [0usize, 1, 2, 3, 4, 5];
+
+    let coord_of = |p: Int3D, axis: u8| -> i16 {
+        match axis {
+            0 => p.x,
+            1 => p.y,
+            _ => p.z,
+        }
+    };
+
+    for (axis, lo, hi) in axes {
+        let mut has_lo_cand = false;
+        let mut has_hi_cand = false;
+        for &off in &state.slot_voxels[si] {
+            if state.occ[off] != 0 && state.occ[off] != id {
+                continue;
+            }
+            let c = coord_of(xyz_from_offset(max, off), axis);
+            if c <= lo {
+                has_lo_cand = true;
+            }
+            if c >= hi {
+                has_hi_cand = true;
+            }
+            if has_lo_cand && has_hi_cand {
+                break;
+            }
+        }
+        if !has_lo_cand || !has_hi_cand {
+            continue;
+        }
+
+        let mut ok_axis = true;
+        for &(is_hi, target_c) in &[(false, lo), (true, hi)] {
+            let already = state.piece_voxels[si].iter().any(|&off| {
+                let c = coord_of(xyz_from_offset(max, off), axis);
+                if is_hi { c >= target_c } else { c <= target_c }
+            });
+            if already {
+                continue;
+            }
+            if !require_connected {
+                let mut pick = None;
+                let mut seen = 0usize;
+                for &off in &state.slot_voxels[si] {
+                    if state.occ[off] == 0 {
+                        let c = coord_of(xyz_from_offset(max, off), axis);
+                        if (is_hi && c >= target_c) || (!is_hi && c <= target_c) {
+                            seen += 1;
+                            if (state.rng.next_u64() as usize) % seen == 0 {
+                                pick = Some(off);
+                            }
+                        }
+                    }
+                }
+                if let Some(off) = pick {
+                    state.occ[off] = id;
+                    state.piece_voxels[si].push(off);
+                } else {
+                    ok_axis = false;
+                    break;
+                }
+                continue;
+            }
+
+            state.parent.fill(u32::MAX);
+            state.bfs_queue.clear();
+            let mut seeds = state.piece_voxels[si].clone();
+            state.rng.shuffle(&mut seeds);
+            for &v in &seeds {
+                state.parent[v] = v as u32;
+                state.bfs_queue.push(v);
+            }
+            let mut found = None;
+            let mut head = 0usize;
+            while head < state.bfs_queue.len() && found.is_none() {
+                let u = state.bfs_queue[head];
+                head += 1;
+                let p = xyz_from_offset(max, u);
+                state.rng.shuffle(&mut dir_order);
+                for &di in &dir_order {
+                    let (dx, dy, dz) = DIRS_6[di];
+                    let (nx, ny, nz) = (p.x + dx, p.y + dy, p.z + dz);
+                    if nx < 0 || nx >= max.x || ny < 0 || ny >= max.y || nz < 0 || nz >= max.z {
+                        continue;
+                    }
+                    let nv = offset_for_max(max, Int3D::new(nx, ny, nz));
+                    if (state.slot_membership[nv] & bit) == 0 {
+                        continue;
+                    }
+                    if state.occ[nv] != 0 && state.occ[nv] != id {
+                        continue;
+                    }
+                    if state.parent[nv] != u32::MAX {
+                        continue;
+                    }
+                    state.parent[nv] = u as u32;
+                    let c = coord_of(Int3D::new(nx, ny, nz), axis);
+                    if (is_hi && c >= target_c) || (!is_hi && c <= target_c) {
+                        found = Some(nv);
+                        break;
+                    }
+                    state.bfs_queue.push(nv);
+                }
+            }
+            let Some(mut v) = found else {
+                ok_axis = false;
+                break;
+            };
+            loop {
+                if state.occ[v] == 0 {
+                    state.occ[v] = id;
+                    state.piece_voxels[si].push(v);
+                }
+                let pv = state.parent[v] as usize;
+                if pv == v {
+                    break;
+                }
+                v = pv;
+            }
+        }
+        if ok_axis {
+            return true;
+        }
+    }
+    fills_dimension_offsets(max, bounds, &[], &state.piece_voxels[si])
 }
 
 /// Check whether the piece formed by `fixed ∪ kept_ov` can be 3D printed flat on a build plate
@@ -6846,12 +12013,15 @@ fn is_connected_offsets(
 /// Mutate a tournament-selected high-level constructive elite by editing 1-3 overlap voxels
 /// (for non-notchable) or re-slicing 1 slot (for notchable) while preserving connectivity,
 /// required `edge` voxels (`required_mask`), and `max_empty_ov`. Returns `(succeeded, parent_level)`.
+#[allow(clippy::too_many_arguments)]
 fn try_mutate_constructive(
     state: &mut ConstructiveState,
     max: Int3D,
+    puzzle_bounds: PuzzleBounds,
     slot_count: usize,
     slot_fixed: &[Vec<usize>],
     ov_offsets: &[usize],
+    min_empty_ov: usize,
     max_empty_ov: usize,
     options: &GeneratorOptions,
 ) -> (bool, usize) {
@@ -7056,6 +12226,9 @@ fn try_mutate_constructive(
             }
         }
     }
+    if empty < min_empty_ov {
+        return (false, parent_lvl);
+    }
 
     // Rebuild `piece_voxels` and verify connectivity + min_piece_voxels.
     for si in 0..slot_count {
@@ -7095,6 +12268,24 @@ fn try_mutate_constructive(
         {
             return (false, parent_lvl);
         }
+        if (options.piece_fills_dimension || options.equal_per_dimension)
+            && !fills_dimension_offsets(max, puzzle_bounds, &[], &state.piece_voxels[si])
+        {
+            return (false, parent_lvl);
+        }
+    }
+    if options.equal_per_dimension {
+        let dmasks: Vec<u8> = (0..slot_count)
+            .map(|si| bridged_dims_mask(max, puzzle_bounds, &[], &state.piece_voxels[si]))
+            .collect();
+        if !dim_masks_can_be_equal(&dmasks, puzzle_bounds.active_dims_mask()) {
+            return (false, parent_lvl);
+        }
+    }
+    if options.balanced_pieces
+        && !piece_voxels_are_balanced(&state.piece_voxels, options.max_piece_diff)
+    {
+        return (false, parent_lvl);
     }
     (true, parent_lvl)
 }
@@ -7629,7 +12820,8 @@ mod tests {
             );
         }
 
-        // Notchable OFF with Exhaustive -> warns and flags force_sampled_if_exhaustive.
+        // Notchable OFF with Exhaustive -> warns, and for <= 64 total overlap voxels allows
+        // continuing in Exhaustive via the zero-RAM voxel-by-voxel compute engine.
         let opts_exh = GeneratorOptions {
             notchable_only: false,
             search_mode: GeneratorSearchMode::Exhaustive,
@@ -7637,7 +12829,7 @@ mod tests {
         };
         let warn = check_generator_workload(&puzzle, &opts_exh).expect("expected workload warning");
         assert!(warn.title.contains("20 voxels"));
-        assert!(warn.force_sampled_if_exhaustive);
+        assert!(!warn.force_sampled_if_exhaustive);
         assert!(warn.suggest_hill_climb);
     }
 
@@ -8403,5 +13595,927 @@ mod tests {
             assert!(dl.total_moves >= 10);
             assert!(dl.first_separation >= 2);
         }
+    }
+
+    #[test]
+    fn generator_balanced_pieces_enforced_across_modes() {
+        // Two crossing 2x2x6 rods (16 overlap voxels, 16 fixed voxels each -> 32..=48 total).
+        let max = Int3D::new(6, 6, 4);
+        let mut p1 = VoxelGrid::new(max);
+        let mut p2 = VoxelGrid::new(max);
+        let mut res = VoxelGrid::new(max);
+        for x in 0..6 {
+            for y in 2..4 {
+                for z in 1..3 {
+                    p1.set(x, y, z, 1);
+                    res.set(x, y, z, 1);
+                }
+            }
+        }
+        for x in 2..4 {
+            for y in 0..6 {
+                for z in 1..3 {
+                    p2.set(x, y, z, 2);
+                    res.set(x, y, z, 1);
+                }
+            }
+        }
+        let mut puzzle = Puzzle::new();
+        puzzle.result = res;
+        puzzle.placement_volumes = vec![p1, p2];
+        puzzle.clear_must_contain();
+
+        let assert_balanced = |sols: &[PuzzleSolution], max_diff: usize, label: &str| {
+            assert!(!sols.is_empty(), "{label} should produce at least one solution");
+            for sol in sols {
+                let mut counts = [0usize; 2];
+                for &v in &sol.grid.data {
+                    if v == 1 {
+                        counts[0] += 1;
+                    } else if v == 2 {
+                        counts[1] += 1;
+                    }
+                }
+                let diff = counts[0].abs_diff(counts[1]);
+                assert!(
+                    diff <= max_diff,
+                    "{label}: pieces {:?} differ by {diff} > {max_diff}",
+                    counts
+                );
+            }
+        };
+
+        // 1. Exhaustive solid (FirstMove path) with exact balance (diff == 0).
+        let opts_fm = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            notchable_only: true,
+            balanced_pieces: true,
+            max_piece_diff: 0,
+            allow_empty: false,
+            max_saved: 50,
+            ..Default::default()
+        };
+        let mut g_fm = IncrementalGenerator::new(&puzzle, opts_fm.clone()).expect("init fm");
+        assert!(g_fm.uses_first_move_tasks());
+        while g_fm.step_budget(2_000) == StepStatus::Running {}
+        assert_balanced(&g_fm.solutions, 0, "Exhaustive FirstMove diff=0");
+
+        // 2. Exhaustive holey (exact-cover u64 path) with max_piece_diff == 1.
+        let opts_ec = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            notchable_only: true,
+            balanced_pieces: true,
+            max_piece_diff: 1,
+            allow_empty: true,
+            max_empty_voxels: 4,
+            max_saved: 50,
+            ..Default::default()
+        };
+        let mut g_ec = IncrementalGenerator::new(&puzzle, opts_ec).expect("init ec");
+        assert!(!g_ec.uses_first_move_tasks());
+        while g_ec.step_budget(2_000) == StepStatus::Running {}
+        assert_balanced(&g_ec.solutions, 1, "Exhaustive u64 diff=1");
+
+        // 3. Pattern HillClimb with max_piece_diff == 2.
+        let opts_hc = GeneratorOptions {
+            search_mode: GeneratorSearchMode::HillClimb,
+            notchable_only: false,
+            balanced_pieces: true,
+            max_piece_diff: 2,
+            allow_empty: true,
+            max_empty_voxels: 4,
+            max_saved: 30,
+            max_sample_attempts: 400,
+            seed: 7,
+            ..Default::default()
+        };
+        let mut g_hc = IncrementalGenerator::new(&puzzle, opts_hc).expect("init hc");
+        assert!(g_hc.is_pattern_hill_climb());
+        while g_hc.step_budget(200) == StepStatus::Running {}
+        assert_balanced(&g_hc.solutions, 2, "Pattern HillClimb diff=2");
+
+        // 4. Constructive Sampled with max_piece_diff == 2.
+        let opts_samp = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Sampled,
+            notchable_only: false,
+            balanced_pieces: true,
+            max_piece_diff: 2,
+            allow_empty: true,
+            max_empty_voxels: 4,
+            max_saved: 30,
+            max_sample_attempts: 400,
+            seed: 19,
+            ..Default::default()
+        };
+        let mut g_samp = IncrementalGenerator::new(&puzzle, opts_samp).expect("init sampled");
+        assert!(g_samp.is_constructive());
+        while g_samp.step_budget(200) == StepStatus::Running {}
+        assert_balanced(&g_samp.solutions, 2, "Constructive Sampled diff=2");
+
+        // Fingerprint must reflect balanced_pieces and max_piece_diff.
+        let mut opts_diff = opts_fm.clone();
+        opts_diff.max_piece_diff = 3;
+        assert_ne!(
+            checkpoint_fingerprint(&puzzle, &opts_fm),
+            checkpoint_fingerprint(&puzzle, &opts_diff)
+        );
+    }
+
+    #[test]
+    fn generator_piece_fills_dimension_enforced_across_modes() {
+        // Direct unit check on flat 4x4x1 grid: 1-voxel-thick Z axis must NOT count as bridged.
+        let flat_max = Int3D::new(4, 4, 1);
+        let flat_bounds = PuzzleBounds {
+            min_x: 0,
+            max_x: 3,
+            min_y: 0,
+            max_y: 3,
+            min_z: 0,
+            max_z: 0,
+        };
+        let small_piece = vec![
+            offset_for_max(flat_max, Int3D::new(1, 1, 0)),
+            offset_for_max(flat_max, Int3D::new(2, 1, 0)),
+        ];
+        assert!(!fills_dimension_offsets(flat_max, flat_bounds, &small_piece, &[]));
+        let full_x_piece = vec![
+            offset_for_max(flat_max, Int3D::new(0, 1, 0)),
+            offset_for_max(flat_max, Int3D::new(1, 1, 0)),
+            offset_for_max(flat_max, Int3D::new(2, 1, 0)),
+            offset_for_max(flat_max, Int3D::new(3, 1, 0)),
+        ];
+        assert!(fills_dimension_offsets(flat_max, flat_bounds, &full_x_piece, &[]));
+
+        // 3x2x2 block with 2 identical full-box placement volumes (12 overlap voxels, 0 fixed).
+        // Without `piece_fills_dimension`, 1-voxel corner pieces are valid; with it, every piece
+        // must bridge X (0..=2), Y (0..=1), or Z (0..=1).
+        let max = Int3D::new(3, 2, 2);
+        let mut p1 = VoxelGrid::new(max);
+        let mut p2 = VoxelGrid::new(max);
+        let mut res = VoxelGrid::new(max);
+        for z in 0..2 {
+            for y in 0..2 {
+                for x in 0..3 {
+                    p1.set(x, y, z, 1);
+                    p2.set(x, y, z, 2);
+                    res.set(x, y, z, 1);
+                }
+            }
+        }
+        let mut puzzle = Puzzle::new();
+        puzzle.result = res;
+        puzzle.placement_volumes = vec![p1, p2];
+        puzzle.clear_must_contain();
+
+        let bounds = PuzzleBounds {
+            min_x: 0,
+            max_x: 2,
+            min_y: 0,
+            max_y: 1,
+            min_z: 0,
+            max_z: 1,
+        };
+        let assert_fills_dim = |sols: &[PuzzleSolution], label: &str| {
+            assert!(!sols.is_empty(), "{label} should produce at least one solution");
+            for sol in sols {
+                for pid in 1..=2u8 {
+                    let vs: Vec<usize> = sol
+                        .grid
+                        .data
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, &v)| (v == pid).then_some(i))
+                        .collect();
+                    assert!(
+                        fills_dimension_offsets(max, bounds, &vs, &[]),
+                        "{label}: piece {pid} does not bridge any full dimension"
+                    );
+                }
+            }
+        };
+
+        // 1. Exhaustive
+        let opts_ex = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            notchable_only: false,
+            piece_fills_dimension: true,
+            allow_empty: false,
+            max_saved: 50,
+            ..Default::default()
+        };
+        let mut g_ex = IncrementalGenerator::new(&puzzle, opts_ex.clone()).expect("init ex");
+        while g_ex.step_budget(2_000) == StepStatus::Running {}
+        assert_fills_dim(&g_ex.solutions, "Exhaustive piece_fills_dimension");
+
+        // 2. Constructive Sampled + Balanced
+        let opts_samp = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Sampled,
+            notchable_only: false,
+            piece_fills_dimension: true,
+            balanced_pieces: true,
+            max_piece_diff: 2,
+            allow_empty: false,
+            max_saved: 30,
+            max_sample_attempts: 400,
+            seed: 99,
+            ..Default::default()
+        };
+        let mut g_samp = IncrementalGenerator::new(&puzzle, opts_samp).expect("init sampled");
+        while g_samp.step_budget(200) == StepStatus::Running {}
+        assert_fills_dim(&g_samp.solutions, "Sampled piece_fills_dimension");
+
+        // 3. Pattern HillClimb
+        let opts_hc = GeneratorOptions {
+            search_mode: GeneratorSearchMode::HillClimb,
+            notchable_only: false,
+            piece_fills_dimension: true,
+            allow_empty: true,
+            max_empty_voxels: 2,
+            max_saved: 30,
+            max_sample_attempts: 400,
+            seed: 123,
+            ..Default::default()
+        };
+        let mut g_hc = IncrementalGenerator::new(&puzzle, opts_hc).expect("init hc");
+        while g_hc.step_budget(200) == StepStatus::Running {}
+        assert_fills_dim(&g_hc.solutions, "HillClimb piece_fills_dimension");
+
+        // Fingerprint must reflect piece_fills_dimension.
+        let mut opts_off = opts_ex.clone();
+        opts_off.piece_fills_dimension = false;
+        assert_ne!(
+            checkpoint_fingerprint(&puzzle, &opts_ex),
+            checkpoint_fingerprint(&puzzle, &opts_off)
+        );
+    }
+
+    #[test]
+    fn orient_piece_for_3d_print_places_flat_with_zero_overhangs_and_preserves_color() {
+        // An upside-down U-bridge in XY (height 2 along Y, thickness 1 along Z) has 2 overhangs
+        // if stood upright, but 0 overhangs and height 1 when laid flat on y = max.y - 1!
+        let mut g = VoxelGrid::new(Int3D::new(4, 3, 2));
+        for x in 0..4 {
+            g.set(x, 0, 0, 3);
+        }
+        g.set(0, 1, 0, 3);
+        g.set(3, 1, 0, 3);
+
+        let oriented = orient_piece_for_3d_print(&g);
+        assert_eq!(oriented.max.y, 1, "should lie flat with height 1 along Y");
+        assert!(oriented.max.x >= oriented.max.z, "longest horizontal axis along X");
+        assert_eq!(oriented.count_nonzero(), 6);
+        for &v in &oriented.data {
+            assert!(v == 0 || v == 3, "should preserve voxel color");
+        }
+
+        // Verify via extract_pieces_from_solution_oriented(_, true) on a 3D stepped L-piece.
+        let mut sol_grid = VoxelGrid::new(Int3D::new(4, 3, 3));
+        // Piece 1: a flat base with an overhang unless flipped upside-down onto its flat top.
+        for x in 0..4 {
+            for z in 0..2 {
+                sol_grid.set(x, 0, z, 1);
+            }
+        }
+        sol_grid.set(0, 1, 0, 1);
+        sol_grid.set(3, 1, 0, 1);
+        let sol = PuzzleSolution::new(sol_grid, Vec::new(), Vec::new());
+        let pieces = extract_pieces_from_solution_oriented(&sol, true);
+        assert_eq!(pieces.len(), 1);
+        let p = &pieces[0];
+        // Every voxel not on y == p.max.y - 1 must be supported by (x, y + 1, z).
+        for z in 0..p.max.z {
+            for y in 0..p.max.y.saturating_sub(1) {
+                for x in 0..p.max.x {
+                    if p.get(x, y, z) != 0 {
+                        assert_ne!(
+                            p.get(x, y + 1, z),
+                            0,
+                            "voxel ({x},{y},{z}) has overhang in 3D print orientation"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn generator_equal_per_dimension_enforced_and_pruned_early() {
+        // Direct Hall's Marriage Theorem checks over 3 active dimensions (mask = 0b111).
+        assert!(dim_masks_can_be_equal(&[1, 2, 4], 7)); // 1 X, 1 Y, 1 Z
+        assert!(dim_masks_can_be_equal(&[1, 1, 2, 2, 4, 4], 7)); // 2 X, 2 Y, 2 Z
+        assert!(!dim_masks_can_be_equal(&[1, 1, 1, 2, 4, 4], 7)); // 3 X-only > 2
+        assert!(dim_masks_can_be_equal(&[1, 3, 2, 4, 4, 5], 7)); // flexible multi-axis pieces can balance 2-2-2
+        assert!(!dim_masks_can_be_equal(&[3, 3, 3, 3, 3, 4], 7)); // only 1 piece touches Z < 2
+
+        // 3x2x2 block with 3 full-box placement volumes (12 overlap voxels, 3 bridgeable dims -> 1 per dim).
+        let max = Int3D::new(3, 2, 2);
+        let mut p1 = VoxelGrid::new(max);
+        let mut p2 = VoxelGrid::new(max);
+        let mut p3 = VoxelGrid::new(max);
+        let mut res = VoxelGrid::new(max);
+        for z in 0..2 {
+            for y in 0..2 {
+                for x in 0..3 {
+                    p1.set(x, y, z, 1);
+                    p2.set(x, y, z, 2);
+                    p3.set(x, y, z, 3);
+                    res.set(x, y, z, 1);
+                }
+            }
+        }
+        let mut puzzle = Puzzle::new();
+        puzzle.result = res;
+        puzzle.placement_volumes = vec![p1, p2, p3];
+        puzzle.clear_must_contain();
+
+        let bounds = PuzzleBounds {
+            min_x: 0,
+            max_x: 2,
+            min_y: 0,
+            max_y: 1,
+            min_z: 0,
+            max_z: 1,
+        };
+        let assert_eq_dim = |sols: &[PuzzleSolution], label: &str| {
+            assert!(!sols.is_empty(), "{label} should produce at least one solution");
+            for sol in sols {
+                let dmasks: Vec<u8> = (1..=3u8)
+                    .map(|pid| {
+                        let vs: Vec<usize> = sol
+                            .grid
+                            .data
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, &v)| (v == pid).then_some(i))
+                            .collect();
+                        bridged_dims_mask(max, bounds, &vs, &[])
+                    })
+                    .collect();
+                assert!(
+                    dim_masks_can_be_equal(&dmasks, 7),
+                    "{label}: piece dim masks {:?} cannot be equal across X/Y/Z",
+                    dmasks
+                );
+            }
+        };
+
+        // 1. Exhaustive holey (exact-cover u64 with early Hall pruning)
+        let opts_ec = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            notchable_only: false,
+            piece_fills_dimension: true,
+            equal_per_dimension: true,
+            allow_empty: true,
+            max_empty_voxels: 1,
+            max_saved: 30,
+            ..Default::default()
+        };
+        let mut g_ec = IncrementalGenerator::new(&puzzle, opts_ec.clone()).expect("init ec");
+        while g_ec.step_budget(2_000) == StepStatus::Running {}
+        assert_eq_dim(&g_ec.solutions, "Exhaustive u64 equal_per_dimension");
+
+        // 2. Exhaustive solid (FirstMove path)
+        let opts_fm = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            notchable_only: false,
+            piece_fills_dimension: true,
+            equal_per_dimension: true,
+            allow_empty: false,
+            max_saved: 30,
+            ..Default::default()
+        };
+        let mut g_fm = IncrementalGenerator::new(&puzzle, opts_fm).expect("init fm");
+        while g_fm.step_budget(2_000) == StepStatus::Running {}
+        assert_eq_dim(&g_fm.solutions, "Exhaustive FirstMove equal_per_dimension");
+
+        // 3. Pattern HillClimb
+        let opts_hc = GeneratorOptions {
+            search_mode: GeneratorSearchMode::HillClimb,
+            notchable_only: false,
+            piece_fills_dimension: true,
+            equal_per_dimension: true,
+            allow_empty: true,
+            max_empty_voxels: 2,
+            max_saved: 20,
+            max_sample_attempts: 400,
+            seed: 55,
+            ..Default::default()
+        };
+        let mut g_hc = IncrementalGenerator::new(&puzzle, opts_hc).expect("init hc");
+        while g_hc.step_budget(200) == StepStatus::Running {}
+        assert_eq_dim(&g_hc.solutions, "Pattern HillClimb equal_per_dimension");
+
+        // 4. Constructive Sampled (balanced axis pre-assignment + balanced piece size)
+        let opts_samp = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Sampled,
+            notchable_only: false,
+            piece_fills_dimension: true,
+            equal_per_dimension: true,
+            balanced_pieces: true,
+            max_piece_diff: 2,
+            allow_empty: false,
+            max_saved: 20,
+            max_sample_attempts: 400,
+            seed: 77,
+            ..Default::default()
+        };
+        let mut g_samp = IncrementalGenerator::new(&puzzle, opts_samp).expect("init sampled");
+        while g_samp.step_budget(200) == StepStatus::Running {}
+        assert_eq_dim(&g_samp.solutions, "Constructive Sampled equal_per_dimension");
+
+        // Fingerprint must reflect equal_per_dimension.
+        let mut opts_off = opts_ec.clone();
+        opts_off.equal_per_dimension = false;
+        assert_ne!(
+            checkpoint_fingerprint(&puzzle, &opts_ec),
+            checkpoint_fingerprint(&puzzle, &opts_off)
+        );
+    }
+
+    #[test]
+    fn generator_min_empty_voxels_prunes_and_enforces_exact_hole_band() {
+        // Two crossing 2x2x6 rods (16 overlap voxels, 0 required overlap voxels).
+        let max = Int3D::new(6, 6, 4);
+        let mut p1 = VoxelGrid::new(max);
+        let mut p2 = VoxelGrid::new(max);
+        let mut res = VoxelGrid::new(max);
+        for x in 0..6 {
+            for y in 2..4 {
+                for z in 1..3 {
+                    p1.set(x, y, z, 1);
+                    res.set(x, y, z, 1);
+                }
+            }
+        }
+        for x in 2..4 {
+            for y in 0..6 {
+                for z in 1..3 {
+                    p2.set(x, y, z, 2);
+                    res.set(x, y, z, 1);
+                }
+            }
+        }
+        let mut puzzle = Puzzle::new();
+        puzzle.result = res;
+        puzzle.placement_volumes = vec![p1, p2];
+        puzzle.clear_must_contain();
+
+        // Exhaustive notchable with min_empty = 3, max_empty = 4 -> every result must have 3 or 4 holes.
+        let opts_band = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            notchable_only: true,
+            allow_empty: true,
+            min_empty_voxels: 3,
+            max_empty_voxels: 4,
+            max_saved: 50,
+            ..Default::default()
+        };
+        let mut g_band = IncrementalGenerator::new(&puzzle, opts_band.clone()).expect("init band");
+        while g_band.step_budget(2_000) == StepStatus::Running {}
+        assert!(!g_band.solutions.is_empty());
+        assert_eq!(g_band.stats.hole_counts[0], 0);
+        assert_eq!(g_band.stats.hole_counts[1], 0);
+        assert_eq!(g_band.stats.hole_counts[2], 0);
+        assert!(g_band.stats.hole_counts[3] + g_band.stats.hole_counts[4] > 0);
+        let union_voxels = puzzle.result.count_nonzero();
+        for sol in &g_band.solutions {
+            let holes = union_voxels.saturating_sub(sol.grid.count_nonzero());
+            assert!((3..=4).contains(&holes), "expected 3..=4 holes, got {holes}");
+        }
+
+        // Compare against full 0..=4 run: exact band count must equal hole_counts[3] + hole_counts[4].
+        let mut opts_full = opts_band.clone();
+        opts_full.min_empty_voxels = 0;
+        let mut g_full = IncrementalGenerator::new(&puzzle, opts_full.clone()).expect("init full");
+        while g_full.step_budget(2_000) == StepStatus::Running {}
+        assert_eq!(
+            g_band.stats.unique_disassemblable,
+            g_full.stats.hole_counts[3] + g_full.stats.hole_counts[4]
+        );
+        assert!(
+            g_band.stats.checked < g_full.stats.checked,
+            "min_empty_voxels should prune low-hole leaves early ({} vs {})",
+            g_band.stats.checked,
+            g_full.stats.checked
+        );
+        assert_ne!(
+            checkpoint_fingerprint(&puzzle, &opts_band),
+            checkpoint_fingerprint(&puzzle, &opts_full)
+        );
+    }
+
+    #[test]
+    fn initial_exact_cover_work_items_weighted_and_shuffled_preserve_exact_count() {
+        let mut puzzle = Puzzle::new();
+        puzzle.result = VoxelGrid::new(Int3D::new(6, 4, 4));
+        let mut p1 = VoxelGrid::new(Int3D::new(6, 4, 4));
+        let mut p2 = VoxelGrid::new(Int3D::new(6, 4, 4));
+        for x in 0..6 {
+            for y in 1..3 {
+                for z in 1..3 {
+                    p1.set(x, y, z, 1);
+                }
+            }
+        }
+        for x in 2..4 {
+            for y in 0..4 {
+                for z in 1..3 {
+                    p2.set(x, y, z, 1);
+                }
+            }
+        }
+        for x in 0..6 {
+            for y in 0..4 {
+                for z in 0..4 {
+                    if p1.get(x, y, z) != 0 || p2.get(x, y, z) != 0 {
+                        puzzle.result.set(x, y, z, 1);
+                    }
+                }
+            }
+        }
+        puzzle.placement_volumes = vec![p1, p2];
+        puzzle.clear_must_contain();
+
+        let opts_det = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            notchable_only: true,
+            allow_empty: true,
+            min_empty_voxels: 0,
+            max_empty_voxels: 4,
+            max_saved: 100,
+            randomized: false,
+            seed: 42,
+            ..Default::default()
+        };
+        let gen_det = IncrementalGenerator::new(&puzzle, opts_det.clone()).expect("init det");
+        let items_det = gen_det.initial_exact_cover_work_items();
+        assert!(!items_det.is_empty());
+        assert_eq!(
+            items_det.iter().map(|it| it.weight).sum::<u64>(),
+            CHECKPOINT_TOTAL_WEIGHT
+        );
+        assert!(items_det.iter().all(|it| it.weight >= 1));
+
+        let mut opts_rand = opts_det.clone();
+        opts_rand.randomized = true;
+        let gen_rand = IncrementalGenerator::new(&puzzle, opts_rand).expect("init rand");
+        let items_rand = gen_rand.initial_exact_cover_work_items();
+        assert_eq!(
+            items_rand.iter().map(|it| it.weight).sum::<u64>(),
+            CHECKPOINT_TOTAL_WEIGHT
+        );
+        assert!(items_rand.iter().all(|it| it.weight >= 1));
+        assert_ne!(
+            items_det
+                .iter()
+                .map(|it| (&it.prefix, it.slot_idx, it.start_idx, it.end_idx))
+                .collect::<Vec<_>>(),
+            items_rand
+                .iter()
+                .map(|it| (&it.prefix, it.slot_idx, it.start_idx, it.end_idx))
+                .collect::<Vec<_>>(),
+            "randomized exhaustive work items should be shuffled"
+        );
+
+        // Execute every work item in both orders and confirm exact total disassemblable count matches.
+        let run_items = |base: &IncrementalGenerator, items: &[ExactCoverWorkItem]| -> u64 {
+            let mut w = base.clone_fresh_worker();
+            let mut total = 0u64;
+            for it in items {
+                if w.reset_to_exact_cover_item(it) {
+                    while w.step_budget(2_000) == StepStatus::Running {}
+                    total += w.stats.valid_disassemblable;
+                }
+            }
+            total
+        };
+        let count_det = run_items(&gen_det, &items_det);
+        let count_rand = run_items(&gen_rand, &items_rand);
+        assert!(count_det > 0);
+        assert_eq!(count_det, count_rand);
+    }
+
+    #[test]
+    fn voxel_exhaustive_2piece_4x4x4_and_sharding_works() {
+        // 1) 2-piece 4x4x4 cube (64 non-notchable overlap voxels): must initialize in zero-RAM
+        // VoxelExhaustive mode, shard cleanly, and find valid no-overhang balanced puzzles.
+        let max4 = Int3D::new(4, 4, 4);
+        let mut p1 = VoxelGrid::new(max4);
+        let mut p2 = VoxelGrid::new(max4);
+        let mut res4 = VoxelGrid::new(max4);
+        for z in 0..4 {
+            for y in 0..4 {
+                for x in 0..4 {
+                    p1.set(x, y, z, 1);
+                    p2.set(x, y, z, 2);
+                    res4.set(x, y, z, 1);
+                }
+            }
+        }
+        let mut cube = Puzzle::new();
+        cube.result = res4;
+        cube.placement_volumes = vec![p1, p2];
+
+        let opts4 = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            notchable_only: false,
+            no_overhang_only: true,
+            balanced_pieces: true,
+            max_piece_diff: 4,
+            allow_empty: false,
+            randomized: true,
+            seed: 7,
+            max_saved: 10,
+            ..Default::default()
+        };
+        let gen4 = IncrementalGenerator::new(&cube, opts4).expect("2-piece 4x4x4 exhaustive init");
+        assert!(gen4.voxel_exhaustive.is_some());
+        assert!(
+            gen4.voxel_exhaustive
+                .as_ref()
+                .unwrap()
+                .tables
+                .force_p0_move_px,
+            "symmetric 2-piece 4x4x4 cube should enable exact first-move +X forcing"
+        );
+        let items4 = gen4.initial_exact_cover_work_items();
+        assert!(items4.len() >= 64);
+        assert_eq!(
+            items4.iter().map(|it| it.weight).sum::<u64>(),
+            CHECKPOINT_TOTAL_WEIGHT
+        );
+        let mut w4 = gen4.clone_fresh_worker();
+        assert!(w4.reset_to_exact_cover_item(&items4[0]));
+        let _ = w4.step_budget(2_000);
+        // Verify dynamic split & export work cleanly.
+        let rem4 = w4.export_remaining_exact_cover_work(1_000);
+        assert!(!rem4.is_empty());
+
+        // 2) Full exhaustive parity on a 2-piece 3x3x2 block (18 overlap voxels > 16):
+        // non-cubic (not 6-dir symmetric) -> force_p0_move_px must stay false!
+        // sequential vs sharded randomized must produce the exact same unique count.
+        let max3 = Int3D::new(3, 3, 2);
+        let mut a1 = VoxelGrid::new(max3);
+        let mut a2 = VoxelGrid::new(max3);
+        let mut res3 = VoxelGrid::new(max3);
+        for z in 0..2 {
+            for y in 0..3 {
+                for x in 0..3 {
+                    a1.set(x, y, z, 1);
+                    a2.set(x, y, z, 2);
+                    res3.set(x, y, z, 1);
+                }
+            }
+        }
+        let mut blk = Puzzle::new();
+        blk.result = res3;
+        blk.placement_volumes = vec![a1, a2];
+
+        let opts3 = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            notchable_only: false,
+            no_overhang_only: true,
+            balanced_pieces: true,
+            max_piece_diff: 0,
+            allow_empty: false,
+            randomized: true,
+            seed: 99,
+            max_saved: 50,
+            ..Default::default()
+        };
+        let mut seq = IncrementalGenerator::new(&blk, opts3.clone()).expect("init 3x3x2 seq");
+        assert!(seq.voxel_exhaustive.is_some());
+        assert!(
+            !seq.voxel_exhaustive
+                .as_ref()
+                .unwrap()
+                .tables
+                .force_p0_move_px,
+            "non-cubic 3x3x2 must NOT force +X first move"
+        );
+        while seq.step_budget(4_000) == StepStatus::Running {}
+        assert!(seq.stats.unique_disassemblable > 0);
+        assert!(!seq.solutions.is_empty());
+
+        let base = IncrementalGenerator::new(&blk, opts3).expect("init 3x3x2 sharded");
+        let shards = base.initial_exact_cover_work_items();
+        assert_eq!(
+            shards.iter().map(|it| it.weight).sum::<u64>(),
+            CHECKPOINT_TOTAL_WEIGHT
+        );
+        let mut w = base.clone_fresh_worker();
+        let mut sharded_unique = 0u64;
+        for it in &shards {
+            if w.reset_to_exact_cover_item(it) {
+                while w.step_budget(4_000) == StepStatus::Running {}
+                sharded_unique += w.stats.unique_disassemblable;
+            }
+        }
+        assert_eq!(seq.stats.unique_disassemblable, sharded_unique);
+
+        // 3) Exact parity on a 2-piece 3x3x3 cube (27 voxels): force_p0_move_px=true must match
+        // brute-force 6-dir lock pruning (force_p0_move_px=false) on exact unique count while
+        // visiting dramatically fewer nodes!
+        let max_c3 = Int3D::new(3, 3, 3);
+        let mut c1 = VoxelGrid::new(max_c3);
+        let mut c2 = VoxelGrid::new(max_c3);
+        let mut res_c3 = VoxelGrid::new(max_c3);
+        for z in 0..3 {
+            for y in 0..3 {
+                for x in 0..3 {
+                    c1.set(x, y, z, 1);
+                    c2.set(x, y, z, 2);
+                    res_c3.set(x, y, z, 1);
+                }
+            }
+        }
+        let mut cube3 = Puzzle::new();
+        cube3.result = res_c3;
+        cube3.placement_volumes = vec![c1, c2];
+        let opts_c3 = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            notchable_only: false,
+            no_overhang_only: true,
+            balanced_pieces: true,
+            max_piece_diff: 1,
+            allow_empty: false,
+            max_saved: 50,
+            ..Default::default()
+        };
+        let mut fast_c3 = IncrementalGenerator::new(&cube3, opts_c3.clone()).expect("init 3x3x3 fast");
+        assert!(
+            fast_c3
+                .voxel_exhaustive
+                .as_ref()
+                .unwrap()
+                .tables
+                .force_p0_move_px
+        );
+        while fast_c3.step_budget(4_000) == StepStatus::Running {}
+        assert!(fast_c3.stats.unique_disassemblable > 0);
+
+        let mut slow_c3 = IncrementalGenerator::new(&cube3, opts_c3).expect("init 3x3x3 slow");
+        {
+            let vex = slow_c3.voxel_exhaustive.as_mut().unwrap();
+            let mut t = (*vex.tables).clone();
+            t.force_p0_move_px = false;
+            t.check_lock = true;
+            t.ident_prev[1] = 0;
+            vex.tables = Arc::new(t);
+        }
+        while slow_c3.step_budget(4_000) == StepStatus::Running {}
+        assert_eq!(
+            fast_c3.stats.unique_disassemblable, slow_c3.stats.unique_disassemblable,
+            "first-move +X forcing must preserve exact unique disassemblable count on 2-piece 3x3x3 cube"
+        );
+        assert!(
+            fast_c3.stats.pruned + fast_c3.stats.checked
+                < (slow_c3.stats.pruned + slow_c3.stats.checked) / 3,
+            "first-move +X forcing should dramatically reduce DFS work ({} vs {})",
+            fast_c3.stats.pruned + fast_c3.stats.checked,
+            slow_c3.stats.pruned + slow_c3.stats.checked
+        );
+    }
+
+    #[test]
+    fn all_engines_agree_on_combined_options_parity() {
+        // 4-piece crossing frame (2 X-rods + 2 Y-rods in 4x4x2) exercising balanced_pieces,
+        // piece_fills_dimension, equal_per_dimension, no_overhang_only, min/max_empty_voxels,
+        // and collapse_mirrors across CPU ExactCover and GPU ExactCover (when enabled).
+        let max = Int3D::new(4, 4, 2);
+        let mut p1 = VoxelGrid::new(max);
+        let mut p2 = VoxelGrid::new(max);
+        let mut p3 = VoxelGrid::new(max);
+        let mut p4 = VoxelGrid::new(max);
+        let mut res = VoxelGrid::new(max);
+        for x in 0..4 {
+            for z in 0..2 {
+                p1.set(x, 1, z, 1);
+                res.set(x, 1, z, 1);
+                p2.set(x, 2, z, 2);
+                res.set(x, 2, z, 1);
+            }
+        }
+        for y in 0..4 {
+            for z in 0..2 {
+                p3.set(1, y, z, 3);
+                res.set(1, y, z, 1);
+                p4.set(2, y, z, 4);
+                res.set(2, y, z, 1);
+            }
+        }
+        let mut puzzle = Puzzle::new();
+        puzzle.result = res;
+        puzzle.placement_volumes = vec![p1, p2, p3, p4];
+        puzzle.clear_must_contain();
+
+        let opts = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            notchable_only: false,
+            no_overhang_only: true,
+            balanced_pieces: true,
+            max_piece_diff: 2,
+            piece_fills_dimension: true,
+            equal_per_dimension: true,
+            allow_empty: true,
+            min_empty_voxels: 0,
+            max_empty_voxels: 2,
+            collapse_mirrors: true,
+            use_gpu: true,
+            max_saved: 50,
+            ..Default::default()
+        };
+
+        let mut cpu = IncrementalGenerator::new(&puzzle, opts.clone()).expect("cpu init");
+        assert!(cpu.supports_gpu_exact_cover());
+        while cpu.step_budget(4_000) == StepStatus::Running {}
+        assert!(
+            cpu.stats.unique_disassemblable > 0,
+            "expected >0 unique disassemblable, got stats={:?}",
+            cpu.stats
+        );
+
+        #[cfg(feature = "gpu")]
+        if crate::gpu_adapter_name().is_some() {
+            let gpu_gen = IncrementalGenerator::new(&puzzle, opts.clone()).expect("gpu init");
+            let engine = gpu_gen
+                .create_gpu_exact_cover_engine()
+                .expect("create gpu engine");
+            let items = if gpu_gen.has_gpu_holey_orbits() {
+                gpu_gen.initial_gpu_holey_orbit_work_items()
+            } else {
+                gpu_gen.initial_exact_cover_work_items()
+            };
+            let mut w = gpu_gen.clone_fresh_worker();
+            let mut tasks = Vec::new();
+            let mut gpu_unique = 0u64;
+            for it in &items {
+                if !w.reset_to_exact_cover_item(it) {
+                    continue;
+                }
+                loop {
+                    tasks.clear();
+                    let st = w.collect_gpu_exact_cover_tasks(2_048, &mut tasks);
+                    if !tasks.is_empty() {
+                        let batch = engine.evaluate_batch(&tasks).expect("gpu batch");
+                        w.apply_gpu_batch_counts(
+                            batch.checked,
+                            batch.duplicates_skipped,
+                            batch.pruned_locked,
+                        );
+                        for ch in &batch.survivors {
+                            w.evaluate_gpu_survivor(ch);
+                        }
+                    }
+                    if st == StepStatus::Finished {
+                        break;
+                    }
+                }
+                gpu_unique += w.stats.unique_disassemblable;
+            }
+            assert_eq!(
+                gpu_unique, cpu.stats.unique_disassemblable,
+                "GPU ExactCover (with equal_per_dimension + collapse_mirrors) must match CPU exactly"
+            );
+        }
+
+        // Also verify VoxelExhaustive supports collapse_mirrors cleanly on a 2-piece 3x3x3 cube.
+        let max3 = Int3D::new(3, 3, 3);
+        let mut c1 = VoxelGrid::new(max3);
+        let mut c2 = VoxelGrid::new(max3);
+        let mut r3 = VoxelGrid::new(max3);
+        for z in 0..3 {
+            for y in 0..3 {
+                for x in 0..3 {
+                    c1.set(x, y, z, 1);
+                    c2.set(x, y, z, 2);
+                    r3.set(x, y, z, 1);
+                }
+            }
+        }
+        let mut cube3 = Puzzle::new();
+        cube3.result = r3;
+        cube3.placement_volumes = vec![c1, c2];
+        let mut opts_v = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            notchable_only: false,
+            no_overhang_only: true,
+            balanced_pieces: true,
+            max_piece_diff: 1,
+            collapse_mirrors: false,
+            ..Default::default()
+        };
+        let mut g_chiral = IncrementalGenerator::new(&cube3, opts_v.clone()).expect("chiral");
+        while g_chiral.step_budget(4_000) == StepStatus::Running {}
+        opts_v.collapse_mirrors = true;
+        let mut g_achiral = IncrementalGenerator::new(&cube3, opts_v).expect("achiral");
+        while g_achiral.step_budget(4_000) == StepStatus::Running {}
+        assert!(g_achiral.stats.unique_disassemblable > 0);
+        assert!(
+            g_achiral.stats.unique_disassemblable <= g_chiral.stats.unique_disassemblable,
+            "collapse_mirrors should never increase unique count ({} vs {})",
+            g_achiral.stats.unique_disassemblable,
+            g_chiral.stats.unique_disassemblable
+        );
     }
 }

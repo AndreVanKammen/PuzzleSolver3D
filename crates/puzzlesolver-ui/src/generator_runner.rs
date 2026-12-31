@@ -968,15 +968,47 @@ impl GeneratorRunner {
                                             }
                                         }
                                         let status = if let Some(ref gpu_arc) = gpu_w {
+                                            let pre_batch_rem =
+                                                worker.export_remaining_exact_cover_work(cur_weight);
                                             gpu_tasks.clear();
                                             let st = worker.collect_gpu_exact_cover_tasks(
-                                                2_048,
+                                                256,
                                                 &mut gpu_tasks,
                                             );
                                             if !gpu_tasks.is_empty() {
-                                                let batch_res = {
+                                                let batch_res = if cancel_w.load(Ordering::Relaxed)
+                                                {
+                                                    None
+                                                } else {
                                                     let guard = gpu_arc.lock().unwrap();
-                                                    guard.evaluate_batch(&gpu_tasks)
+                                                    if cancel_w.load(Ordering::Relaxed) {
+                                                        None
+                                                    } else {
+                                                        Some(guard.evaluate_batch(&gpu_tasks))
+                                                    }
+                                                };
+                                                let Some(batch_res) = batch_res else {
+                                                    // Cancelled before GPU dispatch: save pre-batch work
+                                                    // so Resume visits those prefixes with zero loss!
+                                                    {
+                                                        let (lock, cvar) = &*pool_w;
+                                                        let mut guard = lock.lock().unwrap();
+                                                        guard
+                                                            .saved_from_workers
+                                                            .extend(pre_batch_rem);
+                                                        guard.active_workers -= 1;
+                                                        guard.cancelled = true;
+                                                        active_w.fetch_sub(1, Ordering::Relaxed);
+                                                        cvar.notify_all();
+                                                    }
+                                                    let (stats, solutions) =
+                                                        worker.take_delta_update();
+                                                    let _ = wtx.send(WorkerMsg {
+                                                        stats,
+                                                        solutions,
+                                                        progress_units: 0,
+                                                    });
+                                                    return;
                                                 };
                                                 if let Ok(batch) = batch_res {
                                                     worker.apply_gpu_batch_counts(
@@ -984,7 +1016,17 @@ impl GeneratorRunner {
                                                         batch.duplicates_skipped,
                                                         batch.pruned_locked,
                                                     );
-                                                    for ch in &batch.survivors {
+                                                    let allow_mid_cancel =
+                                                        batch.survivors.len() > 2_048;
+                                                    for (si, ch) in
+                                                        batch.survivors.iter().enumerate()
+                                                    {
+                                                        if allow_mid_cancel
+                                                            && (si & 63) == 0
+                                                            && cancel_w.load(Ordering::Relaxed)
+                                                        {
+                                                            break;
+                                                        }
                                                         worker.raise_min_retain_rank(
                                                             min_rank_w.load(Ordering::Relaxed),
                                                         );

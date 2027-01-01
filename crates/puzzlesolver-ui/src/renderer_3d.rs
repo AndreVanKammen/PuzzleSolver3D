@@ -1633,15 +1633,10 @@ impl ThreeDRenderer {
         let cage_eff_opacity = scene.cage_opacity.clamp(0.0, 1.0) * global_opacity;
         let cage_casts_shadow = has_active_cage && scene.options.show_cage && cage_eff_opacity >= 0.5;
         if s > 0.01 {
-            let quant = if scene.options.camera_locked_shadows {
-                20.0
-            } else {
-                1000.0
-            };
             let key_dir_mm = [
-                (key_dir.x * quant).round() as i32,
-                (key_dir.y * quant).round() as i32,
-                (key_dir.z * quant).round() as i32,
+                (key_dir.x * 1000.0).round() as i32,
+                (key_dir.y * 1000.0).round() as i32,
+                (key_dir.z * 1000.0).round() as i32,
             ];
             let outer_casts_shadow = show_inside_amount < 0.5;
             let new_shadow_key = ShadowCacheKey {

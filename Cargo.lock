@@ -2157,7 +2157,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "puzzlesolver-core"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "bytemuck",
  "pollster",
@@ -2166,7 +2166,7 @@ dependencies = [
 
 [[package]]
 name = "puzzlesolver-io"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "flate2",
  "puzzlesolver-core",
@@ -2175,7 +2175,7 @@ dependencies = [
 
 [[package]]
 name = "puzzlesolver-ui"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "eframe",
  "glutin",

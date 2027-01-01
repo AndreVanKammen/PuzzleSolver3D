@@ -82,12 +82,22 @@
       border-color: var(--accent-border);
     }
     .version-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       font-size: 0.85rem;
       color: var(--muted);
-      padding: 4px 10px;
+      text-decoration: none;
+      padding: 5px 12px;
       border: 1px solid var(--border);
       border-radius: 999px;
       background: var(--surface);
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    .version-pill:hover {
+      background: var(--surface-hover);
+      border-color: var(--accent-border);
+      color: var(--text);
     }
     header {
       display: flex;
@@ -316,7 +326,7 @@
   <div class="wrap">
     <div class="topbar">
       <a class="back" href="./">&larr; Back to Web App</a>
-      <span class="version-pill" id="version-info">Portable desktop builds</span>
+      <a class="version-pill" id="version-info" href="./release-notes.html" title="View release notes">Portable desktop builds &rarr; Release notes</a>
     </div>
 
     <header>
@@ -408,8 +418,6 @@
       <strong>On Android or iOS?</strong> Open the <a href="./" style="color:inherit;font-weight:600;">Web App</a> and tap <strong>Install app</strong> (Chrome/Android) or <strong>Share &rarr; Add to Home Screen</strong> (Safari/iOS) to install PuzzleSolver 3D as an offline fullscreen app.
     </div>
 
-    <section class="release-notes" id="release-notes" aria-label="Release Notes"></section>
-
     <div class="note">
       <strong>First-run notice:</strong> These portable builds are not code-signed. Your operating system may show a warning the first time you launch the app — see the quick steps below.
     </div>
@@ -493,6 +501,7 @@
             const parts = [];
             if (manifest.version) parts.push("Version " + manifest.version);
             if (manifest.built_at) parts.push(manifest.built_at.slice(0, 10));
+            parts.push("Release notes");
             pill.textContent = parts.join(" • ");
           }
           const files = manifest.files || {};
@@ -513,69 +522,6 @@
               }
             }
           });
-        })
-        .catch(function () {});
-
-      function escapeHtml(s) {
-        return s
-          .replace(/&/g, "&amp;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;")
-          .replace(/"/g, "&quot;");
-      }
-
-      function renderInlineMd(text) {
-        let out = escapeHtml(text);
-        out = out.replace(/`([^`]+)`/g, "<code>$1</code>");
-        out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-        out = out.replace(/\*([^*]+)\*/g, "<em>$1</em>");
-        out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-        return out;
-      }
-
-      function renderMarkdown(md) {
-        const lines = md.replace(/\r\n/g, "\n").split("\n");
-        let html = "";
-        let inList = false;
-        for (let i = 0; i < lines.length; i++) {
-          const line = lines[i].trim();
-          if (!line) {
-            if (inList) { html += "</ul>"; inList = false; }
-            continue;
-          }
-          if (/^---+$/.test(line)) {
-            if (inList) { html += "</ul>"; inList = false; }
-            html += "<hr />";
-          } else if (line.startsWith("### ")) {
-            if (inList) { html += "</ul>"; inList = false; }
-            html += "<h3>" + renderInlineMd(line.slice(4)) + "</h3>";
-          } else if (line.startsWith("## ")) {
-            if (inList) { html += "</ul>"; inList = false; }
-            html += "<h2>" + renderInlineMd(line.slice(3)) + "</h2>";
-          } else if (line.startsWith("# ")) {
-            if (inList) { html += "</ul>"; inList = false; }
-            html += "<h1>" + renderInlineMd(line.slice(2)) + "</h1>";
-          } else if (line.startsWith("- ")) {
-            if (!inList) { html += "<ul>"; inList = true; }
-            html += "<li>" + renderInlineMd(line.slice(2)) + "</li>";
-          } else {
-            if (inList) { html += "</ul>"; inList = false; }
-            html += "<p>" + renderInlineMd(line) + "</p>";
-          }
-        }
-        if (inList) html += "</ul>";
-        return html;
-      }
-
-      fetch("./downloads/release-notes.md", { cache: "no-store" })
-        .then(function (res) { return res.ok ? res.text() : null; })
-        .then(function (md) {
-          if (!md || !md.trim()) return;
-          const el = document.getElementById("release-notes");
-          if (el) {
-            el.innerHTML = renderMarkdown(md);
-            el.classList.add("visible");
-          }
         })
         .catch(function () {});
     })();

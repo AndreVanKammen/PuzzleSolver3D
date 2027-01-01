@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PuzzleSolver 3D — Release Notes</title>
+  <link rel="icon" type="image/png" href="./app_icon.png" />
+  <link rel="apple-touch-icon" href="./app_icon.png" />
+  <style>
+    :root {
+      color-scheme: dark light;
+      --bg: #151820;
+      --surface: #1f2430;
+      --surface-hover: #262d3d;
+      --border: #323b4f;
+      --text: #e6eaf2;
+      --muted: #98a3b8;
+      --accent: #186c98;
+      --accent-hover: #2082b6;
+      --accent-border: #3ba0d4;
+      --rec-text: #8ad6ff;
+      --code-bg: #12151c;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f3f5f9;
+        --surface: #ffffff;
+        --surface-hover: #f7f9fc;
+        --border: #d5dce6;
+        --text: #10141c;
+        --muted: #465064;
+        --accent: #186c98;
+        --accent-hover: #145a80;
+        --accent-border: #186c98;
+        --rec-text: #0f567a;
+        --code-bg: #edf1f6;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px 20px 48px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.55;
+    }
+    .wrap {
+      max-width: 880px;
+      margin: 0 auto;
+    }
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 28px;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .nav-links {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .back {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--text);
+      text-decoration: none;
+      font-size: 0.92rem;
+      font-weight: 500;
+      padding: 7px 13px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--surface);
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .back:hover {
+      background: var(--surface-hover);
+      border-color: var(--accent-border);
+    }
+    .version-pill {
+      font-size: 0.85rem;
+      color: var(--muted);
+      padding: 4px 10px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface);
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 22px;
+    }
+    header img {
+      width: 56px;
+      height: 56px;
+      border-radius: 12px;
+      flex-shrink: 0;
+    }
+    h1 {
+      margin: 0;
+      font-size: clamp(1.5rem, 3vw, 2rem);
+      letter-spacing: -0.02em;
+    }
+    .subtitle {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 0.98rem;
+    }
+    .release-notes {
+      margin: 18px 0 24px;
+      padding: 20px 24px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+    }
+    .release-notes h1, .release-notes h2 {
+      margin: 0 0 10px;
+      font-size: 1.15rem;
+      letter-spacing: -0.01em;
+    }
+    .release-notes h2 {
+      margin-top: 20px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      font-size: 1.05rem;
+    }
+    .release-notes h3 {
+      margin: 14px 0 6px;
+      font-size: 0.96rem;
+      color: var(--rec-text);
+    }
+    .release-notes p {
+      margin: 6px 0 10px;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+    .release-notes ul {
+      margin: 6px 0 12px;
+      padding-left: 20px;
+      color: var(--muted);
+      font-size: 0.91rem;
+    }
+    .release-notes li { margin-bottom: 6px; }
+    .release-notes strong { color: var(--text); }
+    .release-notes hr {
+      border: 0;
+      border-top: 1px solid var(--border);
+      margin: 14px 0;
+    }
+    .release-notes a {
+      color: var(--rec-text);
+      text-decoration: none;
+    }
+    .release-notes a:hover { text-decoration: underline; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.86em;
+      background: var(--code-bg);
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+    }
+    footer {
+      margin-top: 32px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.82rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div class="nav-links">
+        <a class="back" href="./">&larr; Back to Web App</a>
+        <a class="back" href="./download.html">Downloads</a>
+      </div>
+      <span class="version-pill" id="version-info">Latest Release</span>
+    </div>
+
+    <header>
+      <img src="./app_icon.png" alt="PuzzleSolver 3D icon" />
+      <div>
+        <h1>Release Notes</h1>
+        <p class="subtitle">What’s new in the latest release of PuzzleSolver 3D.</p>
+      </div>
+    </header>
+
+    <section class="release-notes" id="release-notes" aria-label="Release Notes">
+      <p>Loading release notes…</p>
+    </section>
+
+    <footer>
+      PuzzleSolver 3D &mdash; Web &amp; Native Desktop Edition
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      fetch("./downloads/manifest.json", { cache: "no-store" })
+        .then(function (res) { return res.ok ? res.json() : null; })
+        .then(function (data) {
+          if (!data) return;
+          const vEl = document.getElementById("version-info");
+          if (vEl && data.version) {
+            const parts = [data.version];
+            if (data.built_at) parts.push(data.built_at.slice(0, 10));
+            vEl.textContent = parts.join(" \u2022 ");
+          }
+        })
+        .catch(function () {});
+
+      function escapeHtml(s) {
+        return s
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function renderInlineMd(s) {
+        return escapeHtml(s)
+          .replace(/`([^`]+)`/g, "<code>$1</code>")
+          .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+          .replace(/\*([^*]+)\*/g, "<em>$1</em>")
+          .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+      }
+
+      function renderMarkdown(md) {
+        const lines = md.replace(/\r\n/g, "\n").split("\n");
+        let html = "";
+        let inList = false;
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i].trim();
+          if (!line) {
+            if (inList) { html += "</ul>"; inList = false; }
+            continue;
+          }
+          if (/^---+$/.test(line)) {
+            if (inList) { html += "</ul>"; inList = false; }
+            html += "<hr />";
+          } else if (line.startsWith("### ")) {
+            if (inList) { html += "</ul>"; inList = false; }
+            html += "<h3>" + renderInlineMd(line.slice(4)) + "</h3>";
+          } else if (line.startsWith("## ")) {
+            if (inList) { html += "</ul>"; inList = false; }
+            html += "<h2>" + renderInlineMd(line.slice(3)) + "</h2>";
+          } else if (line.startsWith("# ")) {
+            if (inList) { html += "</ul>"; inList = false; }
+            html += "<h1>" + renderInlineMd(line.slice(2)) + "</h1>";
+          } else if (line.startsWith("- ")) {
+            if (!inList) { html += "<ul>"; inList = true; }
+            html += "<li>" + renderInlineMd(line.slice(2)) + "</li>";
+          } else {
+            if (inList) { html += "</ul>"; inList = false; }
+            html += "<p>" + renderInlineMd(line) + "</p>";
+          }
+        }
+        if (inList) html += "</ul>";
+        return html;
+      }
+
+      fetch("./downloads/release-notes.md", { cache: "no-store" })
+        .then(function (res) { return res.ok ? res.text() : null; })
+        .then(function (md) {
+          const el = document.getElementById("release-notes");
+          if (!el) return;
+          if (md && md.trim()) {
+            el.innerHTML = renderMarkdown(md);
+          } else {
+            el.innerHTML = "<p>Release notes are not available yet.</p>";
+          }
+        })
+        .catch(function () {
+          const el = document.getElementById("release-notes");
+          if (el) el.innerHTML = "<p>Could not load release notes.</p>";
+        });
+    })();
+  </script>
+</body>
+</html>

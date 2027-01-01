@@ -5365,6 +5365,29 @@ impl PuzzleSolverApp {
                         ui.close();
                     }
                 });
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let ver_label = format!("v{}", env!("CARGO_PKG_VERSION"));
+                    #[cfg(target_arch = "wasm32")]
+                    let release_url = "./release-notes.html";
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let release_url = "https://puzzle.kmn.info/release-notes.html";
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(&ver_label)
+                                    .small()
+                                    .color(UiPalette::from_ui(ui).text_muted),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text("Open release notes")
+                        .clicked()
+                    {
+                        ctx.open_url(egui::OpenUrl::new_tab(release_url));
+                    }
+                });
             });
         });
 

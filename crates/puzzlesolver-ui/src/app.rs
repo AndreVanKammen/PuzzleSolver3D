@@ -10161,6 +10161,19 @@ impl PuzzleSolverApp {
             ));
         }
         if self.diag_overlay.show_gpu {
+            if let Some(ref r) = self.renderer {
+                let name = r.gl_renderer_name();
+                if !name.is_empty() {
+                    let sw = name.to_ascii_lowercase().contains("llvmpipe")
+                        || name.to_ascii_lowercase().contains("softpipe")
+                        || name.to_ascii_lowercase().contains("swiftshader");
+                    if sw {
+                        lines.push(format!("GL: {name} [SOFTWARE!]"));
+                    } else {
+                        lines.push(format!("GL: {name}"));
+                    }
+                }
+            }
             if let Some(gpu_ms) = self.perf_monitor.ema_render_gpu_ms {
                 let load_pct = (gpu_ms / frame_ms * 100.0).clamp(0.0, 100.0);
                 lines.push(format!("GPU: {gpu_ms:4.2} ms  ({load_pct:4.0}% frame)"));

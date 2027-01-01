@@ -511,6 +511,7 @@ pub struct ThreeDRenderer {
     fill_light: DirectionalLight,
     rim_light: DirectionalLight,
     shadow_key: Option<ShadowCacheKey>,
+    gl_renderer: String,
     perf_stats: RenderPerfStats,
     gpu_timing_enabled: bool,
     #[cfg(not(target_arch = "wasm32"))]
@@ -568,6 +569,7 @@ impl ThreeDRenderer {
             vec3(-0.45, 0.40, -0.80),
         );
 
+        let gl_renderer = unsafe { gl.get_parameter_string(glow::RENDERER) };
         Self {
             context,
             wood_textures_cpu,
@@ -591,6 +593,7 @@ impl ThreeDRenderer {
             fill_light,
             rim_light,
             shadow_key: None,
+            gl_renderer,
             perf_stats: RenderPerfStats::default(),
             gpu_timing_enabled: false,
             #[cfg(not(target_arch = "wasm32"))]
@@ -604,6 +607,10 @@ impl ThreeDRenderer {
 
     pub fn last_perf_stats(&self) -> RenderPerfStats {
         self.perf_stats
+    }
+
+    pub fn gl_renderer_name(&self) -> &str {
+        &self.gl_renderer
     }
 
     pub fn set_gpu_timing_enabled(&mut self, enabled: bool) {
@@ -2305,6 +2312,13 @@ impl SharedRenderer {
             .unwrap_or_default()
     }
 
+    pub fn gl_renderer_name(&self) -> String {
+        self.0
+            .lock()
+            .map(|r| r.gl_renderer_name().to_string())
+            .unwrap_or_default()
+    }
+
     pub fn set_gpu_timing_enabled(&self, enabled: bool) {
         if let Ok(mut r) = self.0.lock() {
             r.set_gpu_timing_enabled(enabled);
@@ -2376,6 +2390,15 @@ impl SharedRenderer {
             cell.borrow()
                 .as_ref()
                 .map_or_else(RenderPerfStats::default, ThreeDRenderer::last_perf_stats)
+        })
+    }
+
+    pub fn gl_renderer_name(&self) -> String {
+        WASM_RENDERER.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .map(|r| r.gl_renderer_name().to_string())
+                .unwrap_or_default()
         })
     }
 

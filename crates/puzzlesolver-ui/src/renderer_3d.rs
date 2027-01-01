@@ -68,6 +68,9 @@ pub struct VoxelRenderOptions {
     pub opacity: f32,
     pub piece_visible: [bool; MAX_PIECES],
     pub highlight_piece: Option<u8>,
+    /// When `true`, the shadow-casting key light rotates with the camera (rebuilds shadow map on orbit).
+    /// When `false` (default), the key light stays world-fixed so orbiting triggers zero shadow rebuilds.
+    pub camera_locked_shadows: bool,
 }
 
 impl Default for VoxelRenderOptions {
@@ -90,6 +93,7 @@ impl Default for VoxelRenderOptions {
             opacity: 1.0,
             piece_visible: [true; MAX_PIECES],
             highlight_piece: None,
+            camera_locked_shadows: false,
         }
     }
 }
@@ -299,7 +303,7 @@ impl OrbitCamera {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-const SHADOW_MAP_SIZE: u32 = 2048;
+const SHADOW_MAP_SIZE: u32 = 1024;
 #[cfg(target_arch = "wasm32")]
 const SHADOW_MAP_SIZE: u32 = 1024;
 
@@ -1567,9 +1571,19 @@ impl ThreeDRenderer {
         };
         let view_up = view_right.cross(view_fwd).normalize();
 
-        // Warm key light from viewer's upper-left-front, cool fill from lower-right, rim from behind-above.
-        let key_dir = (view_fwd * 0.62 + view_right * 0.50 - view_up * 0.68).normalize();
-        let fill_dir = (view_fwd * 0.35 - view_right * 0.85 + view_up * 0.25).normalize();
+        // Keep fill and rim lights camera-attached so every face stays evenly readable while orbiting.
+        // Keep the shadow-casting key light world-fixed by default so orbiting triggers ZERO shadow
+        // map rebuilds (avoiding per-frame FBO/texture reallocation and keeping smooth 120+ FPS).
+        let key_dir = if scene.options.camera_locked_shadows {
+            (view_fwd * 0.62 + view_right * 0.50 - view_up * 0.68).normalize()
+        } else {
+            vec3(0.35, -0.90, -0.65).normalize()
+        };
+        let fill_dir = if scene.options.camera_locked_shadows {
+            (view_fwd * 0.35 - view_right * 0.85 + view_up * 0.25).normalize()
+        } else {
+            (view_fwd * 0.72 - view_right * 0.45 - view_up * 0.30).normalize()
+        };
         let rim_dir = (-view_fwd * 0.75 + view_right * 0.25 - view_up * 0.45).normalize();
         self.key_light.direction = key_dir;
         self.key_light_unshadowed.direction = key_dir;
@@ -1578,16 +1592,26 @@ impl ThreeDRenderer {
 
         // Smoothly adjust lighting contrast according to shadow_amount (0.0 = none, 1.0 = default, 1.35 = stronger).
         let s = scene.options.shadow_amount.clamp(0.0, 1.35);
+        let base_fill = if scene.options.camera_locked_shadows {
+            0.36
+        } else {
+            0.55
+        };
+        let base_amb = if scene.options.camera_locked_shadows {
+            0.18
+        } else {
+            0.24
+        };
         if s <= 1.0 {
-            self.ambient_light.intensity = 0.18;
-            self.fill_light.intensity = 0.36;
+            self.ambient_light.intensity = base_amb;
+            self.fill_light.intensity = base_fill;
             self.rim_light.intensity = 0.50;
             self.key_light.intensity = 2.10 * s;
             self.key_light_unshadowed.intensity = 2.10 * (1.0 - s);
         } else {
             let u = (s - 1.0) / 0.35;
-            self.ambient_light.intensity = 0.18 * (1.0 - 0.55 * u);
-            self.fill_light.intensity = 0.36 * (1.0 - 0.50 * u);
+            self.ambient_light.intensity = base_amb * (1.0 - 0.55 * u);
+            self.fill_light.intensity = base_fill * (1.0 - 0.50 * u);
             self.rim_light.intensity = 0.50 * (1.0 - 0.30 * u);
             self.key_light.intensity = 2.10 * (1.0 + 0.18 * u);
             self.key_light_unshadowed.intensity = 0.0;
@@ -1602,10 +1626,15 @@ impl ThreeDRenderer {
         let cage_eff_opacity = scene.cage_opacity.clamp(0.0, 1.0) * global_opacity;
         let cage_casts_shadow = has_active_cage && scene.options.show_cage && cage_eff_opacity >= 0.5;
         if s > 0.01 {
+            let quant = if scene.options.camera_locked_shadows {
+                20.0
+            } else {
+                1000.0
+            };
             let key_dir_mm = [
-                (key_dir.x * 1000.0).round() as i32,
-                (key_dir.y * 1000.0).round() as i32,
-                (key_dir.z * 1000.0).round() as i32,
+                (key_dir.x * quant).round() as i32,
+                (key_dir.y * quant).round() as i32,
+                (key_dir.z * quant).round() as i32,
             ];
             let outer_casts_shadow = show_inside_amount < 0.5;
             let new_shadow_key = ShadowCacheKey {

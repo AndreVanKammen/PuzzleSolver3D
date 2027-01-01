@@ -10093,6 +10093,13 @@ impl PuzzleSolverApp {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 checkbox_row_info(
                     ui,
+                    &mut self.render_options.camera_locked_shadows,
+                    "Camera-locked shadows (slower)",
+                    "Rotate the shadow-casting key light with the camera (rebuilds the shadow map while orbiting). Off by default for smooth 120+ FPS.",
+                    compact,
+                );
+                checkbox_row_info(
+                    ui,
                     &mut self.diag_overlay.enabled,
                     "Diagnostic overlay",
                     "Show a live performance HUD over the 3D viewport with FPS, CPU/GPU render times, and cache rebuild counters.",

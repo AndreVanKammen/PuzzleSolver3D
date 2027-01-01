@@ -67,7 +67,7 @@ impl FileDialogBridge {
             let ctx = ctx.clone();
             std::thread::spawn(move || {
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Puzzle files", &["puz", "puzzle", "puzzel"])
+                    .add_filter("Puzzle files", &["puz", "puzz", "puzzle", "puzzel"])
                     .pick_file()
                 {
                     let name = path
@@ -100,7 +100,7 @@ impl FileDialogBridge {
             let ctx = ctx.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 if let Some(handle) = rfd::AsyncFileDialog::new()
-                    .add_filter("Puzzle files", &["puz", "puzzle", "puzzel"])
+                    .add_filter("Puzzle files", &["puz", "puzz", "puzzle", "puzzel"])
                     .pick_file()
                     .await
                 {
@@ -152,14 +152,20 @@ impl FileDialogBridge {
             std::thread::spawn(move || {
                 if let Some(path) = rfd::FileDialog::new()
                     .set_file_name(&default_name)
-                    .add_filter("Puzzle files", &["puz"])
+                    .add_filter("Puzzle file (.puz)", &["puz"])
+                    .add_filter("Compressed Puzzle (.puzz)", &["puzz"])
                     .save_file()
                 {
                     let name = path
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_else(|| path.display().to_string());
-                    match std::fs::write(&path, &bytes) {
+                    let out_bytes = if puzzlesolver_io::is_puzz_extension(&path) {
+                        puzzlesolver_io::compress_puzz_bytes(&bytes)
+                    } else {
+                        bytes
+                    };
+                    match std::fs::write(&path, &out_bytes) {
                         Ok(()) => {
                             inbox.lock().unwrap().push(FileEvent::Saved {
                                 name,
@@ -185,12 +191,18 @@ impl FileDialogBridge {
             wasm_bindgen_futures::spawn_local(async move {
                 if let Some(handle) = rfd::AsyncFileDialog::new()
                     .set_file_name(&default_name)
-                    .add_filter("Puzzle files", &["puz"])
+                    .add_filter("Puzzle file (.puz)", &["puz"])
+                    .add_filter("Compressed Puzzle (.puzz)", &["puzz"])
                     .save_file()
                     .await
                 {
                     let name = handle.file_name();
-                    match handle.write(&bytes).await {
+                    let out_bytes = if name.to_ascii_lowercase().ends_with(".puzz") {
+                        puzzlesolver_io::compress_puzz_bytes(&bytes)
+                    } else {
+                        bytes
+                    };
+                    match handle.write(&out_bytes).await {
                         Ok(()) => {
                             inbox.lock().unwrap().push(FileEvent::Saved { name, path: None });
                         }

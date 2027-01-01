@@ -310,6 +310,8 @@ pub struct GeneratorStats {
     pub hole_counts: [u64; 33],
     /// Progress scaled `0..=100_000`.
     pub progress: i32,
+    /// High-precision progress scaled `0..=100_000_000_000` (`1` = `0.000000001%`).
+    pub progress_ppb: u64,
     pub elapsed_ms: u64,
     /// True when the generator used stochastic sampling instead of exhaustive search.
     pub is_sampled: bool,
@@ -338,6 +340,7 @@ impl Default for GeneratorStats {
             level_counts: [0; 16],
             hole_counts: [0; 33],
             progress: 0,
+            progress_ppb: 0,
             elapsed_ms: 0,
             is_sampled: false,
             is_hill_climb: false,

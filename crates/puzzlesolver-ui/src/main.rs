@@ -55,6 +55,7 @@ fn main() -> eframe::Result<()> {
         viewport,
         renderer: eframe::Renderer::Glow,
         depth_buffer: 24,
+        persist_window: false,
         ..Default::default()
     };
     eframe::run_native(

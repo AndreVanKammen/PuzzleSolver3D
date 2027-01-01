@@ -271,9 +271,9 @@ impl UiPalette {
             ctrl_border_hover: Color32::from_rgb(122, 138, 162),
             ctrl_border_active: Color32::from_rgb(92, 110, 138),
             ctrl_border_disabled: Color32::from_rgb(210, 215, 224),
-            ctrl_fg: Color32::from_rgb(32, 39, 52),
-            ctrl_fg_hover: Color32::from_rgb(14, 18, 28),
-            ctrl_fg_disabled: Color32::from_rgb(146, 154, 168),
+            ctrl_fg: Color32::from_rgb(16, 20, 28),
+            ctrl_fg_hover: Color32::from_rgb(6, 10, 16),
+            ctrl_fg_disabled: Color32::from_rgb(112, 120, 134),
 
             row_bg: Color32::from_rgb(250, 251, 253),
             row_bg_hover: Color32::from_rgb(233, 239, 247),
@@ -292,9 +292,9 @@ impl UiPalette {
             accent_border: Color32::from_rgb(14, 80, 120),
             accent_fg: Color32::WHITE,
 
-            text_primary: Color32::from_rgb(20, 26, 36),
-            text_secondary: Color32::from_rgb(66, 76, 94),
-            text_muted: Color32::from_rgb(104, 114, 132),
+            text_primary: Color32::from_rgb(12, 16, 24),
+            text_secondary: Color32::from_rgb(36, 44, 58),
+            text_muted: Color32::from_rgb(66, 74, 90),
 
             info_bg: Color32::from_rgb(230, 236, 245),
             info_border: Color32::from_rgb(144, 156, 178),
@@ -341,7 +341,7 @@ impl UiPalette {
             },
 
             list_row_bg: Color32::from_rgb(235, 239, 246),
-            list_row_text: Color32::from_rgb(30, 36, 48),
+            list_row_text: Color32::from_rgb(16, 20, 28),
 
             swatch_selected_stroke: Color32::from_rgb(214, 122, 0),
             swatch_hover_stroke: Color32::from_rgb(32, 40, 56),
@@ -387,13 +387,16 @@ pub fn blend_color(a: Color32, b: Color32, t: f32) -> Color32 {
     )
 }
 
-/// Configure both egui `Dark` and `Light` styles to prevent widget hover jitter
-/// and give the light theme crisp, cool-neutral surfaces matching our custom widgets.
+/// Configure both egui `Dark` and `Light` styles to prevent widget hover jitter,
+/// reserve dedicated scrollbar space so scrollbars never overlay content,
+/// and give the light theme crisp, high-contrast dark text on cool-neutral surfaces.
 pub fn configure_egui_styles(ctx: &egui::Context) {
     ctx.style_mut_of(egui::Theme::Dark, |style| {
+        style.spacing.scroll = egui::style::ScrollStyle::solid();
         zero_widget_expansion(&mut style.visuals);
     });
     ctx.style_mut_of(egui::Theme::Light, |style| {
+        style.spacing.scroll = egui::style::ScrollStyle::solid();
         let mut visuals = Visuals::light();
         visuals.panel_fill = Color32::from_rgb(242, 244, 248);
         visuals.window_fill = Color32::from_rgb(248, 249, 252);
@@ -402,6 +405,15 @@ pub fn configure_egui_styles(ctx: &egui::Context) {
         visuals.window_stroke = Stroke::new(1.0, Color32::from_rgb(192, 200, 214));
         visuals.selection.bg_fill = Color32::from_rgb(22, 106, 154);
         visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+        // Darken light-mode text strokes for crisp contrast (default egui light is medium grey).
+        let text_dark = Color32::from_rgb(16, 20, 28);
+        let text_hover = Color32::from_rgb(6, 10, 16);
+        visuals.override_text_color = Some(text_dark);
+        visuals.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(22, 28, 38);
+        visuals.widgets.inactive.fg_stroke.color = text_dark;
+        visuals.widgets.hovered.fg_stroke.color = text_hover;
+        visuals.widgets.active.fg_stroke.color = Color32::BLACK;
+        visuals.widgets.open.fg_stroke.color = text_dark;
         zero_widget_expansion(&mut visuals);
         style.visuals = visuals;
     });

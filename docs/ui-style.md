@@ -13,7 +13,11 @@ Compact conventions for keeping PuzzleSolver3D consistent across desktop and mob
 - Dialog footer: optional secondary/reset button on the **left**; `Cancel` / `Close` + primary action on the **right** (`Layout::right_to_left`).
 - Primary action style: `RichText::new(label).color(Color32::WHITE)` with `.fill(Color32::from_rgb(24, 108, 152))`.
 - Never mutate `.open(&mut open)` inside the window closure; use a local `cancel` flag and update `open` after `.show(...)`.
-- **Prevent hover growth:** On non-resizable popup dialogs (`.resizable(false)`) that contain `Layout::right_to_left(...)`, `available_width()`, or long status messages/paths, omit width constraints on `egui::Window`, call `ui.set_min_width(W); ui.set_max_width(W);` at the top of the `.show(ctx, |ui| { ... })` closure, use `egui::Label::new(...).truncate()` + `.on_hover_text(msg)` for file paths, and **never** place a bare `ui.with_layout(Layout::right_to_left(Align::Center), ...)` directly in a vertical dialog layout when widgets appear below it (it consumes the remaining vertical `max_rect` and shifts down by `height/2` every frame, causing infinite vertical growth on hover — wrap it in `ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), row_h), ...)` or `ui.horizontal(...)`).
+- **Prevent hover growth (recurring egui bug):** On non-resizable popup dialogs (`.resizable(false)`), `egui` auto-sizes the window from `min_rect` every frame. Placing `ui.with_layout(Layout::right_to_left(Align::Center), ...)` inside `ui.horizontal(...)` or directly in a vertical dialog layout — or passing dynamic `ui.available_width()` to `allocate_ui_with_layout` — causes a feedback loop where hovering a button/combobox grows the dialog every frame. **Rule:**
+  1. Call `ui.set_width(DIALOG_W)` (fixed constant) at the top of `.show(ctx, |ui| { ... })`.
+  2. Use `egui::Grid::new(...).num_columns(2)` for label/control form rows instead of `ui.horizontal` + `Layout::right_to_left(Align::Center)`.
+  3. For footer button rows, pass the literal `DIALOG_W` (not `ui.available_width()`) to `ui.allocate_ui_with_layout(Vec2::new(DIALOG_W, row_h), Layout::right_to_left(Align::Center), ...)`.
+  4. Always truncate long status messages/file paths with `egui::Label::new(...).truncate()` + `.on_hover_text(msg)`.
 
 ## 3. Collapsible Groups & Workflow
 - Wrap related option groups and statistic blocks in `egui::CollapsingHeader::new(RichText::new("...").strong()).id_salt("unique_id")`.

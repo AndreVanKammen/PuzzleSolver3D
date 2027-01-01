@@ -28,8 +28,9 @@ pub use mesh_export::{
     ExportMesh, MeshBuildParams, StlExportOptions, StlExportStats, StlLayout,
 };
 pub use puz::{
-    parse_puz_bytes, parse_puz_file, parse_puz_str, serialize_puz, serialize_puz_bytes,
-    write_puz_file, ParseError,
+    compress_puzz_bytes, is_puzz_extension, parse_puz_bytes, parse_puz_file, parse_puz_str,
+    serialize_puz, serialize_puz_bytes, serialize_puzz_bytes, write_puz_file, ParseError,
+    PUZZ_MAGIC,
 };
 pub use pwbp::{
     build_puzzle_from_pwbp, build_pwbp_mailto_url, decode_ascii_piece_pre, decode_board_hex_gif,

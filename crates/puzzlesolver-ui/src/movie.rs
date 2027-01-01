@@ -2737,7 +2737,95 @@ impl MovieTimeline {
                     _ => {}
                 }
             }
-        } else if resp.drag_started() || resp.clicked() {
+        } else {
+        let primary_pressed = ui.input(|i| i.pointer.primary_pressed());
+        let (mod_shift, mod_ctrl_cmd) =
+            ui.input(|i| (i.modifiers.shift, i.modifiers.command || i.modifiers.ctrl));
+        let additive = mod_shift || mod_ctrl_cmd;
+
+        if additive && primary_pressed && resp.is_pointer_button_down_on() {
+            if let Some(pos) = ptr {
+                if let Some(sel) = hit_test(pos, self) {
+                    // Promote the existing single selection into multi_* on the first additive click.
+                    if self.multi_cam.is_empty() && self.multi_step.is_empty() {
+                        match self.selected {
+                            Some(
+                                MovieSelection::CameraStart(pi)
+                                | MovieSelection::CameraEnd(pi)
+                                | MovieSelection::CameraBody(pi),
+                            ) if pi < self.camera_clips.len() => self.multi_cam.push(pi),
+                            Some(
+                                MovieSelection::StepStart(pi)
+                                | MovieSelection::StepEnd(pi)
+                                | MovieSelection::StepBody(pi),
+                            ) if pi < self.step_clips.len() => self.multi_step.push(pi),
+                            _ => {}
+                        }
+                    }
+                    let prev_cam = match self.selected {
+                        Some(
+                            MovieSelection::CameraStart(pi)
+                            | MovieSelection::CameraEnd(pi)
+                            | MovieSelection::CameraBody(pi),
+                        ) => Some(pi),
+                        _ => None,
+                    };
+                    let prev_step = match self.selected {
+                        Some(
+                            MovieSelection::StepStart(pi)
+                            | MovieSelection::StepEnd(pi)
+                            | MovieSelection::StepBody(pi),
+                        ) => Some(pi),
+                        _ => None,
+                    };
+                    match sel {
+                        MovieSelection::CameraStart(i)
+                        | MovieSelection::CameraEnd(i)
+                        | MovieSelection::CameraBody(i) => {
+                            if mod_shift && !mod_ctrl_cmd {
+                                if let Some(anchor) = prev_cam {
+                                    let (lo, hi) = if anchor <= i { (anchor, i) } else { (i, anchor) };
+                                    for idx in lo..=hi {
+                                        if !self.multi_cam.contains(&idx) {
+                                            self.multi_cam.push(idx);
+                                        }
+                                    }
+                                } else if !self.multi_cam.contains(&i) {
+                                    self.multi_cam.push(i);
+                                }
+                            } else if let Some(p) = self.multi_cam.iter().position(|&x| x == i) {
+                                self.multi_cam.remove(p);
+                            } else {
+                                self.multi_cam.push(i);
+                            }
+                        }
+                        MovieSelection::StepStart(i)
+                        | MovieSelection::StepEnd(i)
+                        | MovieSelection::StepBody(i) => {
+                            if mod_shift && !mod_ctrl_cmd {
+                                if let Some(anchor) = prev_step {
+                                    let (lo, hi) = if anchor <= i { (anchor, i) } else { (i, anchor) };
+                                    for idx in lo..=hi {
+                                        if !self.multi_step.contains(&idx) {
+                                            self.multi_step.push(idx);
+                                        }
+                                    }
+                                } else if !self.multi_step.contains(&i) {
+                                    self.multi_step.push(i);
+                                }
+                            } else if let Some(p) = self.multi_step.iter().position(|&x| x == i) {
+                                self.multi_step.remove(p);
+                            } else {
+                                self.multi_step.push(i);
+                            }
+                        }
+                        _ => {}
+                    }
+                    self.selected = Some(sel);
+                    self.is_playing = false;
+                }
+            }
+        } else if !additive && (resp.drag_started() || resp.clicked()) {
             if let Some(pos) = ptr {
                 let stretch_rect = self.time_range.and_then(|(r0, r1)| {
                     if (r1 - r0) >= 0.04 {
@@ -2752,7 +2840,6 @@ impl MovieTimeline {
                         None
                     }
                 });
-                let additive = ui.input(|i| i.modifiers.shift || i.modifiers.command);
                 if stretch_rect.is_some_and(|sr| sr.contains(pos)) && resp.drag_started() {
                     if let Some((r0, r1)) = self.time_range {
                         self.stretch_dragging = true;
@@ -2771,31 +2858,7 @@ impl MovieTimeline {
                         self.is_playing = false;
                     }
                 } else if let Some(sel) = hit_test(pos, self) {
-                    if additive && resp.clicked() {
-                        match sel {
-                            MovieSelection::CameraStart(i)
-                            | MovieSelection::CameraEnd(i)
-                            | MovieSelection::CameraBody(i) => {
-                                if let Some(p) = self.multi_cam.iter().position(|&x| x == i) {
-                                    self.multi_cam.remove(p);
-                                } else {
-                                    self.multi_cam.push(i);
-                                }
-                            }
-                            MovieSelection::StepStart(i)
-                            | MovieSelection::StepEnd(i)
-                            | MovieSelection::StepBody(i) => {
-                                if let Some(p) = self.multi_step.iter().position(|&x| x == i) {
-                                    self.multi_step.remove(p);
-                                } else {
-                                    self.multi_step.push(i);
-                                }
-                            }
-                            _ => {}
-                        }
-                        self.selected = Some(sel);
-                        self.is_playing = false;
-                    } else {
+                    {
                         self.multi_cam.clear();
                         self.multi_step.clear();
                         self.selected = Some(sel);
@@ -2906,6 +2969,7 @@ impl MovieTimeline {
                     }
                 }
             }
+        }
         }
 
         if resp.dragged() {

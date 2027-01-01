@@ -291,6 +291,13 @@ impl SolutionCollector {
         self.limits = limits;
     }
 
+    /// Returns `true` when retention limits are configured and the solution list has already
+    /// reached its capacity (`limits.total()`).
+    #[inline]
+    pub fn is_full(&self) -> bool {
+        self.limits.is_some_and(|l| self.solutions.len() >= l.total())
+    }
+
     pub fn record(
         &mut self,
         sol_grid: VoxelGrid,
@@ -317,6 +324,12 @@ impl SolutionCollector {
         if let Some(limits) = self.limits {
             let cap = limits.total();
             if cap == 0 {
+                return;
+            }
+            // When solving without disassembly (`shifts.is_empty()`), every assembly has identical
+            // difficulty `(0, 0, 0)`. Once the saved list is full, stop trying to rank/insert and
+            // just count.
+            if shifts.is_empty() && self.solutions.len() >= cap {
                 return;
             }
             let key = shifts_difficulty_key(&shifts, sol_grid.max);
@@ -838,6 +851,17 @@ impl IncrementalSolver {
 
     fn on_solution_found(&mut self, cancel: Option<&AtomicBool>) {
         self.stats.solutions_assembled += 1;
+
+        // Fast path when solving without disassembly: if solutions aren't being saved or the
+        // retention cap is already full and doubles are allowed, count immediately without
+        // allocating a viewable `VoxelGrid` or `Vec<PiecePlacement>`.
+        if !self.options.disassemble
+            && (!self.options.save_solutions
+                || (self.options.allow_doubles && self.collector.is_full()))
+        {
+            self.stats.solutions_disassembled += 1;
+            return;
+        }
 
         let (sol_grid, placements) = self.build_viewable_assembly();
 

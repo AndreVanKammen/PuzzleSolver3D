@@ -986,8 +986,76 @@ fn split_puz_lines(text: &str) -> Vec<&str> {
     lines
 }
 
-/// Parse a `.puz` file from raw Windows-1252 bytes.
+/// Magic header for compressed binary-stream `.puzz` files (`"PUZZ"` + version `1` + raw DEFLATE).
+pub const PUZZ_MAGIC: &[u8; 5] = b"PUZZ\x01";
+
+/// Maximum decompressed size accepted for `.puzz` files (256 MiB).
+const MAX_PUZZ_DECOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
+
+/// Compress raw Windows-1252 `.puz` bytes into the binary-stream `.puzz` format (`PUZZ\x01` + DEFLATE).
+pub fn compress_puzz_bytes(raw_puz_bytes: &[u8]) -> Vec<u8> {
+    use flate2::write::DeflateEncoder;
+    use flate2::Compression;
+    use std::io::Write;
+
+    let mut out = Vec::with_capacity(PUZZ_MAGIC.len() + raw_puz_bytes.len() / 4);
+    out.extend_from_slice(PUZZ_MAGIC);
+    let mut enc = DeflateEncoder::new(out, Compression::best());
+    let _ = enc.write_all(raw_puz_bytes);
+    enc.finish().unwrap_or_default()
+}
+
+/// Returns `true` if `path` has the `.puzz` extension (case-insensitive).
+pub fn is_puzz_extension(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("puzz"))
+}
+
+/// Parse a `.puz` or compressed `.puzz` file from raw bytes.
+///
+/// Transparently handles plain Windows-1252 `.puz`, binary-stream `.puzz` (`PUZZ\x01` + DEFLATE),
+/// and standard gzip-compressed `.puz` (`0x1f 0x8b`).
 pub fn parse_puz_bytes(bytes: &[u8]) -> Result<Puzzle, ParseError> {
+    use std::io::Read;
+
+    if bytes.starts_with(PUZZ_MAGIC) {
+        let decoder = flate2::read::DeflateDecoder::new(&bytes[PUZZ_MAGIC.len()..]);
+        let mut raw = Vec::new();
+        decoder
+            .take((MAX_PUZZ_DECOMPRESSED_BYTES + 1) as u64)
+            .read_to_end(&mut raw)
+            .map_err(|e| ParseError::InvalidSyntax {
+                line: 1,
+                message: format!("Failed to decompress .puzz binary stream: {e}"),
+            })?;
+        if raw.len() > MAX_PUZZ_DECOMPRESSED_BYTES {
+            return Err(ParseError::LimitExceeded {
+                line: 1,
+                message: "Decompressed .puzz payload exceeds maximum allowed size".to_string(),
+            });
+        }
+        let text = decode_cp1252(&raw);
+        return parse_puz_str(&text);
+    }
+    if bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b {
+        let decoder = flate2::read::GzDecoder::new(bytes);
+        let mut raw = Vec::new();
+        decoder
+            .take((MAX_PUZZ_DECOMPRESSED_BYTES + 1) as u64)
+            .read_to_end(&mut raw)
+            .map_err(|e| ParseError::InvalidSyntax {
+                line: 1,
+                message: format!("Failed to decompress gzip .puzz stream: {e}"),
+            })?;
+        if raw.len() > MAX_PUZZ_DECOMPRESSED_BYTES {
+            return Err(ParseError::LimitExceeded {
+                line: 1,
+                message: "Decompressed .puzz payload exceeds maximum allowed size".to_string(),
+            });
+        }
+        let text = decode_cp1252(&raw);
+        return parse_puz_str(&text);
+    }
     let text = decode_cp1252(bytes);
     parse_puz_str(&text)
 }
@@ -2033,21 +2101,33 @@ pub fn serialize_puz_bytes(puzzle: &Puzzle) -> Vec<u8> {
     encode_cp1252(&serialize_puz(puzzle))
 }
 
-/// Write a `Puzzle` to disk as Windows-1252 `.puz`, optionally backing up an existing file to `.~puz`.
+/// Serialize a `Puzzle` to compressed binary-stream `.puzz` bytes (`PUZZ\x01` + DEFLATE).
+pub fn serialize_puzz_bytes(puzzle: &Puzzle) -> Vec<u8> {
+    compress_puzz_bytes(&serialize_puz_bytes(puzzle))
+}
+
+/// Write a `Puzzle` to disk as Windows-1252 `.puz` (or compressed `.puzz` when the path ends in
+/// `.puzz`), optionally backing up an existing file to `.~puz` / `.~puzz`.
 pub fn write_puz_file(
     path: impl AsRef<Path>,
     puzzle: &Puzzle,
     create_backup: bool,
 ) -> io::Result<()> {
     let path = path.as_ref();
+    let compressed = is_puzz_extension(path);
     if create_backup && path.exists() {
-        let backup = path.with_extension("~puz");
+        let backup = path.with_extension(if compressed { "~puzz" } else { "~puz" });
         if backup.exists() {
             let _ = fs::remove_file(&backup);
         }
         fs::rename(path, backup)?;
     }
-    fs::write(path, serialize_puz_bytes(puzzle))
+    let data = if compressed {
+        serialize_puzz_bytes(puzzle)
+    } else {
+        serialize_puz_bytes(puzzle)
+    };
+    fs::write(path, data)
 }
 
 #[cfg(test)]
@@ -2167,6 +2247,7 @@ mod tests {
             level_counts: [0; 16],
             hole_counts: [0; 33],
             progress: 75_432,
+            progress_ppb: 0,
             elapsed_ms: 88_123,
             is_sampled: true,
             is_hill_climb: true,

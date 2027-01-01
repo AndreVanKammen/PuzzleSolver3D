@@ -1182,9 +1182,17 @@ impl GeneratorRunner {
 
                     if last_send.elapsed().as_millis() >= 80 || dirty_solutions {
                         agg_stats.elapsed_ms = base_elapsed_ms + start.elapsed().as_millis() as u64;
-                        let prog = (completed_units as f64 / total_progress_units.max(1) as f64)
-                            * 100_000.0;
+                        let frac = (completed_units as f64 / total_progress_units.max(1) as f64)
+                            .clamp(0.0, 1.0);
+                        let prog = frac * 100_000.0;
                         agg_stats.progress = prog.clamp(0.0, 99_999.0) as i32;
+                        let ppb = (frac * 100_000_000_000.0).clamp(0.0, 99_999_999_999.0) as u64;
+                        agg_stats.progress_ppb =
+                            if ppb == 0 && (agg_stats.checked > 0 || agg_stats.pruned > 0) {
+                                1
+                            } else {
+                                ppb
+                            };
                         let replace_solutions = if dirty_solutions {
                             dirty_solutions = false;
                             Some(agg_solutions.iter().map(|e| e.sol.clone()).collect())
@@ -1276,10 +1284,19 @@ impl GeneratorRunner {
 
                 if !was_cancelled {
                     agg_stats.progress = 100_000;
+                    agg_stats.progress_ppb = 100_000_000_000;
                 } else {
-                    let prog =
-                        (completed_units as f64 / total_progress_units.max(1) as f64) * 100_000.0;
+                    let frac = (completed_units as f64 / total_progress_units.max(1) as f64)
+                        .clamp(0.0, 1.0);
+                    let prog = frac * 100_000.0;
                     agg_stats.progress = prog.clamp(0.0, 99_999.0) as i32;
+                    let ppb = (frac * 100_000_000_000.0).clamp(0.0, 99_999_999_999.0) as u64;
+                    agg_stats.progress_ppb =
+                        if ppb == 0 && (agg_stats.checked > 0 || agg_stats.pruned > 0) {
+                            1
+                        } else {
+                            ppb
+                        };
                 }
                 let _ = tx.send(GeneratorUpdate {
                     stats: agg_stats,

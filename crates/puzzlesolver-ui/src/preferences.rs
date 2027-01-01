@@ -14,6 +14,7 @@ pub const MAX_PIECE_DIFF_LIMIT: usize = 256;
 pub const MAX_NOTCHABLE_LIMIT: usize = 10_000_000;
 pub const MAX_NON_NOTCHABLE_VOXELS_LIMIT: usize = 256;
 pub const MAX_VERIFY_MIN_LEVEL_LIMIT: usize = 500;
+pub const MAX_MIN_MOVE_LEVEL_LIMIT: usize = 500;
 pub const MAX_EXPLODED_LIMIT: f32 = 20.0;
 pub const MAX_SHADOW_AMOUNT: f32 = 1.35;
 pub const DEFAULT_MAX_THREADS: usize = 32;
@@ -86,11 +87,91 @@ impl Default for AppearancePreferences {
     }
 }
 
+/// How disassembly move counts are calculated and displayed in solution lists & overlays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MoveCountMode {
+    /// Standard rectilinear / BurrTools counting: each straight slide = 1 move.
+    #[default]
+    Standard,
+    /// Unit-step counting: each 1-voxel displacement = 1 move (exit slides count as 1).
+    UnitSteps,
+    /// Exclude final free exits (trailing 1-move single-piece removals).
+    ExcludeFinalExits,
+}
+
+impl MoveCountMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::UnitSteps => "unit_steps",
+            Self::ExcludeFinalExits => "exclude_final_exits",
+        }
+    }
+
+    pub fn from_str_lossy(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "standard" | "rectilinear" | "slides" => Some(Self::Standard),
+            "unit_steps" | "unit" | "voxels" => Some(Self::UnitSteps),
+            "exclude_final_exits" | "no_final_exits" | "interlocking" => {
+                Some(Self::ExcludeFinalExits)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard (1 slide = 1 move)",
+            Self::UnitSteps => "Unit steps (1 voxel = 1 move)",
+            Self::ExcludeFinalExits => "Exclude trailing free exits",
+        }
+    }
+
+    /// Compute the move count of a solution according to this counting mode.
+    pub fn count_moves(self, sol: &puzzlesolver_core::PuzzleSolution) -> usize {
+        if sol.shifts.len() <= 1 {
+            return 0;
+        }
+        match self {
+            Self::Standard => sol.shifts.len() - 1,
+            Self::UnitSteps => {
+                let mut total = 0usize;
+                for sh in sol.shifts.iter().skip(1) {
+                    if puzzlesolver_core::is_separation_shift(sh, sol.grid.max) {
+                        total += 1;
+                    } else {
+                        let d = sh.delta;
+                        let step = (d.x.abs() + d.y.abs() + d.z.abs()).max(1) as usize;
+                        total += step;
+                    }
+                }
+                total
+            }
+            Self::ExcludeFinalExits => {
+                let mut end = sol.shifts.len();
+                while end > 1 {
+                    let sh = &sol.shifts[end - 1];
+                    if sh.pieces.len() == 1
+                        && puzzlesolver_core::is_separation_shift(sh, sol.grid.max)
+                    {
+                        end -= 1;
+                    } else {
+                        break;
+                    }
+                }
+                end.saturating_sub(1)
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SolvingPreferences {
     pub keep_easiest_solutions: usize,
     pub keep_hardest_solutions: usize,
     pub max_threads: usize,
+    pub move_count_mode: MoveCountMode,
+    pub show_stage_levels: bool,
     pub default_options: SolveOptions,
 }
 
@@ -100,6 +181,8 @@ impl Default for SolvingPreferences {
             keep_easiest_solutions: DEFAULT_MAX_EASIEST_SOLUTIONS,
             keep_hardest_solutions: DEFAULT_MAX_HARDEST_SOLUTIONS,
             max_threads: DEFAULT_MAX_THREADS,
+            move_count_mode: MoveCountMode::Standard,
+            show_stage_levels: false,
             default_options: SolveOptions::default(),
         }
     }
@@ -199,7 +282,7 @@ impl GeneratingPreferences {
         opts.allow_empty = self.allow_empty;
         opts.max_empty_voxels = self.max_empty_voxels.min(MAX_EMPTY_VOXELS_LIMIT);
         opts.min_empty_voxels = self.min_empty_voxels.min(opts.max_empty_voxels);
-        opts.min_move_level = self.min_move_level.clamp(1, 10);
+        opts.min_move_level = self.min_move_level.clamp(1, MAX_MIN_MOVE_LEVEL_LIMIT);
         opts.max_saved = self.max_saved.clamp(1, MAX_GEN_SAVED_LIMIT);
         opts.max_sample_attempts = self
             .max_sample_attempts
@@ -308,7 +391,10 @@ impl AppPreferences {
             .min(self.generating.max_empty_voxels);
         self.generating.max_piece_diff =
             self.generating.max_piece_diff.min(MAX_PIECE_DIFF_LIMIT);
-        self.generating.min_move_level = self.generating.min_move_level.clamp(1, 10);
+        self.generating.min_move_level = self
+            .generating
+            .min_move_level
+            .clamp(1, MAX_MIN_MOVE_LEVEL_LIMIT);
         self.generating.max_saved = self.generating.max_saved.clamp(1, MAX_GEN_SAVED_LIMIT);
         self.generating.max_sample_attempts = self
             .generating
@@ -367,6 +453,14 @@ impl AppPreferences {
             self.solving.keep_hardest_solutions
         ));
         out.push_str(&format!("max_threads = {}\n", self.solving.max_threads));
+        out.push_str(&format!(
+            "move_count_mode = {}\n",
+            self.solving.move_count_mode.as_str()
+        ));
+        out.push_str(&format!(
+            "show_stage_levels = {}\n",
+            self.solving.show_stage_levels
+        ));
         out.push_str(&format!(
             "save_solutions = {}\n",
             self.solving.default_options.save_solutions
@@ -567,6 +661,16 @@ impl AppPreferences {
                     "max_threads" => {
                         if let Ok(n) = val.parse::<usize>() {
                             prefs.solving.max_threads = n;
+                        }
+                    }
+                    "move_count_mode" => {
+                        if let Some(m) = MoveCountMode::from_str_lossy(val) {
+                            prefs.solving.move_count_mode = m;
+                        }
+                    }
+                    "show_stage_levels" => {
+                        if let Some(b) = parse_bool(val) {
+                            prefs.solving.show_stage_levels = b;
                         }
                     }
                     "save_solutions" => {

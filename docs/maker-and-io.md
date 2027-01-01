@@ -2,7 +2,8 @@
 
 On-demand reference for BurrTools `.xmpuzzle` interoperability, woodworking cut sheets, watertight STL export, and glTF 2.0 (`.glb`) export for Blender & Unreal Engine. Keep `crates/puzzlesolver-core` zero-dependency and `crates/puzzlesolver-io` free of UI dependencies (all new exporters are pure Rust and work on both native and `wasm32`).
 
-## BurrTools Interop (`.xmpuzzle` / `.xml`)
+## BurrTools Interop (`.xmpuzzle` / `.xml`) & Compressed `.puzz`
+- `crates/puzzlesolver-io/src/puz.rs` — `.puz` (Windows-1252) and compressed binary-stream `.puzz` (`PUZZ\x01` magic + best raw DEFLATE stream; `parse_puz_bytes` transparently reads plain `.puz`, `PUZZ\x01` `.puzz`, and gzip `0x1f 0x8b`; `write_puz_file` and `FileDialogBridge::save_puz` automatically compress when the target filename ends in `.puzz`).
 - `crates/puzzlesolver-io/src/burrtools.rs` — parser/exporter, rotation bijection tables (`BT_ROT_MATRICES`, `BT_TO_PS_ROT`, `PS_TO_BT_ROT`), cage slot auto-detection (`cage_candidate_slots`, `detect_cage_slot`), full color constraint (`<colors>`, `<bitmap>`, per-voxel color indices) import/export, and `ConversionReport` / `CompatibilityNote` for omitted features.
 - `crates/puzzlesolver-ui/src/burrtools_dialog.rs` — import/export dialogs displaying compatibility notes.
 

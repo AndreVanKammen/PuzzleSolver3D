@@ -506,6 +506,7 @@ pub struct PuzzleSolverApp {
     right_panel_tab: RightPanelTab,
     gen_folders: Vec<GenerationFolder>,
     active_gen_folder: usize,
+    selected_gen_tree_loc: Option<(usize, bool)>,
     prefs: AppPreferences,
     prefs_draft: AppPreferences,
     prefs_tab: PrefsTab,
@@ -679,6 +680,7 @@ impl PuzzleSolverApp {
             right_panel_tab: RightPanelTab::View,
             gen_folders: Vec::new(),
             active_gen_folder: 0,
+            selected_gen_tree_loc: None,
             prefs_draft: prefs.clone(),
             prefs,
             prefs_tab: PrefsTab::Appearance,
@@ -2331,30 +2333,24 @@ impl PuzzleSolverApp {
         if sol_count > 0 && self.selected_solution >= sol_count {
             self.selected_solution = sol_count - 1;
         }
-        let cur_max_step = self.puzzle.solutions[self.selected_solution]
-            .positions
-            .len()
-            .saturating_sub(1);
         if sol_count > 1 {
             if !self.has_open_modal_dialog() && !ui.ctx().egui_wants_keyboard_input() {
                 let cur = self.selected_solution;
                 let last = sol_count - 1;
                 let nav_delta: Option<isize> = ui.ctx().input(|i| {
-                    if i.key_pressed(egui::Key::ArrowRight)
-                        || (cur_max_step == 0 && i.key_pressed(egui::Key::ArrowDown))
-                    {
+                    if i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::ArrowRight) {
                         Some(1)
-                    } else if i.key_pressed(egui::Key::ArrowLeft)
-                        || (cur_max_step == 0 && i.key_pressed(egui::Key::ArrowUp))
+                    } else if i.key_pressed(egui::Key::ArrowUp)
+                        || i.key_pressed(egui::Key::ArrowLeft)
                     {
                         Some(-1)
-                    } else if cur_max_step == 0 && i.key_pressed(egui::Key::PageDown) {
+                    } else if i.key_pressed(egui::Key::PageDown) {
                         Some(10)
-                    } else if cur_max_step == 0 && i.key_pressed(egui::Key::PageUp) {
+                    } else if i.key_pressed(egui::Key::PageUp) {
                         Some(-10)
-                    } else if cur_max_step == 0 && i.key_pressed(egui::Key::Home) {
+                    } else if i.key_pressed(egui::Key::Home) {
                         Some(isize::MIN)
-                    } else if cur_max_step == 0 && i.key_pressed(egui::Key::End) {
+                    } else if i.key_pressed(egui::Key::End) {
                         Some(isize::MAX)
                     } else {
                         None
@@ -8844,7 +8840,7 @@ impl PuzzleSolverApp {
                 }
             }
 
-            let mut select_sol: Option<PuzzleSolution> = None;
+            let mut select_sol: Option<(PuzzleSolution, usize, bool)> = None;
             let mut play_sol: Option<PuzzleSolution> = None;
             let mut load_sol: Option<PuzzleSolution> = None;
             let btn_h = if is_mobile { 32.0 } else { 22.0 };
@@ -8857,10 +8853,16 @@ impl PuzzleSolverApp {
                 .generated_solutions
                 .get(self.selected_generated)
                 .map(|s| s.grid.data.clone());
+            let sort_moves_first = self.gen_options.sort_by == GeneratorSortBy::HighestTotalMoves;
+            let active_tree_loc = self
+                .selected_gen_tree_loc
+                .unwrap_or((self.active_gen_folder, sort_moves_first));
 
             let render_sol_list = |ui: &mut egui::Ui,
+                                   folder_idx: usize,
+                                   is_moves_bucket: bool,
                                    sols: &[PuzzleSolution],
-                                   select_sol: &mut Option<PuzzleSolution>,
+                                   select_sol: &mut Option<(PuzzleSolution, usize, bool)>,
                                    play_sol: &mut Option<PuzzleSolution>,
                                    load_sol: &mut Option<PuzzleSolution>| {
                 let row_avail = ui.available_width();
@@ -8898,9 +8900,10 @@ impl PuzzleSolverApp {
                         let label_w = (row_avail - btn_w * 2.0 - gap * 2.0 - 8.0).max(60.0);
                         let (rrect, rresp) =
                             ui.allocate_exact_size(Vec2::new(label_w, row_h), Sense::click());
-                        let selected = selected_grid_data
-                            .as_ref()
-                            .is_some_and(|d| *d == sol.grid.data);
+                        let selected = active_tree_loc == (folder_idx, is_moves_bucket)
+                            && selected_grid_data
+                                .as_ref()
+                                .is_some_and(|d| *d == sol.grid.data);
                         let p = ui.painter();
                         if selected {
                             p.rect_filled(rrect, 4.0, pal.accent_bg);
@@ -8949,7 +8952,7 @@ impl PuzzleSolverApp {
                             rresp.scroll_to_me(Some(egui::Align::Center));
                         }
                         if rresp.clicked() {
-                            *select_sol = Some(sol.clone());
+                            *select_sol = Some((sol.clone(), folder_idx, is_moves_bucket));
                         }
                         if ui
                             .add_sized([btn_w, btn_h], egui::Button::new("Play").truncate())
@@ -8971,7 +8974,6 @@ impl PuzzleSolverApp {
 
             let folders_snapshot = self.gen_folders.clone();
             let active_folder_idx = self.active_gen_folder;
-            let sort_moves_first = self.gen_options.sort_by == GeneratorSortBy::HighestTotalMoves;
             for (f_idx, folder) in folders_snapshot.iter().enumerate() {
                 let folder_title = format!("{} ({})", folder.label, folder.by_level.len());
                 egui::CollapsingHeader::new(RichText::new(folder_title).strong())
@@ -8987,6 +8989,8 @@ impl PuzzleSolverApp {
                         .show(ui, |ui| {
                             render_sol_list(
                                 ui,
+                                f_idx,
+                                false,
                                 &folder.by_level,
                                 &mut select_sol,
                                 &mut play_sol,
@@ -9002,6 +9006,8 @@ impl PuzzleSolverApp {
                         .show(ui, |ui| {
                             render_sol_list(
                                 ui,
+                                f_idx,
+                                true,
                                 &folder.by_moves,
                                 &mut select_sol,
                                 &mut play_sol,
@@ -9011,7 +9017,8 @@ impl PuzzleSolverApp {
                     });
             }
 
-            if let Some(sol) = select_sol {
+            if let Some((sol, f_idx, is_moves)) = select_sol {
+                self.selected_gen_tree_loc = Some((f_idx, is_moves));
                 if let Some(pos) = self
                     .puzzle
                     .generated_solutions
@@ -9069,6 +9076,7 @@ impl PuzzleSolverApp {
         self.puzzle.generated_solutions.clear();
         self.gen_folders.clear();
         self.active_gen_folder = 0;
+        self.selected_gen_tree_loc = None;
         self.puzzle.generator_state = None;
         self.puzzle.generator_stats = None;
         self.gen_stats = GeneratorStats::default();

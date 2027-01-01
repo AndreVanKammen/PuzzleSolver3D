@@ -954,6 +954,8 @@ pub fn checkpoint_fingerprint(puzzle: &Puzzle, options: &GeneratorOptions) -> u6
     mix(&(options.max_empty_voxels as u64).to_le_bytes());
     mix(&(options.min_piece_voxels as u64).to_le_bytes());
     mix(&options.seed.to_le_bytes());
+    // Bump format salt for generalized multi-piece first-move +X forcing in VoxelExhaustive.
+    mix(&[2u8]);
     h
 }
 
@@ -1453,11 +1455,16 @@ const DIRS_6: [(i16, i16, i16); 6] = [
 const MAX_VOX_SLOTS: usize = 16;
 const MAX_VOX_BITS: usize = 64;
 
+/// Prefix tag stored in `ExactCoverWorkItem.prefix` to identify the moving-subset size `k`
+/// when `VoxelExhaustive` splits 4–5 piece symmetric frames across `k = 1..=(slot_count / 2)`.
+const MOVE_K_PREFIX_TAG: u8 = 255;
+
 /// Shared read-only L1-cache-resident lookup tables for the zero-RAM voxel-by-voxel exhaustive
 /// bitboard engine (`ov_count <= 64`, `slot_count <= 16`).
 #[derive(Clone)]
 struct VoxelExhaustiveTables {
     ov_count: usize,
+    all_ov_mask: u64,
     slot_count: usize,
     slot_mask: [u64; MAX_VOX_SLOTS],
     fixed_cnt: [u16; MAX_VOX_SLOTS],
@@ -1471,6 +1478,8 @@ struct VoxelExhaustiveTables {
     fixed_comp_adj: [Vec<u64>; MAX_VOX_SLOTS],
     coords: [(u8, u8, u8); MAX_VOX_BITS],
     slice_masks: [[u64; crate::MAX_DIM]; 3],
+    below_slice_mask: [[u64; crate::MAX_DIM]; 3],
+    above_slice_mask: [[u64; crate::MAX_DIM]; 3],
     fixed_coord_masks: [[u32; 3]; MAX_VOX_SLOTS],
     bounds_min: [u8; 3],
     bounds_max: [u8; 3],
@@ -1482,15 +1491,19 @@ struct VoxelExhaustiveTables {
     /// `ident_prev[s] = (s - 1) as u8`, else `255`.
     ident_prev: [u8; MAX_VOX_SLOTS],
     all_slots_identical: bool,
-    /// Proper 3D rotations `rot ∈ 0..24` that map `ov_offsets` onto itself and preserve `required_mask`
-    /// and `cage` (used for zero-RAM canonical-min dedup when `all_slots_identical`).
+    /// Proper 3D rotations `rot ∈ 0..24` (plus mirrors when `collapse_mirrors`) that map `ov_offsets`
+    /// onto itself and preserve `required_mask` and `cage`.
     rot_bit_perms: Vec<[u8; MAX_VOX_BITS]>,
-    /// Exact first-move `+X` forcing for 2- and 3-piece puzzles on 6-direction-symmetric frames
-    /// with identical placement volumes (and no cage): forbids `(P0 at x, other at x+1)` at depth 1+.
-    force_p0_move_px: bool,
+    /// Exact first-move `+X` forcing on 6-direction-symmetric frames with identical placement volumes
+    /// (and no cage): `0` = disabled; `1` = 2–3 pieces (`S={0}`); `2` = 4–5 pieces (`S={0}` or `S={0,1}`).
+    force_move_px_max_k: u8,
     choices: [[u8; MAX_VOX_SLOTS + 1]; MAX_VOX_BITS],
     choice_len: [u8; MAX_VOX_BITS],
     rem_after: [u64; MAX_VOX_BITS],
+    /// True iff `rem_after[d]` is non-empty and forms a single 6-connected component.
+    rem_after_connected: [bool; MAX_VOX_BITS],
+    /// Bitmask of voxels `0..=d` that have at least one 6-neighbor in `rem_after[d]`.
+    rem_after_nbr: [u64; MAX_VOX_BITS],
     /// Optional per-slot notchable slice bitmasks `(slice_mask, valid_option_masks)` when `notchable_only`.
     notchable_slot_slices: Option<Vec<Vec<(u64, Vec<u64>)>>>,
     check_lock: bool,
@@ -1501,6 +1514,7 @@ struct VoxelExhaustiveFrame {
     depth: u8,
     next_ci: u8,
     end_ci: u8,
+    move_k: u8,
     placed: [u64; MAX_VOX_SLOTS],
     placed_cnt: [u16; MAX_VOX_SLOTS],
     empty_cnt: u8,
@@ -1835,25 +1849,52 @@ impl VoxelExhaustiveTables {
             }
         }
 
-        // Exact first-move `+X` forcing: for 2- and 3-piece puzzles, every disassemblable puzzle
-        // has a single piece able to move 1 step along some direction `d ∈ 0..6`. When all 6
-        // directions can be rotated to `+X` and all slots are identical (no cage), fixing Piece 0
-        // to be unblocked in `+X` is 100% exact and prunes blocked `+X` contacts at depth 1+.
-        let force_p0_move_px = disassemble_only
+        // Exact first-move `+X` forcing: for 2..=5-piece puzzles on 6-direction-symmetric frames
+        // with identical slots (and no cage), every disassemblable puzzle has a moving subset `S`
+        // of size `1 <= |S| <= slot_count / 2` able to shift 1 step along some direction `d ∈ 0..6`.
+        // Rotating `d -> +X` and relabeling `S` to `0..k` prunes blocked `+X` contacts from depth 1!
+        let force_move_px_max_k = if disassemble_only
             && cage.is_none()
             && deduplicate
             && all_slots_identical
             && min_piece_voxels >= 1
-            && (slot_count == 2 || slot_count == 3)
-            && dirs_mapped_to_px == 0x3F;
-        if force_p0_move_px {
-            // Piece 0 is now distinguished as the `+X`-moving piece; only slots >= 1 remain interchangeable.
+            && (2..=5).contains(&slot_count)
+            && dirs_mapped_to_px == 0x3F
+        {
+            (slot_count / 2) as u8
+        } else {
+            0u8
+        };
+        if force_move_px_max_k == 1 {
+            // Piece 0 is distinguished as the `+X`-moving piece; only slots >= 1 remain interchangeable.
             ident_prev[1] = 255;
         }
+
+        let mut below_slice_mask = [[0u64; crate::MAX_DIM]; 3];
+        let mut above_slice_mask = [[0u64; crate::MAX_DIM]; 3];
+        for ax in 0..3 {
+            let mut acc = 0u64;
+            for c in 0..crate::MAX_DIM {
+                below_slice_mask[ax][c] = acc;
+                acc |= slice_masks[ax][c];
+            }
+            let mut acc_hi = 0u64;
+            for c in (0..crate::MAX_DIM).rev() {
+                above_slice_mask[ax][c] = acc_hi;
+                acc_hi |= slice_masks[ax][c];
+            }
+        }
+
+        let all_ov_mask = if ov_count >= 64 {
+            u64::MAX
+        } else {
+            (1u64 << ov_count) - 1
+        };
 
         let mut choices = [[0u8; MAX_VOX_SLOTS + 1]; MAX_VOX_BITS];
         let mut choice_len = [0u8; MAX_VOX_BITS];
         let mut rem_after = [0u64; MAX_VOX_BITS];
+        let mut rem_after_nbr = [0u64; MAX_VOX_BITS];
         for b in 0..ov_count {
             let bit = 1u64 << b;
             let mut len = 0usize;
@@ -1869,10 +1910,34 @@ impl VoxelExhaustiveTables {
             }
             choice_len[b] = len as u8;
             let mut r = 0u64;
+            let mut r_nbr = 0u64;
             for b2 in (b + 1)..ov_count {
                 r |= 1u64 << b2;
+                r_nbr |= nbr_mask[b2];
             }
             rem_after[b] = r;
+            rem_after_nbr[b] = r_nbr & !r;
+        }
+
+        let mut rem_after_connected = [false; MAX_VOX_BITS];
+        for b in 0..ov_count {
+            let r = rem_after[b];
+            if r != 0 {
+                let mut f = 1u64 << r.trailing_zeros();
+                let mut frontier = f;
+                while frontier != 0 {
+                    let mut next = 0u64;
+                    let mut fr = frontier;
+                    while fr != 0 {
+                        let u = fr.trailing_zeros() as usize;
+                        fr &= fr - 1;
+                        next |= nbr_mask[u];
+                    }
+                    frontier = (next & r) & !f;
+                    f |= frontier;
+                }
+                rem_after_connected[b] = f == r;
+            }
         }
 
         let notchable_slot_slices = if !precomputed_slices.is_empty() {
@@ -1908,6 +1973,7 @@ impl VoxelExhaustiveTables {
 
         Self {
             ov_count,
+            all_ov_mask,
             slot_count,
             slot_mask,
             fixed_cnt,
@@ -1921,6 +1987,8 @@ impl VoxelExhaustiveTables {
             fixed_comp_adj,
             coords,
             slice_masks,
+            below_slice_mask,
+            above_slice_mask,
             fixed_coord_masks,
             bounds_min: [
                 puzzle_bounds.min_x.max(0) as u8,
@@ -1937,13 +2005,62 @@ impl VoxelExhaustiveTables {
             ident_prev,
             all_slots_identical,
             rot_bit_perms,
-            force_p0_move_px,
+            force_move_px_max_k,
             choices,
             choice_len,
             rem_after,
+            rem_after_connected,
+            rem_after_nbr,
             notchable_slot_slices,
-            check_lock: disassemble_only && cage.is_none() && slot_count >= 2 && !force_p0_move_px,
+            check_lock: disassemble_only
+                && cage.is_none()
+                && slot_count >= 2
+                && force_move_px_max_k == 0,
         }
+    }
+
+    /// Returns `true` iff `p_mask` can slide 1 step in ANY of the 6 cardinal directions
+    /// without colliding with `others_mask`.
+    #[inline(always)]
+    fn is_unblocked_any_dir(&self, p_mask: u64, others_mask: u64) -> bool {
+        if let Some((sx, sy, sz, m_px, m_nx, m_py, m_ny, m_pz, m_nz)) = self.uniform_grid {
+            if sx == 0 || (((p_mask & m_px) << sx) & others_mask) == 0 {
+                return true;
+            }
+            if sx == 0 || (((p_mask & m_nx) >> sx) & others_mask) == 0 {
+                return true;
+            }
+            if sy == 0 || (((p_mask & m_py) << sy) & others_mask) == 0 {
+                return true;
+            }
+            if sy == 0 || (((p_mask & m_ny) >> sy) & others_mask) == 0 {
+                return true;
+            }
+            if sz == 0 || (((p_mask & m_pz) << sz) & others_mask) == 0 {
+                return true;
+            }
+            if sz == 0 || (((p_mask & m_nz) >> sz) & others_mask) == 0 {
+                return true;
+            }
+            return false;
+        }
+        for d in 0..6 {
+            let mut m = p_mask;
+            let mut blocked = false;
+            while m != 0 {
+                let b = m.trailing_zeros() as usize;
+                m &= m - 1;
+                let nb = self.nbr_dir[b][d];
+                if nb < 64 && ((others_mask >> nb) & 1) != 0 {
+                    blocked = true;
+                    break;
+                }
+            }
+            if !blocked {
+                return true;
+            }
+        }
+        false
     }
 
     /// Returns `true` iff `p0_mask` has no voxel immediately to the `-X` of any voxel in `others_mask`
@@ -2044,63 +2161,75 @@ impl VoxelExhaustiveTables {
         let Some((sx, sy, sz, m_px, m_nx, m_py, m_ny, m_pz, m_nz)) = self.uniform_grid else {
             return true;
         };
-        // Check each of the 6 build-plate orientations:
-        // d=0 (-X build plate, support is -X -> shifted +X from possible)
-        if sx > 0 {
-            let unsup = placed & !((possible & m_px) << sx);
+        // Check +Z first (in X-fastest Z-slowest DFS order, +Z support lies in rem_after for most
+        // depths so this exits in 3 instructions whenever feasible).
+        if sz > 0 {
+            let unsup = placed & !((possible & m_nz) >> sz);
             if unsup == 0 {
                 return true;
             }
-            let c0 = self.coords[unsup.trailing_zeros() as usize].0 as usize;
-            if (unsup & self.slice_masks[0][c0]) == unsup {
+            let c0 = self.coords[unsup.trailing_zeros() as usize].2 as usize;
+            if (unsup & self.slice_masks[2][c0]) == unsup
+                && (placed & self.above_slice_mask[2][c0]) == 0
+            {
                 return true;
             }
-            let unsup = placed & !((possible & m_nx) >> sx);
+            let unsup = placed & !((possible & m_pz) << sz);
             if unsup == 0 {
                 return true;
             }
-            let c0 = self.coords[unsup.trailing_zeros() as usize].0 as usize;
-            if (unsup & self.slice_masks[0][c0]) == unsup {
+            let c0 = self.coords[unsup.trailing_zeros() as usize].2 as usize;
+            if (unsup & self.slice_masks[2][c0]) == unsup
+                && (placed & self.below_slice_mask[2][c0]) == 0
+            {
                 return true;
             }
         } else {
             return true;
         }
         if sy > 0 {
-            let unsup = placed & !((possible & m_py) << sy);
-            if unsup == 0 {
-                return true;
-            }
-            let c0 = self.coords[unsup.trailing_zeros() as usize].1 as usize;
-            if (unsup & self.slice_masks[1][c0]) == unsup {
-                return true;
-            }
             let unsup = placed & !((possible & m_ny) >> sy);
             if unsup == 0 {
                 return true;
             }
             let c0 = self.coords[unsup.trailing_zeros() as usize].1 as usize;
-            if (unsup & self.slice_masks[1][c0]) == unsup {
+            if (unsup & self.slice_masks[1][c0]) == unsup
+                && (placed & self.above_slice_mask[1][c0]) == 0
+            {
+                return true;
+            }
+            let unsup = placed & !((possible & m_py) << sy);
+            if unsup == 0 {
+                return true;
+            }
+            let c0 = self.coords[unsup.trailing_zeros() as usize].1 as usize;
+            if (unsup & self.slice_masks[1][c0]) == unsup
+                && (placed & self.below_slice_mask[1][c0]) == 0
+            {
                 return true;
             }
         } else {
             return true;
         }
-        if sz > 0 {
-            let unsup = placed & !((possible & m_pz) << sz);
+        if sx > 0 {
+            let unsup = placed & !((possible & m_nx) >> sx);
             if unsup == 0 {
                 return true;
             }
-            let c0 = self.coords[unsup.trailing_zeros() as usize].2 as usize;
-            if (unsup & self.slice_masks[2][c0]) == unsup {
+            let c0 = self.coords[unsup.trailing_zeros() as usize].0 as usize;
+            if (unsup & self.slice_masks[0][c0]) == unsup
+                && (placed & self.above_slice_mask[0][c0]) == 0
+            {
                 return true;
             }
-            let unsup = placed & !((possible & m_nz) >> sz);
+            let unsup = placed & !((possible & m_px) << sx);
             if unsup == 0 {
                 return true;
             }
-            let c0 = self.coords[unsup.trailing_zeros() as usize].2 as usize;
-            if (unsup & self.slice_masks[2][c0]) == unsup {
+            let c0 = self.coords[unsup.trailing_zeros() as usize].0 as usize;
+            if (unsup & self.slice_masks[0][c0]) == unsup
+                && (placed & self.below_slice_mask[0][c0]) == 0
+            {
                 return true;
             }
         } else {
@@ -2132,18 +2261,25 @@ impl VoxelExhaustiveTables {
 
 impl VoxelExhaustiveState {
     fn new(tables: Arc<VoxelExhaustiveTables>, total_grid_voxels: usize) -> Self {
-        let root = VoxelExhaustiveFrame {
-            depth: 0,
-            next_ci: 0,
-            end_ci: tables.choice_len[0],
-            placed: [0u64; MAX_VOX_SLOTS],
-            placed_cnt: [0u16; MAX_VOX_SLOTS],
-            empty_cnt: 0,
-            two_blocked: tables.fixed_two_blocked,
-            lock_adj: tables.fixed_lock_adj,
+        let mut stack = Vec::with_capacity(tables.ov_count + 2);
+        let mk_range = if tables.force_move_px_max_k >= 2 {
+            1..=tables.force_move_px_max_k
+        } else {
+            tables.force_move_px_max_k..=tables.force_move_px_max_k
         };
-        let mut stack = Vec::with_capacity(tables.ov_count + 1);
-        stack.push(root);
+        for mk in mk_range.rev() {
+            stack.push(VoxelExhaustiveFrame {
+                depth: 0,
+                next_ci: 0,
+                end_ci: tables.choice_len[0],
+                move_k: mk,
+                placed: [0u64; MAX_VOX_SLOTS],
+                placed_cnt: [0u16; MAX_VOX_SLOTS],
+                empty_cnt: 0,
+                two_blocked: tables.fixed_two_blocked,
+                lock_adj: tables.fixed_lock_adj,
+            });
+        }
         Self {
             tables,
             stack,
@@ -2168,12 +2304,20 @@ impl VoxelExhaustiveState {
         let mid = f.next_ci + rem / 2;
         let old_end = f.end_ci;
         let depth = f.depth;
+        let move_k = f.move_k;
         f.end_ci = mid;
 
         let mut prefix = self.base_prefix.clone();
+        if self.tables.force_move_px_max_k >= 2
+            && prefix.first().is_none_or(|&(tag, _)| tag != MOVE_K_PREFIX_TAG)
+        {
+            prefix.insert(0, (MOVE_K_PREFIX_TAG, move_k as usize));
+        }
         for anc in &self.stack[..split_idx] {
-            let chosen_ci = anc.next_ci.saturating_sub(1) as usize;
-            prefix.push((anc.depth, chosen_ci));
+            if anc.move_k == move_k {
+                let chosen_ci = anc.next_ci.saturating_sub(1) as usize;
+                prefix.push((anc.depth, chosen_ci));
+            }
         }
 
         let stolen_w = if cur_weight > 1 {
@@ -2198,9 +2342,16 @@ impl VoxelExhaustiveState {
         for (idx, f) in self.stack.iter().enumerate() {
             if f.next_ci < f.end_ci {
                 let mut prefix = self.base_prefix.clone();
+                if self.tables.force_move_px_max_k >= 2
+                    && prefix.first().is_none_or(|&(tag, _)| tag != MOVE_K_PREFIX_TAG)
+                {
+                    prefix.insert(0, (MOVE_K_PREFIX_TAG, f.move_k as usize));
+                }
                 for anc in &self.stack[..idx] {
-                    let chosen_ci = anc.next_ci.saturating_sub(1) as usize;
-                    prefix.push((anc.depth, chosen_ci));
+                    if anc.move_k == f.move_k {
+                        let chosen_ci = anc.next_ci.saturating_sub(1) as usize;
+                        prefix.push((anc.depth, chosen_ci));
+                    }
                 }
                 out.push(ExactCoverWorkItem {
                     prefix,
@@ -7953,33 +8104,70 @@ impl IncrementalGenerator {
         let slot_count = if TWO_SLOTS { 2 } else { tables.slot_count };
         let bit = 1u64 << depth;
         let rem_after = tables.rem_after[depth];
+        let move_k = frame.move_k as usize;
 
-        // 1. Piece-index symmetry breaking for identical placement slots (when deduplicate is on).
+        // 1. Piece-index symmetry breaking, sealed-piece early reject, and exact first-move `+X` forcing.
         if choice < slot_count {
-            let prev = tables.ident_prev[choice];
-            if prev != 255 && frame.placed[choice] == 0 && frame.placed[prev as usize] == 0 {
-                return None;
-            }
-            // Exact first-move `+X` forcing (for 2- and 3-piece 6-direction-symmetric cubes):
-            // Piece 0 must never have another piece immediately at `+X`.
-            if tables.force_p0_move_px {
-                if choice == 0 {
+            if move_k > 0 {
+                // Moving subset `0..move_k` and stationary subset `move_k..slot_count` are each
+                // internally interchangeable.
+                if choice < move_k {
+                    if choice > 0
+                        && frame.placed[choice] == 0
+                        && frame.placed[choice - 1] == 0
+                    {
+                        return None;
+                    }
                     let nb_px = tables.nbr_dir[depth][0];
                     if nb_px < 64 {
-                        let mut other_hit = ((frame.placed[1] >> nb_px) & 1) != 0;
-                        if !TWO_SLOTS && slot_count > 2 {
-                            other_hit |= ((frame.placed[2] >> nb_px) & 1) != 0;
+                        let mut other_hit = false;
+                        for s in move_k..slot_count {
+                            if ((frame.placed[s] >> nb_px) & 1) != 0 {
+                                other_hit = true;
+                                break;
+                            }
                         }
                         if other_hit {
                             return None;
                         }
                     }
                 } else {
-                    let nb_nx = tables.nbr_dir[depth][1];
-                    if nb_nx < 64 && ((frame.placed[0] >> nb_nx) & 1) != 0 {
+                    if choice > move_k
+                        && frame.placed[choice] == 0
+                        && frame.placed[choice - 1] == 0
+                    {
                         return None;
                     }
+                    let nb_nx = tables.nbr_dir[depth][1];
+                    if nb_nx < 64 {
+                        let mut s_hit = ((frame.placed[0] >> nb_nx) & 1) != 0;
+                        if !TWO_SLOTS && move_k > 1 {
+                            for s in 1..move_k {
+                                s_hit |= ((frame.placed[s] >> nb_nx) & 1) != 0;
+                            }
+                        }
+                        if s_hit {
+                            return None;
+                        }
+                    }
                 }
+            } else {
+                let prev = tables.ident_prev[choice];
+                if prev != 255 && frame.placed[choice] == 0 && frame.placed[prev as usize] == 0 {
+                    return None;
+                }
+            }
+
+            // Sealed-piece O(1) early reject: if `choice` already has placed voxels (and no fixed
+            // voxels) with zero 6-neighbors in `{depth..ov_count}`, adding `depth` can NEVER connect
+            // to `frame.placed[choice]`.
+            if opts.require_connected
+                && depth > 0
+                && frame.placed[choice] != 0
+                && tables.fixed_comp_adj[choice].is_empty()
+                && (frame.placed[choice] & tables.rem_after_nbr[depth - 1]) == 0
+            {
+                return None;
             }
         }
 
@@ -8088,45 +8276,110 @@ impl IncrementalGenerator {
         let check_bal = opts.balanced_pieces && slot_count > 1;
         let check_conn = opts.require_connected;
         let check_fills = opts.piece_fills_dimension;
+        let is_leaf = depth + 1 == tables.ov_count;
+        let rem_voxels = tables.ov_count - (depth + 1);
+        let rem_filled_max = if ALLOW_EMPTY {
+            rem_voxels.saturating_sub(min_empty.saturating_sub(new_empty as usize))
+        } else {
+            rem_voxels
+        };
+        let rem_filled_min = if ALLOW_EMPTY {
+            rem_voxels.saturating_sub(max_empty - new_empty as usize)
+        } else {
+            rem_voxels
+        };
+        let rem_conn = tables.rem_after_connected[depth];
+        let rem_nbr = tables.rem_after_nbr[depth];
+        let bit_nbr = tables.nbr_mask[depth];
+
         let mut hi_min = 0usize;
         let mut lo_max = usize::MAX;
+        let mut cur_szs = [0usize; MAX_VOX_SLOTS];
+        let mut max_szs = [0usize; MAX_VOX_SLOTS];
+        let mut min_needed_sum = 0usize;
 
         for s in 0..slot_count {
-            let avail_s = tables.slot_mask[s] & rem_after;
+            let p_s = placed[s];
+            let no_fixed = tables.fixed_comp_adj[s].is_empty();
+            // A piece with placed voxels and no fixed voxels that touches zero remaining voxels
+            // is completely sealed: it cannot legally gain any more voxels when `require_connected`.
+            let sealed = check_conn && !is_leaf && no_fixed && p_s != 0 && (p_s & rem_nbr) == 0;
+            let avail_s = if sealed {
+                0u64
+            } else {
+                tables.slot_mask[s] & rem_after
+            };
             let cur_sz = tables.fixed_cnt[s] as usize + placed_cnt[s] as usize;
             let max_sz = cur_sz + avail_s.count_ones() as usize;
             if max_sz < min_pv {
                 return None;
             }
+            cur_szs[s] = cur_sz;
+            max_szs[s] = max_sz;
+            min_needed_sum += min_pv.saturating_sub(cur_sz);
             if check_bal {
                 hi_min = hi_min.max(cur_sz);
                 lo_max = lo_max.min(max_sz);
             }
             let lost_voxel = s != choice && (tables.slot_mask[s] & bit) != 0;
-            if check_conn && (lost_voxel || depth + 1 == tables.ov_count) {
-                let possible = placed[s] | avail_s;
-                if !tables.slot_connectivity_feasible(s, placed[s], possible) {
+            let touches_bit = (bit_nbr & p_s) != 0;
+            if check_conn && (lost_voxel || is_leaf) {
+                if is_leaf {
+                    if !tables.slot_connectivity_feasible(s, p_s, p_s) {
+                        return None;
+                    }
+                } else if rem_conn && no_fixed && tables.slot_mask[s] == tables.all_ov_mask {
+                    if p_s.count_ones() > 1 && touches_bit {
+                        let touch = p_s & rem_nbr;
+                        if touch != p_s {
+                            let seed = if touch != 0 {
+                                touch
+                            } else {
+                                1u64 << p_s.trailing_zeros()
+                            };
+                            if tables.flood_fill(seed, p_s) != p_s {
+                                return None;
+                            }
+                        }
+                    }
+                } else {
+                    let possible = p_s | avail_s;
+                    if !tables.slot_connectivity_feasible(s, p_s, possible) {
+                        return None;
+                    }
+                }
+            }
+            if CHECK_NO_OVERHANG && p_s != 0 && (s == choice || (lost_voxel && touches_bit)) {
+                let possible = p_s | avail_s;
+                if !tables.slot_no_overhang_feasible(s, p_s, possible) {
                     return None;
                 }
             }
-            if CHECK_NO_OVERHANG
-                && (s == choice || lost_voxel)
-                && placed[s] != 0
-            {
-                let possible = placed[s] | avail_s;
-                if !tables.slot_no_overhang_feasible(s, placed[s], possible) {
-                    return None;
-                }
-            }
-            if check_fills && lost_voxel {
-                let possible = placed[s] | avail_s;
+            if check_fills && (lost_voxel || (sealed && touches_bit)) {
+                let possible = p_s | avail_s;
                 if tables.slot_dim_mask(s, possible) == 0 {
                     return None;
                 }
             }
         }
-        if check_bal && hi_min > lo_max.saturating_add(opts.max_piece_diff) {
+        if min_needed_sum > rem_filled_max {
             return None;
+        }
+        if check_bal {
+            if hi_min > lo_max.saturating_add(opts.max_piece_diff) {
+                return None;
+            }
+            let target_lo = hi_min.saturating_sub(opts.max_piece_diff).max(min_pv);
+            let target_hi = lo_max.saturating_add(opts.max_piece_diff);
+            let mut bal_needed = 0usize;
+            let mut max_addable = 0usize;
+            for s in 0..slot_count {
+                bal_needed += target_lo.saturating_sub(cur_szs[s]);
+                max_addable += max_szs[s].min(target_hi) - cur_szs[s];
+            }
+            if bal_needed > rem_filled_max || max_addable < rem_filled_min {
+                return None;
+            }
         }
 
         let next_depth = depth + 1;
@@ -8139,6 +8392,7 @@ impl IncrementalGenerator {
             depth: next_depth as u8,
             next_ci: 0,
             end_ci,
+            move_k: frame.move_k,
             placed,
             placed_cnt,
             empty_cnt: new_empty,
@@ -8221,21 +8475,45 @@ impl IncrementalGenerator {
         if tables.ov_count == 0 {
             return Vec::new();
         }
-        let root = VoxelExhaustiveFrame {
-            depth: 0,
-            next_ci: 0,
-            end_ci: tables.choice_len[0],
-            placed: [0u64; MAX_VOX_SLOTS],
-            placed_cnt: [0u16; MAX_VOX_SLOTS],
-            empty_cnt: 0,
-            two_blocked: tables.fixed_two_blocked,
-            lock_adj: tables.fixed_lock_adj,
-        };
         // Expand breadth-first from depth 0 until we have 512..=4096 surviving frontier prefixes.
         const TARGET_MIN_SHARDS: usize = 512;
         const TARGET_MAX_SHARDS: usize = 4_096;
 
-        let mut frontier: Vec<(Vec<(u8, usize)>, VoxelExhaustiveFrame)> = vec![(Vec::new(), root)];
+        let mut frontier: Vec<(Vec<(u8, usize)>, VoxelExhaustiveFrame)> = if tables.force_move_px_max_k >= 2 {
+            (1..=tables.force_move_px_max_k)
+                .map(|mk| {
+                    (
+                        vec![(MOVE_K_PREFIX_TAG, mk as usize)],
+                        VoxelExhaustiveFrame {
+                            depth: 0,
+                            next_ci: 0,
+                            end_ci: tables.choice_len[0],
+                            move_k: mk,
+                            placed: [0u64; MAX_VOX_SLOTS],
+                            placed_cnt: [0u16; MAX_VOX_SLOTS],
+                            empty_cnt: 0,
+                            two_blocked: tables.fixed_two_blocked,
+                            lock_adj: tables.fixed_lock_adj,
+                        },
+                    )
+                })
+                .collect()
+        } else {
+            vec![(
+                Vec::new(),
+                VoxelExhaustiveFrame {
+                    depth: 0,
+                    next_ci: 0,
+                    end_ci: tables.choice_len[0],
+                    move_k: tables.force_move_px_max_k,
+                    placed: [0u64; MAX_VOX_SLOTS],
+                    placed_cnt: [0u16; MAX_VOX_SLOTS],
+                    empty_cnt: 0,
+                    two_blocked: tables.fixed_two_blocked,
+                    lock_adj: tables.fixed_lock_adj,
+                },
+            )]
+        };
         while !frontier.is_empty()
             && frontier.len() < TARGET_MIN_SHARDS
             && (frontier[0].1.depth as usize) + 1 < tables.ov_count
@@ -8312,17 +8590,32 @@ impl IncrementalGenerator {
         vex.stack.clear();
         vex.base_prefix.clear();
 
+        let (move_k, prefix_slice) = if let Some(&(MOVE_K_PREFIX_TAG, mk)) = item.prefix.first() {
+            if mk == 0 || mk > tables.force_move_px_max_k as usize {
+                self.finished = true;
+                return false;
+            }
+            (mk as u8, &item.prefix[1..])
+        } else {
+            if tables.force_move_px_max_k >= 2 {
+                self.finished = true;
+                return false;
+            }
+            (tables.force_move_px_max_k, &item.prefix[..])
+        };
+
         let mut frame = VoxelExhaustiveFrame {
             depth: 0,
             next_ci: 0,
             end_ci: tables.choice_len[0],
+            move_k,
             placed: [0u64; MAX_VOX_SLOTS],
             placed_cnt: [0u16; MAX_VOX_SLOTS],
             empty_cnt: 0,
             two_blocked: tables.fixed_two_blocked,
             lock_adj: tables.fixed_lock_adj,
         };
-        for &(d_u8, ci) in &item.prefix {
+        for &(d_u8, ci) in prefix_slice {
             let d = d_u8 as usize;
             if d != frame.depth as usize || d >= tables.ov_count || ci >= tables.choice_len[d] as usize {
                 self.finished = true;
@@ -8449,7 +8742,13 @@ impl IncrementalGenerator {
             };
 
             if child.depth as usize == ov_count {
-                self.evaluate_voxel_leaf(&tables, &child.placed, &child.placed_cnt, child.empty_cnt as usize);
+                self.evaluate_voxel_leaf(
+                    &tables,
+                    &child.placed,
+                    &child.placed_cnt,
+                    child.empty_cnt as usize,
+                    child.move_k,
+                );
             } else {
                 self.voxel_exhaustive.as_mut().unwrap().stack.push(child);
             }
@@ -8469,6 +8768,7 @@ impl IncrementalGenerator {
         placed: &[u64; MAX_VOX_SLOTS],
         placed_cnt: &[u16; MAX_VOX_SLOTS],
         empty_ov: usize,
+        move_k: u8,
     ) {
         let n = tables.slot_count;
         let ov_count = tables.ov_count;
@@ -8524,10 +8824,10 @@ impl IncrementalGenerator {
         self.stats.checked += 1;
         self.stats.valid_connected += 1;
 
-        // Zero-RAM exact canonical-min deduplication when all slots are identical (e.g. 2-piece 4x4x4 cube).
+        // Zero-RAM exact canonical-min deduplication when all slots are identical (e.g. 2-4 piece 4x4x4 cube).
         let mut fast_dedup_done = false;
         if self.options.deduplicate && tables.all_slots_identical && !tables.rot_bit_perms.is_empty() {
-            if tables.force_p0_move_px {
+            if move_k == 1 {
                 // Only representatives whose Piece 0 is unblocked in `+X` are visited by the search;
                 // accept iff `(placed[0], sorted(placed[1..n]))` is lexicographically smallest among
                 // ALL visited `(rot, p0_cand)` representatives in the G-orbit!
@@ -8561,6 +8861,63 @@ impl IncrementalGenerator {
                         if cand[..n] < cur[..n] {
                             self.stats.duplicates_skipped += 1;
                             return;
+                        }
+                    }
+                }
+            } else if move_k == 2 {
+                // Disjointness with `move_k == 1`: if ANY single piece can move 1 step in ANY
+                // direction, this puzzle is already covered by the `move_k == 1` branch!
+                let mut all_placed = 0u64;
+                for s in 0..n {
+                    all_placed |= placed[s];
+                }
+                for s in 0..n {
+                    if tables.is_unblocked_any_dir(placed[s], all_placed & !placed[s]) {
+                        self.stats.duplicates_skipped += 1;
+                        return;
+                    }
+                }
+                // Accept iff `(sorted(placed[0..2]), sorted(placed[2..n]))` is lexicographically
+                // smallest among all `(rot, pair (a, b))` unblocked in `+X` in the G-orbit.
+                let mut cur = [0u64; MAX_VOX_SLOTS];
+                cur[..n].copy_from_slice(&placed[..n]);
+                cur[0..2].sort_unstable();
+                cur[2..n].sort_unstable();
+                for bp in &tables.rot_bit_perms {
+                    let mut rot_m = [0u64; MAX_VOX_SLOTS];
+                    let mut all_m = 0u64;
+                    for s in 0..n {
+                        let rm = rotate_bits_u64(placed[s], &bp[..ov_count], ov_count);
+                        rot_m[s] = rm;
+                        all_m |= rm;
+                    }
+                    for a in 0..n {
+                        for b in (a + 1)..n {
+                            let s_mask = rot_m[a] | rot_m[b];
+                            let ns_mask = all_m & !s_mask;
+                            if !tables.is_unblocked_px(s_mask, ns_mask) {
+                                continue;
+                            }
+                            let mut cand = [0u64; MAX_VOX_SLOTS];
+                            if rot_m[a] <= rot_m[b] {
+                                cand[0] = rot_m[a];
+                                cand[1] = rot_m[b];
+                            } else {
+                                cand[0] = rot_m[b];
+                                cand[1] = rot_m[a];
+                            }
+                            let mut idx = 2usize;
+                            for s in 0..n {
+                                if s != a && s != b {
+                                    cand[idx] = rot_m[s];
+                                    idx += 1;
+                                }
+                            }
+                            cand[2..n].sort_unstable();
+                            if cand[..n] < cur[..n] {
+                                self.stats.duplicates_skipped += 1;
+                                return;
+                            }
                         }
                     }
                 }
@@ -14235,7 +14592,8 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .tables
-                .force_p0_move_px,
+                .force_move_px_max_k
+                == 1,
             "symmetric 2-piece 4x4x4 cube should enable exact first-move +X forcing"
         );
         let items4 = gen4.initial_exact_cover_work_items();
@@ -14286,11 +14644,12 @@ mod tests {
         let mut seq = IncrementalGenerator::new(&blk, opts3.clone()).expect("init 3x3x2 seq");
         assert!(seq.voxel_exhaustive.is_some());
         assert!(
-            !seq.voxel_exhaustive
+            seq.voxel_exhaustive
                 .as_ref()
                 .unwrap()
                 .tables
-                .force_p0_move_px,
+                .force_move_px_max_k
+                == 0,
             "non-cubic 3x3x2 must NOT force +X first move"
         );
         while seq.step_budget(4_000) == StepStatus::Running {}
@@ -14343,13 +14702,14 @@ mod tests {
             ..Default::default()
         };
         let mut fast_c3 = IncrementalGenerator::new(&cube3, opts_c3.clone()).expect("init 3x3x3 fast");
-        assert!(
+        assert_eq!(
             fast_c3
                 .voxel_exhaustive
                 .as_ref()
                 .unwrap()
                 .tables
-                .force_p0_move_px
+                .force_move_px_max_k,
+            1
         );
         while fast_c3.step_budget(4_000) == StepStatus::Running {}
         assert!(fast_c3.stats.unique_disassemblable > 0);
@@ -14358,10 +14718,11 @@ mod tests {
         {
             let vex = slow_c3.voxel_exhaustive.as_mut().unwrap();
             let mut t = (*vex.tables).clone();
-            t.force_p0_move_px = false;
+            t.force_move_px_max_k = 0;
             t.check_lock = true;
             t.ident_prev[1] = 0;
             vex.tables = Arc::new(t);
+            vex.stack[0].move_k = 0;
         }
         while slow_c3.step_budget(4_000) == StepStatus::Running {}
         assert_eq!(
@@ -14375,6 +14736,197 @@ mod tests {
             fast_c3.stats.pruned + fast_c3.stats.checked,
             slow_c3.stats.pruned + slow_c3.stats.checked
         );
+    }
+
+    #[test]
+    fn voxel_exhaustive_4piece_move_k_parity_and_sharding() {
+        // 1) Exact parity on a 4-piece 2x2x2 cube (8 voxels) run directly through VoxelExhaustive
+        // (both `force_move_px_max_k == 2` and brute-force `force_move_px_max_k == 0`, plus sharded
+        // & dynamically split work items) — exercises BOTH `move_k == 1` and `move_k == 2`,
+        // `no_overhang_only`, `balanced_pieces`, `allow_empty`, and `collapse_mirrors` in <50ms!
+        let max2 = Int3D::new(2, 2, 2);
+        let mut res2 = VoxelGrid::new(max2);
+        let mut pvs2 = Vec::with_capacity(4);
+        for p in 0..4 {
+            let mut pv = VoxelGrid::new(max2);
+            for z in 0..2 {
+                for y in 0..2 {
+                    for x in 0..2 {
+                        pv.set(x, y, z, (p + 1) as u8);
+                        res2.set(x, y, z, 1);
+                    }
+                }
+            }
+            pvs2.push(pv);
+        }
+        let mut cube2 = Puzzle::new();
+        cube2.result = res2;
+        cube2.placement_volumes = pvs2;
+        cube2.clear_must_contain();
+
+        let opts2 = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            require_connected: true,
+            disassemble_only: true,
+            notchable_only: false,
+            no_overhang_only: true,
+            balanced_pieces: true,
+            max_piece_diff: 2,
+            piece_fills_dimension: false,
+            allow_empty: true,
+            min_empty_voxels: 0,
+            max_empty_voxels: 1,
+            min_piece_voxels: 1,
+            deduplicate: true,
+            collapse_mirrors: true,
+            randomized: true,
+            seed: 42,
+            max_saved: 50,
+            ..Default::default()
+        };
+
+        // Build a VoxelExhaustive instance on the same 2x2x2x4 cube by attaching VoxelExhaustiveState.
+        let make_vex = |force_zero: bool| -> IncrementalGenerator {
+            let mut g = IncrementalGenerator::new(&cube2, opts2.clone()).expect("init 2x2x2x4");
+            let total = VoxelGrid::calc_size(g.max);
+            let mut ov_index = vec![u32::MAX; total];
+            for (i, &off) in g.ov_offsets.iter().enumerate() {
+                ov_index[off] = i as u32;
+            }
+            let mut t = VoxelExhaustiveTables::build(
+                g.max,
+                g.puzzle_bounds,
+                g.slot_count,
+                &g.slot_fixed,
+                &g.slot_ov_mask0,
+                &g.ov_offsets,
+                &ov_index,
+                g.required_bit0,
+                g.options.allow_empty,
+                g.options.disassemble_only,
+                g.options.deduplicate,
+                g.options.collapse_mirrors,
+                g.options.min_piece_voxels,
+                None,
+                &[],
+            );
+            assert_eq!(t.force_move_px_max_k, 2);
+            if force_zero {
+                t.force_move_px_max_k = 0;
+                t.check_lock = true;
+                t.ident_prev[1] = 0;
+                t.ident_prev[2] = 1;
+                t.ident_prev[3] = 2;
+            }
+            g.voxel_exhaustive = Some(VoxelExhaustiveState::new(Arc::new(t), total));
+            g
+        };
+
+        let mut fast = make_vex(false);
+        while fast.step_budget(10_000) == StepStatus::Running {}
+        assert!(fast.stats.unique_disassemblable > 0);
+
+        let mut slow = make_vex(true);
+        while slow.step_budget(10_000) == StepStatus::Running {}
+
+        assert_eq!(
+            fast.stats.unique_disassemblable, slow.stats.unique_disassemblable,
+            "4-piece move_k=1..=2 forcing must match brute-force VoxelExhaustive exactly"
+        );
+
+        // Sharded + dynamically split parity on the same 4-piece move_k=1..=2 instance!
+        let base = make_vex(false);
+        let mut queue = base.initial_exact_cover_work_items();
+        assert!(!queue.is_empty());
+        assert_eq!(
+            queue.iter().map(|it| it.weight).sum::<u64>(),
+            CHECKPOINT_TOTAL_WEIGHT
+        );
+        let mut w = base.clone_fresh_worker();
+        let mut sharded_unique = 0u64;
+        let mut did_split = false;
+        while let Some(it) = queue.pop() {
+            if !w.reset_to_exact_cover_item(&it) {
+                continue;
+            }
+            if !did_split {
+                let st = w.step_budget(20);
+                if st == StepStatus::Running {
+                    if let Some((stolen, _rem_w)) = w.try_split_exact_cover_work(it.weight) {
+                        queue.push(stolen);
+                        did_split = true;
+                    }
+                }
+            }
+            while w.step_budget(10_000) == StepStatus::Running {}
+            sharded_unique += w.stats.unique_disassemblable;
+        }
+        assert!(did_split, "expected dynamic work split on 4-piece move_k shard");
+        assert_eq!(
+            fast.stats.unique_disassemblable, sharded_unique,
+            "sharded + split 4-piece VoxelExhaustive must match sequential count exactly"
+        );
+
+        // 2) Verify 4-piece 4x4x4 cube (444_freeform_4_pieces_printable.puz config) initializes
+        // with `force_move_px_max_k == 2`, shards cleanly, and rapidly finds unique disassemblables.
+        let max4 = Int3D::new(4, 4, 4);
+        let mut res4 = VoxelGrid::new(max4);
+        let mut pvs4 = Vec::with_capacity(4);
+        for p in 0..4 {
+            let mut pv = VoxelGrid::new(max4);
+            for z in 0..4 {
+                for y in 0..4 {
+                    for x in 0..4 {
+                        pv.set(x, y, z, (p + 1) as u8);
+                        res4.set(x, y, z, 1);
+                    }
+                }
+            }
+            pvs4.push(pv);
+        }
+        let mut cube4 = Puzzle::new();
+        cube4.result = res4;
+        cube4.placement_volumes = pvs4;
+        let opts4 = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            require_connected: true,
+            disassemble_only: true,
+            notchable_only: false,
+            no_overhang_only: true,
+            balanced_pieces: true,
+            max_piece_diff: 12,
+            piece_fills_dimension: true,
+            allow_empty: true,
+            min_empty_voxels: 1,
+            max_empty_voxels: 8,
+            deduplicate: true,
+            collapse_mirrors: true,
+            randomized: true,
+            seed: 26509049,
+            max_saved: 20,
+            ..Default::default()
+        };
+        let gen4 = IncrementalGenerator::new(&cube4, opts4).expect("init 4x4x4x4");
+        assert_eq!(
+            gen4.voxel_exhaustive
+                .as_ref()
+                .unwrap()
+                .tables
+                .force_move_px_max_k,
+            2
+        );
+        let items4 = gen4.initial_exact_cover_work_items();
+        assert!(items4.len() >= 64);
+        assert_eq!(
+            items4.iter().map(|it| it.weight).sum::<u64>(),
+            CHECKPOINT_TOTAL_WEIGHT
+        );
+        let mut w4 = gen4.clone_fresh_worker();
+        assert!(w4.reset_to_exact_cover_item(&items4[0]));
+        let _ = w4.step_budget(200_000);
+        let rem4 = w4.export_remaining_exact_cover_work(1_000);
+        assert!(!rem4.is_empty());
+        assert_eq!(rem4[0].prefix.first().map(|&(tag, _)| tag), Some(MOVE_K_PREFIX_TAG));
     }
 
     #[test]
@@ -14516,6 +15068,163 @@ mod tests {
             "collapse_mirrors should never increase unique count ({} vs {})",
             g_achiral.stats.unique_disassemblable,
             g_chiral.stats.unique_disassemblable
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn voxel_exhaustive_4piece_bench() {
+        let make_cube = |dx: i16, dy: i16, dz: i16, pieces: usize| -> Puzzle {
+            let max = Int3D::new(dx, dy, dz);
+            let mut res = VoxelGrid::new(max);
+            let mut pvs = Vec::with_capacity(pieces);
+            for p in 0..pieces {
+                let mut pv = VoxelGrid::new(max);
+                for z in 0..dz {
+                    for y in 0..dy {
+                        for x in 0..dx {
+                            pv.set(x, y, z, (p + 1) as u8);
+                            res.set(x, y, z, 1);
+                        }
+                    }
+                }
+                pvs.push(pv);
+            }
+            let mut puz = Puzzle::new();
+            puz.result = res;
+            puz.placement_volumes = pvs;
+            puz
+        };
+
+        // 1. Profile 4-piece 4x4x4 with exact options from 444_freeform_4_pieces_printable.puz
+        // vs toggling each restriction off for 1,000,000 steps.
+        let cube444 = make_cube(4, 4, 4, 4);
+        let base_opts = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            require_connected: true,
+            disassemble_only: true,
+            notchable_only: false,
+            no_overhang_only: true,
+            balanced_pieces: true,
+            max_piece_diff: 12,
+            piece_fills_dimension: true,
+            equal_per_dimension: false,
+            allow_empty: true,
+            min_empty_voxels: 1,
+            max_empty_voxels: 8,
+            min_piece_voxels: 1,
+            min_move_level: 4,
+            max_saved: 200,
+            deduplicate: true,
+            collapse_mirrors: true,
+            randomized: true,
+            seed: 26509049,
+            ..Default::default()
+        };
+
+        let cases: Vec<(&str, GeneratorOptions)> = vec![
+            ("ALL (puz default)", base_opts.clone()),
+            ("no_overhang=OFF", GeneratorOptions { no_overhang_only: false, ..base_opts.clone() }),
+            ("balanced=OFF", GeneratorOptions { balanced_pieces: false, ..base_opts.clone() }),
+            ("fills_dim=OFF", GeneratorOptions { piece_fills_dimension: false, ..base_opts.clone() }),
+            ("allow_empty=OFF", GeneratorOptions { allow_empty: false, min_empty_voxels: 0, max_empty_voxels: 0, ..base_opts.clone() }),
+        ];
+
+        for (label, opts) in cases {
+            let gen = IncrementalGenerator::new(&cube444, opts).expect("init 444");
+            let items = gen.initial_exact_cover_work_items();
+            let mut w = gen.clone_fresh_worker();
+            let t0 = std::time::Instant::now();
+            let mut total_steps = 0usize;
+            let mut idx = 0usize;
+            let (mut pruned, mut checked, mut dup, mut disasm, mut uniq) = (0u64, 0u64, 0u64, 0u64, 0u64);
+            while total_steps < 2_000_000 && idx < items.len() {
+                if w.reset_to_exact_cover_item(&items[idx]) {
+                    let _ = w.step_budget(200_000);
+                    pruned += w.stats.pruned;
+                    checked += w.stats.checked;
+                    dup += w.stats.duplicates_skipped;
+                    disasm += w.stats.valid_disassemblable;
+                    uniq += w.stats.unique_disassemblable;
+                    total_steps += 200_000;
+                }
+                idx += 1;
+            }
+            let ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let nodes = pruned + checked;
+            eprintln!(
+                "4x4x4x4 [{label:18}]: shards={:4} time={:7.1}ms | nodes={:9} ({:5.1}M/s) checked={:6} dup={:6} disasm={:4} uniq={:4}",
+                items.len(),
+                ms,
+                nodes,
+                (nodes as f64) / (ms * 1000.0),
+                checked,
+                dup,
+                disasm,
+                uniq,
+            );
+        }
+
+        // 2. Full exhaustive completion on 3-piece 3x3x3 solid (no_overhang + balanced)
+        let cube333_3 = make_cube(3, 3, 3, 3);
+        let opts_333_3 = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            require_connected: true,
+            disassemble_only: true,
+            notchable_only: false,
+            no_overhang_only: true,
+            balanced_pieces: true,
+            max_piece_diff: 3,
+            piece_fills_dimension: true,
+            allow_empty: false,
+            deduplicate: true,
+            collapse_mirrors: true,
+            max_saved: 50,
+            ..Default::default()
+        };
+        let t0 = std::time::Instant::now();
+        let mut g3 = IncrementalGenerator::new(&cube333_3, opts_333_3).expect("init 333x3");
+        while g3.step_budget(50_000) == StepStatus::Running {}
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        eprintln!(
+            "3x3x3x3 FULL: time={:7.1}ms | pruned={:9} checked={:6} dup={:6} disasm={:4} uniq={:4}",
+            ms,
+            g3.stats.pruned,
+            g3.stats.checked,
+            g3.stats.duplicates_skipped,
+            g3.stats.valid_disassemblable,
+            g3.stats.unique_disassemblable,
+        );
+
+        // 3. Full exhaustive completion on 4-piece 3x3x2 solid (18 voxels)
+        let cube332_4 = make_cube(3, 3, 2, 4);
+        let opts_332_4 = GeneratorOptions {
+            search_mode: GeneratorSearchMode::Exhaustive,
+            require_connected: true,
+            disassemble_only: true,
+            notchable_only: false,
+            no_overhang_only: true,
+            balanced_pieces: true,
+            max_piece_diff: 2,
+            piece_fills_dimension: true,
+            allow_empty: false,
+            deduplicate: true,
+            collapse_mirrors: true,
+            max_saved: 50,
+            ..Default::default()
+        };
+        let t0 = std::time::Instant::now();
+        let mut g4 = IncrementalGenerator::new(&cube332_4, opts_332_4).expect("init 332x4");
+        while g4.step_budget(50_000) == StepStatus::Running {}
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        eprintln!(
+            "3x3x2x4 FULL: time={:7.1}ms | pruned={:9} checked={:6} dup={:6} disasm={:4} uniq={:4}",
+            ms,
+            g4.stats.pruned,
+            g4.stats.checked,
+            g4.stats.duplicates_skipped,
+            g4.stats.valid_disassemblable,
+            g4.stats.unique_disassemblable,
         );
     }
 }

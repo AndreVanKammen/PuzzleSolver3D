@@ -37,7 +37,7 @@ Rust workspace (native + `wasm32-unknown-unknown`) ported from a legacy Delphi 5
 - **Classic 6-piece burr frame symmetry:** Chiral tetrahedral group $T \cong A_4$ (**12** proper rotations, not 24).
 - **3D view coordinate mapping:** Grid `(x, y, z)` maps to world `(x - half_x, -(y - half_y), -(z - half_z))` (Y and Z negated); animation offsets map `(ox, oy, oz)` to `(ox, -oy, -oz)`.
 - **Camera orientation:** `OrbitCamera` uses a camera-to-world unit quaternion (`+X` right, `+Y` up, `+Z` back). `SavedCameraPose` in `.puz` stores backward-compatible `(yaw, pitch, distance, target)`.
-- **Repository hygiene:** Never commit `target/` or `test-data/local/` (gitignored local-only puzzles), and do not modify `delphi/`. Stage `crates/` (and `dist/` only when deploying).
+- **Repository hygiene:** Never commit `target/` or `test-data/local/` (gitignored local-only puzzles), and do not modify `delphi/`. Stage `crates/` (and `docs/`/`AGENTS.md` when updated, `dist/` only when deploying). **Always commit your changes to git after completing a prompt** once tests/checks pass (without pushing unless asked).
 
 ## Commands
 - Unit tests: `cargo test -p puzzlesolver-core`

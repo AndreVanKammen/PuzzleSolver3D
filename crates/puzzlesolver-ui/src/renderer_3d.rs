@@ -472,6 +472,17 @@ struct PieceMeshCache {
     pieces: Vec<CachedPieceMeshes>,
 }
 
+/// Live 3D viewport rendering performance metrics (CPU time, optional GL GPU time, cache rebuilds).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RenderPerfStats {
+    pub render_cpu_ms: f32,
+    pub render_gpu_ms: Option<f32>,
+    pub mesh_rebuilt: bool,
+    pub mesh_rebuild_count: u64,
+    pub shadow_rebuilt: bool,
+    pub shadow_rebuild_count: u64,
+}
+
 pub struct ThreeDRenderer {
     context: Context,
     wood_textures_cpu: Vec<(u32, u32, Vec<[u8; 3]>)>,
@@ -496,6 +507,14 @@ pub struct ThreeDRenderer {
     fill_light: DirectionalLight,
     rim_light: DirectionalLight,
     shadow_key: Option<ShadowCacheKey>,
+    perf_stats: RenderPerfStats,
+    gpu_timing_enabled: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    gpu_queries: [Option<glow::NativeQuery>; 2],
+    #[cfg(not(target_arch = "wasm32"))]
+    gpu_query_active: [bool; 2],
+    #[cfg(not(target_arch = "wasm32"))]
+    gpu_query_idx: usize,
 }
 
 impl ThreeDRenderer {
@@ -568,6 +587,25 @@ impl ThreeDRenderer {
             fill_light,
             rim_light,
             shadow_key: None,
+            perf_stats: RenderPerfStats::default(),
+            gpu_timing_enabled: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            gpu_queries: [None, None],
+            #[cfg(not(target_arch = "wasm32"))]
+            gpu_query_active: [false, false],
+            #[cfg(not(target_arch = "wasm32"))]
+            gpu_query_idx: 0,
+        }
+    }
+
+    pub fn last_perf_stats(&self) -> RenderPerfStats {
+        self.perf_stats
+    }
+
+    pub fn set_gpu_timing_enabled(&mut self, enabled: bool) {
+        self.gpu_timing_enabled = enabled;
+        if !enabled {
+            self.perf_stats.render_gpu_ms = None;
         }
     }
 
@@ -580,6 +618,45 @@ impl ThreeDRenderer {
         scene: &RenderSceneData,
         cam_state: &OrbitCamera,
     ) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let paint_start = std::time::Instant::now();
+        #[cfg(target_arch = "wasm32")]
+        let paint_start_ms = web_sys::window()
+            .and_then(|w| w.performance())
+            .map(|p| p.now());
+
+        self.perf_stats.mesh_rebuilt = false;
+        self.perf_stats.shadow_rebuilt = false;
+
+        // Non-blocking double-buffered OpenGL timer query (`GL_TIME_ELAPSED`) when diagnostics are on.
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut started_gpu_query = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.gpu_timing_enabled {
+            let cur = self.gpu_query_idx;
+            let prev = 1 - cur;
+            unsafe {
+                if self.gpu_query_active[prev] {
+                    if let Some(pq) = self.gpu_queries[prev] {
+                        if gl.get_query_parameter_u32(pq, glow::QUERY_RESULT_AVAILABLE) != 0 {
+                            let ns = gl.get_query_parameter_u32(pq, glow::QUERY_RESULT);
+                            self.perf_stats.render_gpu_ms = Some(ns as f32 / 1_000_000.0);
+                            self.gpu_query_active[prev] = false;
+                        }
+                    }
+                }
+                if self.gpu_queries[cur].is_none() {
+                    self.gpu_queries[cur] = gl.create_query().ok();
+                }
+                if !self.gpu_query_active[cur] {
+                    if let Some(cq) = self.gpu_queries[cur] {
+                        gl.begin_query(glow::TIME_ELAPSED, cq);
+                        started_gpu_query = true;
+                    }
+                }
+            }
+        }
+
         // Save/configure critical GL state so three-d renders with CCW winding and proper depth.
         let (prev_depth_test, prev_cull_face, prev_blend, prev_scissor_test) = unsafe {
             let dt = gl.is_enabled(glow::DEPTH_TEST);
@@ -611,6 +688,12 @@ impl ThreeDRenderer {
 
         // Explicitly clear BOTH color and depth (depth = 1.0) inside the viewport scissor box.
         if scissor.width == 0 || scissor.height == 0 {
+            #[cfg(not(target_arch = "wasm32"))]
+            if started_gpu_query {
+                unsafe {
+                    gl.end_query(glow::TIME_ELAPSED);
+                }
+            }
             return;
         }
         let clear = if let Some([r, g, b]) = scene.custom_background {
@@ -678,6 +761,22 @@ impl ThreeDRenderer {
                 gl.enable(glow::SCISSOR_TEST);
             } else {
                 gl.disable(glow::SCISSOR_TEST);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if started_gpu_query {
+                gl.end_query(glow::TIME_ELAPSED);
+                self.gpu_query_active[self.gpu_query_idx] = true;
+                self.gpu_query_idx = 1 - self.gpu_query_idx;
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.perf_stats.render_cpu_ms = paint_start.elapsed().as_secs_f32() * 1000.0;
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(start_ms) = paint_start_ms {
+            if let Some(end_ms) = web_sys::window().and_then(|w| w.performance()).map(|p| p.now()) {
+                self.perf_stats.render_cpu_ms = (end_ms - start_ms).max(0.0) as f32;
             }
         }
     }
@@ -1372,6 +1471,8 @@ impl ThreeDRenderer {
                 pieces,
             });
             self.shadow_key = None;
+            self.perf_stats.mesh_rebuilt = true;
+            self.perf_stats.mesh_rebuild_count = self.perf_stats.mesh_rebuild_count.saturating_add(1);
         }
 
         // Build or reuse stationary metallic cage mesh when present.
@@ -1540,6 +1641,9 @@ impl ThreeDRenderer {
                         .generate_shadow_map(SHADOW_MAP_SIZE, casters.iter().copied());
                 }
                 self.shadow_key = Some(new_shadow_key);
+                self.perf_stats.shadow_rebuilt = true;
+                self.perf_stats.shadow_rebuild_count =
+                    self.perf_stats.shadow_rebuild_count.saturating_add(1);
             }
         } else if self.shadow_key.is_some() {
             self.key_light.clear_shadow_map();
@@ -2165,6 +2269,19 @@ impl SharedRenderer {
         Self(Arc::new(Mutex::new(ThreeDRenderer::new(gl))))
     }
 
+    pub fn last_perf_stats(&self) -> RenderPerfStats {
+        self.0
+            .lock()
+            .map(|r| r.last_perf_stats())
+            .unwrap_or_default()
+    }
+
+    pub fn set_gpu_timing_enabled(&self, enabled: bool) {
+        if let Ok(mut r) = self.0.lock() {
+            r.set_gpu_timing_enabled(enabled);
+        }
+    }
+
     pub fn make_callback(&self, scene: RenderSceneData, cam_snapshot: OrbitCamera) -> egui_glow::CallbackFn {
         let renderer = self.0.clone();
         egui_glow::CallbackFn::new(move |info, painter| {
@@ -2223,6 +2340,22 @@ impl SharedRenderer {
             *cell.borrow_mut() = Some(ThreeDRenderer::new(gl));
         });
         Self
+    }
+
+    pub fn last_perf_stats(&self) -> RenderPerfStats {
+        WASM_RENDERER.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .map_or_else(RenderPerfStats::default, ThreeDRenderer::last_perf_stats)
+        })
+    }
+
+    pub fn set_gpu_timing_enabled(&self, enabled: bool) {
+        WASM_RENDERER.with(|cell| {
+            if let Some(r) = cell.borrow_mut().as_mut() {
+                r.set_gpu_timing_enabled(enabled);
+            }
+        });
     }
 
     pub fn make_callback(&self, scene: RenderSceneData, cam_snapshot: OrbitCamera) -> egui_glow::CallbackFn {

@@ -78,8 +78,8 @@ use crate::preferences::{
     clear_web_autosave, load_web_autosave, save_web_autosave, web_autosave_size_bytes,
 };
 use crate::renderer_3d::{
-    quat_from_yaw_pitch, show_3d_viewport, MaterialMode, OrbitCamera, RenderSceneData,
-    SharedRenderer, VoxelRenderOptions,
+    quat_from_yaw_pitch, show_3d_viewport, MaterialMode, OrbitCamera, RenderPerfStats,
+    RenderSceneData, SharedRenderer, VoxelRenderOptions,
 };
 use crate::samples::{SAMPLE_PUZZLES, WOOD_TEXTURES};
 use crate::solver_runner::SolverRunner;
@@ -299,6 +299,102 @@ enum ResultEditTarget {
     Cage,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DiagnosticOverlayOptions {
+    enabled: bool,
+    show_fps: bool,
+    show_cpu: bool,
+    show_gpu: bool,
+    show_cache: bool,
+}
+
+impl Default for DiagnosticOverlayOptions {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            show_fps: true,
+            show_cpu: true,
+            show_gpu: true,
+            show_cache: true,
+        }
+    }
+}
+
+struct PerfMonitor {
+    ema_frame_ms: f32,
+    ema_ui_ms: f32,
+    ema_render_cpu_ms: f32,
+    ema_render_gpu_ms: Option<f32>,
+    last_perf: RenderPerfStats,
+    cpu_load_pct: Option<f32>,
+    #[cfg(target_os = "linux")]
+    last_proc_ticks: Option<(u64, std::time::Instant)>,
+}
+
+impl Default for PerfMonitor {
+    fn default() -> Self {
+        Self {
+            ema_frame_ms: 16.67,
+            ema_ui_ms: 0.0,
+            ema_render_cpu_ms: 0.0,
+            ema_render_gpu_ms: None,
+            last_perf: RenderPerfStats::default(),
+            cpu_load_pct: None,
+            #[cfg(target_os = "linux")]
+            last_proc_ticks: None,
+        }
+    }
+}
+
+impl PerfMonitor {
+    fn record_frame(&mut self, dt_secs: f32, ui_ms: f32, perf: RenderPerfStats) {
+        let frame_ms = (dt_secs * 1000.0).clamp(0.1, 2000.0);
+        let alpha = 0.12_f32;
+        self.ema_frame_ms = self.ema_frame_ms * (1.0 - alpha) + frame_ms * alpha;
+        self.ema_ui_ms = self.ema_ui_ms * (1.0 - alpha) + ui_ms * alpha;
+        self.ema_render_cpu_ms =
+            self.ema_render_cpu_ms * (1.0 - alpha) + perf.render_cpu_ms * alpha;
+        if let Some(gpu_ms) = perf.render_gpu_ms {
+            self.ema_render_gpu_ms = Some(match self.ema_render_gpu_ms {
+                Some(prev) => prev * (1.0 - alpha) + gpu_ms * alpha,
+                None => gpu_ms,
+            });
+        }
+        self.last_perf = perf;
+
+        #[cfg(target_os = "linux")]
+        {
+            let now = std::time::Instant::now();
+            let should_sample = self
+                .last_proc_ticks
+                .is_none_or(|(_, t)| now.duration_since(t).as_secs_f32() >= 0.5);
+            if should_sample {
+                if let Some(ticks) = read_linux_proc_cpu_ticks() {
+                    if let Some((prev_ticks, prev_t)) = self.last_proc_ticks {
+                        let elapsed = now.duration_since(prev_t).as_secs_f32().max(0.05);
+                        let delta_ticks = ticks.saturating_sub(prev_ticks) as f32;
+                        // Linux USER_HZ is 100 ticks/sec (100% = 1 full CPU core).
+                        let pct = (delta_ticks / 100.0) / elapsed * 100.0;
+                        self.cpu_load_pct = Some(pct.clamp(0.0, 9999.0));
+                    }
+                    self.last_proc_ticks = Some((ticks, now));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn read_linux_proc_cpu_ticks() -> Option<u64> {
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    let after_comm = stat.rsplit_once(')')?.1;
+    let mut fields = after_comm.split_whitespace();
+    // After ')': field 0 is state (field 3), utime is field 14 (index 11), stime is field 15 (index 12).
+    let utime: u64 = fields.nth(11)?.parse().ok()?;
+    let stime: u64 = fields.next()?.parse().ok()?;
+    Some(utime.saturating_add(stime))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 enum RightPanelTab {
     #[default]
@@ -507,6 +603,8 @@ pub struct PuzzleSolverApp {
     gen_folders: Vec<GenerationFolder>,
     active_gen_folder: usize,
     selected_gen_tree_loc: Option<(usize, bool)>,
+    diag_overlay: DiagnosticOverlayOptions,
+    perf_monitor: PerfMonitor,
     prefs: AppPreferences,
     prefs_draft: AppPreferences,
     prefs_tab: PrefsTab,
@@ -681,6 +779,8 @@ impl PuzzleSolverApp {
             gen_folders: Vec::new(),
             active_gen_folder: 0,
             selected_gen_tree_loc: None,
+            diag_overlay: DiagnosticOverlayOptions::default(),
+            perf_monitor: PerfMonitor::default(),
             prefs_draft: prefs.clone(),
             prefs,
             prefs_tab: PrefsTab::Appearance,
@@ -9941,6 +10041,7 @@ impl PuzzleSolverApp {
                                             }
                                         });
                                 }
+                                self.show_view_advanced_group(ui, "right_view", true);
                             }
                             RightPanelTab::Generated => {
                                 self.show_generate_results_panel(ui, false, true);
@@ -9982,6 +10083,118 @@ impl PuzzleSolverApp {
                 });
         }
         reset_cam
+    }
+
+    fn show_view_advanced_group(&mut self, ui: &mut egui::Ui, id_prefix: &str, compact: bool) {
+        egui::CollapsingHeader::new(RichText::new("Advanced").strong())
+            .id_salt(format!("{id_prefix}_advanced"))
+            .default_open(false)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                checkbox_row_info(
+                    ui,
+                    &mut self.diag_overlay.enabled,
+                    "Diagnostic overlay",
+                    "Show a live performance HUD over the 3D viewport with FPS, CPU/GPU render times, and cache rebuild counters.",
+                    compact,
+                );
+                if self.diag_overlay.enabled {
+                    ui.indent(format!("{id_prefix}_diag_opts"), |ui| {
+                        checkbox_row_info(
+                            ui,
+                            &mut self.diag_overlay.show_fps,
+                            "FPS & frame time",
+                            "Show smoothed frames per second and total frame interval (ms).",
+                            compact,
+                        );
+                        checkbox_row_info(
+                            ui,
+                            &mut self.diag_overlay.show_cpu,
+                            "CPU load & render times",
+                            "Show process CPU utilization (%), UI pass time (ms), and 3D CPU paint time (ms).",
+                            compact,
+                        );
+                        checkbox_row_info(
+                            ui,
+                            &mut self.diag_overlay.show_gpu,
+                            "GPU render time & load",
+                            "Measure OpenGL GPU execution time via non-blocking GL_TIME_ELAPSED timer queries and estimate GPU frame load (%).",
+                            compact,
+                        );
+                        checkbox_row_info(
+                            ui,
+                            &mut self.diag_overlay.show_cache,
+                            "Mesh & shadow rebuilds",
+                            "Show cumulative mesh and shadow-map rebuild counts to spot unnecessary per-frame rebuilds.",
+                            compact,
+                        );
+                    });
+                }
+            });
+    }
+
+    fn paint_diagnostic_overlay(&self, ui: &egui::Ui, viewport_rect: egui::Rect) {
+        if !self.diag_overlay.enabled {
+            return;
+        }
+        let mut lines: Vec<String> = Vec::new();
+        let frame_ms = self.perf_monitor.ema_frame_ms.max(0.1);
+        let fps = 1000.0 / frame_ms;
+        if self.diag_overlay.show_fps {
+            lines.push(format!("FPS: {fps:5.1}  ({frame_ms:5.2} ms)"));
+        }
+        if self.diag_overlay.show_cpu {
+            let cpu_pct = match self.perf_monitor.cpu_load_pct {
+                Some(p) => format!("{p:4.0}%"),
+                None => "N/A".to_string(),
+            };
+            lines.push(format!(
+                "CPU: {cpu_pct}  |  UI: {:4.2} ms  |  3D: {:4.2} ms",
+                self.perf_monitor.ema_ui_ms, self.perf_monitor.ema_render_cpu_ms
+            ));
+        }
+        if self.diag_overlay.show_gpu {
+            if let Some(gpu_ms) = self.perf_monitor.ema_render_gpu_ms {
+                let load_pct = (gpu_ms / frame_ms * 100.0).clamp(0.0, 100.0);
+                lines.push(format!("GPU: {gpu_ms:4.2} ms  ({load_pct:4.0}% frame)"));
+            } else {
+                lines.push("GPU: N/A (waiting / unsupported)".to_string());
+            }
+        }
+        if self.diag_overlay.show_cache {
+            let lp = self.perf_monitor.last_perf;
+            let m_flag = if lp.mesh_rebuilt { "*" } else { "" };
+            let s_flag = if lp.shadow_rebuilt { "*" } else { "" };
+            lines.push(format!(
+                "Cache: {} mesh{m_flag}  |  {} shadow{s_flag}",
+                lp.mesh_rebuild_count, lp.shadow_rebuild_count
+            ));
+        }
+        if lines.is_empty() {
+            return;
+        }
+        let text = lines.join("\n");
+        let font = egui::FontId::monospace(11.5);
+        let pal = UiPalette::from_ui(ui);
+        let bg = if ui.visuals().dark_mode {
+            Color32::from_rgba_unmultiplied(14, 18, 26, 210)
+        } else {
+            Color32::from_rgba_unmultiplied(245, 247, 252, 228)
+        };
+        let galley = ui.fonts_mut(|f| f.layout_no_wrap(text, font, pal.text_primary));
+        let pad = Vec2::new(8.0, 6.0);
+        let box_sz = galley.size() + pad * 2.0;
+        let box_min = egui::Pos2::new(viewport_rect.left() + 10.0, viewport_rect.top() + 10.0);
+        let box_rect = egui::Rect::from_min_size(box_min, box_sz);
+        let p = ui.painter_at(viewport_rect);
+        p.rect_filled(box_rect, 5.0, bg);
+        p.rect_stroke(
+            box_rect,
+            5.0,
+            Stroke::new(1.0, pal.border),
+            egui::StrokeKind::Inside,
+        );
+        p.galley(box_min + pad, galley, pal.text_primary);
     }
 
     fn show_mobile_view_panel(&mut self, ui: &mut egui::Ui, grid: &VoxelGrid) {
@@ -10056,6 +10269,7 @@ impl PuzzleSolverApp {
                     }
                 });
         }
+        self.show_view_advanced_group(ui, "mobile_view", false);
     }
 
     fn show_maker_section_panel(&mut self, ui: &mut egui::Ui) {
@@ -12150,7 +12364,12 @@ impl eframe::App for PuzzleSolverApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let ui_frame_start = std::time::Instant::now();
         let ctx = ui.ctx().clone();
+        if let Some(ref renderer) = self.renderer {
+            renderer.set_gpu_timing_enabled(self.diag_overlay.enabled && self.diag_overlay.show_gpu);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             let zoom = ctx.zoom_factor().max(0.25);
@@ -12356,8 +12575,12 @@ impl eframe::App for PuzzleSolverApp {
                 .show(ui, |ui| {
                     let avail = ui.available_size().max(Vec2::new(64.0, 64.0));
                     if let Some(ref renderer) = self.renderer {
+                        let vp_rect = ui.max_rect();
                         if show_3d_viewport(ui, renderer, scene, &mut self.camera, avail) {
                             self.auto_camera = false;
+                        }
+                        if self.diag_overlay.enabled {
+                            self.paint_diagnostic_overlay(ui, vp_rect);
                         }
                     } else {
                         ui.centered_and_justified(|ui| {
@@ -12533,6 +12756,9 @@ impl eframe::App for PuzzleSolverApp {
                                 );
                             }
                         }
+                        if self.diag_overlay.enabled {
+                            self.paint_diagnostic_overlay(ui, target_rect);
+                        }
                     } else {
                         ui.centered_and_justified(|ui| {
                             ui.label("3D OpenGL/WebGL2 context unavailable.");
@@ -12614,6 +12840,20 @@ impl eframe::App for PuzzleSolverApp {
         self.show_movie_export_dialog(&ctx);
         self.show_dialogs(&ctx, is_mobile);
         self.record_movie_undo_if_changed(&ctx);
+
+        if self.diag_overlay.enabled {
+            let perf = self
+                .renderer
+                .as_ref()
+                .map(SharedRenderer::last_perf_stats)
+                .unwrap_or_default();
+            #[cfg(not(target_arch = "wasm32"))]
+            let ui_ms = ui_frame_start.elapsed().as_secs_f32() * 1000.0;
+            #[cfg(target_arch = "wasm32")]
+            let ui_ms = 0.0_f32;
+            let raw_dt = ctx.input(|i| i.unstable_dt).max(0.0001);
+            self.perf_monitor.record_frame(raw_dt, ui_ms, perf);
+        }
     }
 }
 
